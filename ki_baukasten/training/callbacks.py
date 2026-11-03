@@ -10,6 +10,7 @@ Ein Callback kann an folgenden Stellen eingreifen (alle optional):
 Methode                        Zeitpunkt
 =============================  ================================================
 ``on_train_start(trainer)``    vor dem ersten Schritt
+``on_batch_end(trainer)``      nach jedem Batch – auch wenn kein Schritt gelang (Zeitlimits, Wächter)
 ``on_before_step(trainer, k)`` nach Backward + Clipping, vor ``optimizer.step``
 ``on_step_end(trainer, m)``    nach jedem Optimierungsschritt (m = Metriken)
 ``on_eval_end(trainer, m)``    nach jeder Evaluierung
@@ -17,7 +18,8 @@ Methode                        Zeitpunkt
 ``on_train_end(trainer)``      nach dem Training
 =============================  ================================================
 
-``trainer.should_stop = True`` beendet das Training sauber.
+``trainer.should_stop = True`` beendet das Training sauber. Callbacks mit Zustand bieten ``state_dict`` /
+``load_state_dict`` an – er wandert mit in jeden Checkpoint und gilt nach ``resume_from`` weiter.
 
 Registry ``callback``
 ---------------------
@@ -28,7 +30,6 @@ Fabrik-Signatur: ``factory(args) -> Callback``. Eigene Callbacks einfach von
 from __future__ import annotations
 
 import contextlib
-import copy
 import csv
 import json
 import math
@@ -55,6 +56,7 @@ class Callback:
     """Basisklasse (alle Methoden sind optionale No-ops)."""
 
     def on_train_start(self, trainer: Any) -> None: ...
+    def on_batch_end(self, trainer: Any) -> None: ...
     def on_before_step(self, trainer: Any, key: str) -> None: ...
     def on_step_end(self, trainer: Any, metrics: dict) -> None: ...
     def on_eval_end(self, trainer: Any, metrics: dict) -> None: ...
@@ -159,8 +161,19 @@ class SWAConfig(BaseConfig):
 # ===========================================================================
 
 class EarlyStopping(Callback):
+    final_kind = "beste"          # kann die Endgewichte stellen (training.final_weights)
+
     def __init__(self, a: EarlyStoppingConfig):
         self.a, self.best, self.bad, self.best_state = a, None, 0, None
+
+    def final_available(self) -> bool:
+        return self.a.restore_best and self.best_state is not None
+
+    def state_dict(self) -> dict:
+        return {"best": self.best, "bad": self.bad, "best_state": self.best_state}
+
+    def load_state_dict(self, state: dict) -> None:
+        self.best, self.bad, self.best_state = state.get("best"), state.get("bad", 0), state.get("best_state")
 
     def on_eval_end(self, trainer, metrics):
         if self.a.monitor not in metrics:
@@ -173,8 +186,8 @@ class EarlyStopping(Callback):
                 ema = getattr(trainer, "ema", None)
                 ctx = ema.applied(trainer.model) if ema is not None and trainer.cfg.ema.use_for_eval \
                     else contextlib.nullcontext()
-                with ctx:
-                    self.best_state = copy.deepcopy(trainer.model.state_dict())
+                with ctx:       # Kopie im RAM statt auf dem Gerät (kleine Grafikkarten)
+                    self.best_state = {k: v.detach().to("cpu", copy=True) for k, v in trainer.model.state_dict().items()}
         else:
             self.bad += 1
             if self.bad > self.a.patience:
@@ -182,38 +195,68 @@ class EarlyStopping(Callback):
                 trainer.should_stop = True
 
     def on_train_end(self, trainer):
-        if self.a.restore_best and self.best_state is not None:
+        if getattr(trainer, "final_weights", "beste") == "beste" and self.final_available():
             trainer.model.load_state_dict(self.best_state)
             trainer.log(f"Beste Gewichte wiederhergestellt ({self.a.monitor} = {self.best:.5g}).")
 
 
 class Checkpoint(Callback):
+    """Speichert ``beste.pt`` (bei Verbesserung), ``letzte.pt`` und periodisch ``schritt_N.pt`` – atomar und mit
+    Manifest. Nach einem Neustart kennt der Callback seinen Bestwert und seine Aufräumliste wieder (aus dem
+    Checkpoint bzw. aus Manifest und Ordner), damit ein schlechteres Modell ``beste.pt`` nicht überschreibt."""
+
     def __init__(self, a: CheckpointConfig):
         self.a, self.best, self.saved = a, None, []
+
+    def state_dict(self) -> dict:
+        return {"best": self.best, "saved": [str(p) for p in self.saved]}
+
+    def load_state_dict(self, state: dict) -> None:
+        self.best = state.get("best", self.best)
+        self.saved = [Path(p) for p in state.get("saved", [])]
+
+    def on_train_start(self, trainer):
+        from ..core.safeio import read_manifest
+
+        d = Path(self.a.directory)
+        if self.best is None:                       # Bestwert aus dem Manifest (beste.pt eines früheren Laufs)
+            for e in read_manifest(d)["entries"]:
+                if e.get("file") == "beste.pt" and e.get("monitor") == self.a.monitor and e.get("value") is not None:
+                    self.best = float(e["value"])
+        if not self.saved and d.is_dir():           # Aufräumliste aus dem Ordner neu aufbauen
+            steps = sorted(d.glob("schritt_*.pt"), key=lambda f: int(f.stem.split("_")[-1]) if
+                           f.stem.split("_")[-1].isdigit() else -1)
+            self.saved = list(steps)
 
     def on_eval_end(self, trainer, metrics):
         value = metrics.get(self.a.monitor)
         if value is None:
             return
-        improved = _better(float(value), self.best, self.a.mode, 0.0, self.a.monitor)
-        if improved:
+        meta = {"monitor": self.a.monitor, "value": float(value)}
+        if _better(float(value), self.best, self.a.mode, 0.0, self.a.monitor):
             self.best = float(value)
-            trainer.save_checkpoint(Path(self.a.directory) / "beste.pt")
-        elif not self.a.save_best_only:
-            trainer.save_checkpoint(Path(self.a.directory) / "letzte.pt")
+            trainer.save_checkpoint(Path(self.a.directory) / "beste.pt", kind="beste", **meta)
+        if not self.a.save_best_only:
+            trainer.save_checkpoint(Path(self.a.directory) / "letzte.pt", kind="letzte", **meta)
 
     def on_step_end(self, trainer, metrics):
+        from ..core.safeio import unregister
+
         n = self.a.every_n_steps
         if n and trainer.global_step % n == 0:
             path = Path(self.a.directory) / f"schritt_{trainer.global_step}.pt"
-            trainer.save_checkpoint(path)
-            self.saved.append(path)
+            trainer.save_checkpoint(path, kind="schritt")
+            if path not in self.saved:
+                self.saved.append(path)
             while len(self.saved) > self.a.keep_last:
                 old = self.saved.pop(0)
                 old.unlink(missing_ok=True)
+                unregister(old)
 
 
 class CSVLogger(Callback):
+    """CSV-Protokoll; neue Spalten (z. B. val_* nach der ersten Evaluierung) erweitern die Kopfzeile."""
+
     def __init__(self, a: LoggerConfig):
         self.path = Path(a.path)
         self.fields: list[str] | None = None
@@ -223,9 +266,18 @@ class CSVLogger(Callback):
         if self.fields is None:
             self.fields = list(row.keys())
             with self.path.open("w", newline="", encoding="utf-8") as f:
-                csv.DictWriter(f, self.fields, extrasaction="ignore").writeheader()
+                csv.DictWriter(f, self.fields).writeheader()
+        new = [k for k in row if k not in self.fields]
+        if new:                                    # Kopfzeile erweitern: Datei mit allen Spalten neu schreiben
+            with self.path.open(newline="", encoding="utf-8") as f:
+                rows = list(csv.DictReader(f))
+            self.fields += new
+            with self.path.open("w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, self.fields)
+                w.writeheader()
+                w.writerows(rows)
         with self.path.open("a", newline="", encoding="utf-8") as f:
-            csv.DictWriter(f, self.fields, extrasaction="ignore").writerow(row)
+            csv.DictWriter(f, self.fields).writerow(row)
 
     def on_step_end(self, trainer, metrics):
         if trainer.global_step % trainer.cfg.log_every_steps == 0:
@@ -273,8 +325,8 @@ class TimeLimit(Callback):
     def on_train_start(self, trainer):
         self.start = time.time()
 
-    def on_step_end(self, trainer, metrics):
-        if (time.time() - self.start) / 60 > self.a.max_minutes:
+    def on_batch_end(self, trainer):              # nach jedem Batch – greift auch, wenn Schritte misslingen
+        if not trainer.should_stop and (time.time() - self.start) / 60 > self.a.max_minutes:
             trainer.log("Zeitlimit erreicht – Training wird beendet.")
             trainer.should_stop = True
 
@@ -301,8 +353,19 @@ class GradualUnfreeze(Callback):
 class SWA(Callback):
     """Gleichgewichteter Mittelwert der Gewichte in der späten Trainingsphase (Izmailov et al. 2018)."""
 
+    final_kind = "swa"
+
     def __init__(self, a: SWAConfig):
         self.a, self.avg, self.n = a, None, 0
+
+    def final_available(self) -> bool:
+        return self.a.apply_at_end and self.avg is not None
+
+    def state_dict(self) -> dict:
+        return {"avg": [t.cpu() for t in self.avg] if self.avg is not None else None, "n": self.n}
+
+    def load_state_dict(self, state: dict) -> None:
+        self.avg, self.n = state.get("avg"), state.get("n", 0)
 
     def on_step_end(self, trainer, metrics):
         if trainer.global_step < self.a.start_fraction * max(1, trainer.total_steps):
@@ -315,20 +378,61 @@ class SWA(Callback):
             params = [p.detach().float() for p in trainer.model.parameters()]
             if self.avg is None:
                 self.avg = [p.clone() for p in params]
+            elif self.avg[0].device != params[0].device:      # nach resume_from: Mittel liegt noch auf der CPU
+                self.avg = [a.to(p.device) for a, p in zip(self.avg, params)]
             else:
                 for avg, p in zip(self.avg, params):
                     avg.add_(p - avg, alpha=1.0 / (self.n + 1))
         self.n += 1
 
     def on_train_end(self, trainer):
-        if self.avg is None or not self.a.apply_at_end:
+        if getattr(trainer, "final_weights", "swa") != "swa" or not self.final_available():
             return
         import torch
 
         with torch.no_grad():
             for p, avg in zip(trainer.model.parameters(), self.avg):
-                p.copy_(avg.to(p.dtype))
-        trainer.log(f"SWA: Mittel aus {self.n} Gewichtsständen übernommen (BatchNorm-Statistiken ggf. neu bestimmen).")
+                p.copy_(avg.to(p.device, p.dtype))
+        bn = _update_batchnorm(trainer)
+        trainer.log(f"SWA: Mittel aus {self.n} Gewichtsständen übernommen" +
+                    (f", BatchNorm-Statistiken aus {bn} Batches neu bestimmt." if bn else "."))
+
+
+def _update_batchnorm(trainer: Any, max_batches: int = 200) -> int:
+    """BatchNorm-Statistiken für gemittelte Gewichte neu bestimmen (wie ``torch.optim.swa_utils.update_bn``)."""
+    import torch
+    from torch import nn
+
+    from .data_utils import to_device
+
+    norms = [m for m in trainer.model.modules() if isinstance(m, nn.modules.batchnorm._BatchNorm)
+             and m.track_running_stats]
+    loader = getattr(trainer, "train_loader", None)
+    if not norms or loader is None:
+        return 0
+    momenta = {m: m.momentum for m in norms}
+    was = trainer.model.training
+    for m in norms:
+        m.reset_running_stats()
+        m.momentum = None                          # kumulativer Mittelwert über alle Batches
+    trainer.model.train()
+    n = 0
+    with torch.no_grad():
+        for batch in loader:
+            batch = trainer._cast(to_device(batch, trainer.device))
+            inputs = batch["inputs"] if isinstance(batch, dict) else batch
+            from .paradigms import call_model
+
+            with trainer.autocast():
+                call_model(trainer.model, inputs, attention_mask=batch.get("attention_mask") if isinstance(
+                    batch, dict) else None)
+            n += 1
+            if n >= max_batches:
+                break
+    for m, mom in momenta.items():
+        m.momentum = mom
+    trainer.model.train(was)
+    return n
 
 
 class LISA(Callback):

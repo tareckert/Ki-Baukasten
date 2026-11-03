@@ -212,6 +212,10 @@ class LoadConfig(BaseConfig):
     path = Param("gewichte.pt", tooltip=T(
         "Datei mit Werten (.pt: Tensor oder dict; .npy: NumPy-Array).", "Übernimmt externe Gewichte.", "Transfer."))
     key = Param(None, type=str, tooltip=T("Schlüssel im dict (.pt).", "Welcher Tensor.", "Bei dict-Dateien."))
+    allow_pickle = Param(False, level=Level.EXPERT, tooltip=T(
+        "Die Datei auch dann laden, wenn sie beliebige Python-Objekte enthält (Pickle – kann beim Laden Code "
+        "ausführen).", "Standardmäßig wird nur geladen, was keinen Code ausführen kann (weights_only).",
+        "Nur bei Dateien aus vertrauenswürdiger Quelle."))
 
 
 class CopyConfig(BaseConfig):
@@ -416,7 +420,9 @@ def _load(a: LoadConfig):
 
             value = torch.from_numpy(np.load(path))
         else:
-            value = torch.load(path, map_location="cpu", weights_only=False)
+            from ..core.safeio import safe_load
+
+            value = safe_load(path, "cpu", a.allow_pickle, "Gewichtsdatei")
             if isinstance(value, dict):
                 if a.key is None:
                     raise ConfigError(f"{path} enthält ein dict – bitte 'key' angeben.")

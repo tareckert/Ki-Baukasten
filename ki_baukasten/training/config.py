@@ -152,6 +152,10 @@ class StabilityConfig(BaseConfig):
         "skip": "Schritt überspringen (Gradienten verwerfen)",
         "rollback": "auf den letzten guten Stand zurückspringen und die Lernrate senken",
     }, tooltip=T("Reaktion auf eine Spitze.", "rollback hilft, wenn das Modell schon 'abgerutscht' ist.", "skip."))
+    spike_reset_after = Param(5, min=1, level=Level.ADVANCED, tooltip=T(
+        "Nach so vielen Spitzen in Folge gilt das höhere Verlustniveau als neue Normalität (Mittelwert neu gesetzt).",
+        "Nach Curriculum-Stufe, Auftauen oder Pruning steigt der Verlust dauerhaft – ohne Neukalibrierung sperrte "
+        "der Schutz jedes weitere Training aus.", "5."))
     rollback_every = Param(50, min=1, level=Level.ADVANCED, tooltip=T(
         "Alle n Schritte einen Sicherungsstand im RAM ablegen (rollback).", "Wie weit zurückgesprungen wird.",
         "Kostet eine Kopie von Modell + Optimierer im RAM."))
@@ -314,6 +318,31 @@ class TrainingConfig(BaseConfig):
         "ignore": "nichts tun (nicht empfohlen)",
     }, group="Stabilität", level=Level.ADVANCED, tooltip=T(
         "Verhalten bei NaN/Inf in Verlust oder Gradienten.", "Schützt vor Zerstörung der Gewichte.", "skip."))
+    max_skipped_steps = Param(100, type=int, min=1, nullable=True, group="Stabilität", level=Level.ADVANCED,
+                              tooltip=T(
+        "Abbruch nach so vielen aufeinanderfolgenden Schritten ohne erfolgreiche Aktualisierung (NaN/Inf, "
+        "Verlust-Spitzen) – mit Ursache in der Meldung (None = nie abbrechen).",
+        "Ohne Grenze liefe ein Training, in dem kein Schritt mehr gelingt, mit max_steps endlos weiter (z. B. in "
+        "einer nächtlichen Suche).", "100."), off=None, on=100)
+    max_minutes = Param(None, type=float, min=0.0, nullable=True, group="Ablauf", tooltip=T(
+        "Wanduhr-Grenze für das Training in Minuten – geprüft nach jedem Batch, auch wenn Schritte misslingen "
+        "(None = keine).", "Feste Zeitbudgets; das Training endet sauber mit dem bis dahin Gelernten.",
+        "Cluster-Zeitslots, Suchen über Nacht."), on=60.0)
+    final_weights = Param("auto", choices={
+        "auto": "beste bewertete (Early Stopping restore_best) > SWA > EMA > letzte",
+        "beste": "beste Gewichte laut Early Stopping",
+        "swa": "SWA-Mittel",
+        "ema": "EMA-Gewichte",
+        "letzte": "Gewichte nach dem letzten Schritt",
+    }, group="Ablauf", level=Level.ADVANCED, tooltip=T(
+        "Welche Gewichte das Modell nach dem Training hat, wenn mehrere Verfahren sie bestimmen wollen (EMA, SWA, "
+        "Early Stopping) – festgelegt statt Zufall der Callback-Reihenfolge; die Wahl wird protokolliert.",
+        "Ohne feste Rangfolge überschreiben sich die Verfahren gegenseitig.", "auto."))
+    frozen_norms_eval = Param(True, group="Stabilität", level=Level.ADVANCED, tooltip=T(
+        "BatchNorm-Schichten, deren Gewichte eingefroren sind (z. B. vortrainiertes Rückgrat, LoRA-Basis), im "
+        "Auswertungsmodus lassen – ihre Laufstatistiken bleiben dann wirklich unverändert.",
+        "Sonst ändern sich die Statistiken eines 'eingefrorenen' Rückgrats trotzdem mit jedem Batch.",
+        "an (Standard beim Feintuning)."))
     curriculum = NestedParam(CurriculumConfig, group="Daten", level=Level.ADVANCED)
 
     # --- Ablauf ---------------------------------------------------------------

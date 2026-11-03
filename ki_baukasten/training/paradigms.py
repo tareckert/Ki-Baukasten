@@ -195,8 +195,14 @@ class Paradigm:
         return {"main": list(model.named_parameters())}
 
     def training_step(self, trainer: Any, batch: dict) -> dict[str, float]:
+        replay = trainer.rng_snapshot() if trainer.cfg.regularization.sam_rho > 0 else None
         loss, metrics = self.compute(trainer, batch, train=True)
-        trainer.optimize(loss, closure=lambda: self.compute(trainer, batch, train=True)[0])
+
+        def closure() -> torch.Tensor:
+            with trainer.rng_replay(replay):      # SAM: dieselbe Augmentierung und dieselben Dropout-Masken
+                return self.compute(trainer, batch, train=True)[0]
+
+        trainer.optimize(loss, closure=closure)
         return metrics
 
     @torch.no_grad()
@@ -570,6 +576,10 @@ class DistillationConfig(BaseConfig):
     teacher_checkpoint = Param(None, type=str, tooltip=T(
         "Pfad zu trainierten Lehrer-Gewichten (.pt) für 'teacher'.", "Ohne Gewichte lehrt der Lehrer Zufall!",
         "Pflicht in der Praxis, wenn 'teacher' gesetzt ist."))
+    allow_pickle = Param(False, level=Level.EXPERT, tooltip=T(
+        "Die Lehrer-Datei auch dann laden, wenn sie beliebige Python-Objekte enthält (Pickle – kann beim Laden Code "
+        "ausführen).", "Standardmäßig wird nur geladen, was keinen Code ausführen kann (weights_only).",
+        "Nur bei Dateien aus vertrauenswürdiger Quelle."))
     teacher_project = Param(None, type=str, tooltip=T(
         "Ordner eines gespeicherten Projekts als Lehrer (Project.save).",
         "Bequemster Weg: trainiertes Projekt komplett als Lehrer verwenden.", "ausgaben/mein_grosses_modell."))
@@ -660,7 +670,9 @@ def load_teacher(cfg: DistillationConfig, device: torch.device) -> nn.Module:
     elif cfg.teacher is not None:
         teacher = cfg.teacher.build()
         if cfg.teacher_checkpoint:
-            state = torch.load(cfg.teacher_checkpoint, map_location="cpu", weights_only=False)
+            from ..core.safeio import safe_load
+
+            state = safe_load(cfg.teacher_checkpoint, "cpu", cfg.allow_pickle, "Lehrer-Checkpoint")
             teacher.load_state_dict(state.get("model", state) if isinstance(state, dict) else state)
     else:
         raise TrainingError("Distillation braucht einen Lehrer: args.teacher (+ teacher_checkpoint), "
@@ -973,6 +985,10 @@ class DPOConfig(BaseConfig):
     reference_checkpoint = Param(None, type=str, tooltip=T(
         "Gewichte des Referenzmodells (None = Kopie des Start-Modells).", "Ankerpunkt der Optimierung.", "Meist None."),
         level=Level.ADVANCED)
+    allow_pickle = Param(False, level=Level.EXPERT, tooltip=T(
+        "Die Referenz-Datei auch dann laden, wenn sie beliebige Python-Objekte enthält (Pickle – kann beim Laden Code "
+        "ausführen).", "Standardmäßig wird nur geladen, was keinen Code ausführen kann (weights_only).",
+        "Nur bei Dateien aus vertrauenswürdiger Quelle."))
 
 
 class DPO(Paradigm):
@@ -981,7 +997,9 @@ class DPO(Paradigm):
     def setup(self, trainer):
         ref = copy.deepcopy(trainer.model)
         if self.cfg.reference_checkpoint:
-            state = torch.load(self.cfg.reference_checkpoint, map_location="cpu", weights_only=False)
+            from ..core.safeio import safe_load
+
+            state = safe_load(self.cfg.reference_checkpoint, "cpu", self.cfg.allow_pickle, "Referenz-Checkpoint")
             ref.load_state_dict(state.get("model", state))
         ref.requires_grad_(False)
         self.reference = ref.eval()

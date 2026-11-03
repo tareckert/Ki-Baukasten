@@ -482,7 +482,9 @@ def export_model(model: nn.Module, path: str | Path, fmt: str = "export", exampl
     if fmt == "state_dict":
         state = {k: v for k, v in m.state_dict().items() if not (isinstance(v, torch.Tensor) and v.numel() == 0
                                                                  and k in report.removed)}
-        torch.save(state, path)
+        from ..core.safeio import atomic_save
+
+        atomic_save(state, path)
         return (path, report) if return_report else path
     if example is None:
         raise ValueError("Für diesen Export wird eine Beispiel-Eingabe benötigt (example=...).")

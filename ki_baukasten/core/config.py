@@ -838,17 +838,16 @@ class BaseConfig:
 
     def save(self, path: str | Path, only_changed: bool = False) -> Path:
         """Speichert als JSON (``.json``) oder YAML (``.yaml``/``.yml``, benötigt PyYAML)."""
+        from .safeio import atomic_write_text
+
         path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
         if path.suffix in (".yaml", ".yml"):
             import yaml  # optional
 
-            path.write_text(
-                yaml.safe_dump(self.to_dict(only_changed=only_changed), allow_unicode=True, sort_keys=False),
-                encoding="utf-8",
-            )
+            text = yaml.safe_dump(self.to_dict(only_changed=only_changed), allow_unicode=True, sort_keys=False)
         else:
-            self.to_json(path, only_changed=only_changed)
+            text = self.to_json(only_changed=only_changed)
+        atomic_write_text(path, text)          # nie halb geschrieben, auch bei Absturz
         return path
 
     @classmethod

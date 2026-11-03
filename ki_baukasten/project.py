@@ -2294,6 +2294,7 @@ class Project:
         Im verteilten Training rufen alle Prozesse ``save`` auf (FSDP sammelt die Gewichte ein);
         geschrieben wird nur von Prozess 0.
         """
+        from .core.safeio import atomic_save, atomic_write_text
         from .training.distributed import is_main_process
 
         d = Path(directory or Path(self.config.output_dir) / self.config.name)
@@ -2306,15 +2307,14 @@ class Project:
         d.mkdir(parents=True, exist_ok=True)
         self.config.save(d / "projekt.json", only_changed=self.config.deployment.export.compact_config)
         if state is not None:
-            torch.save(state, d / "modell.pt")
-        (d / "verlauf.json").write_text(json.dumps(self.history, ensure_ascii=False, indent=1, default=str),
-                                        encoding="utf-8")
+            atomic_save(state, d / "modell.pt")
+        atomic_write_text(d / "verlauf.json", json.dumps(self.history, ensure_ascii=False, indent=1, default=str))
         from .analysis.modelcard import data_sizes
 
         results = {k: _numbers(getattr(self, k)) for k in _RESULTS}
         results["daten"] = data_sizes(self) or getattr(self, "_saved_sizes", None) or {}
         if any(results.values()):                    # Test/Basis/Kalibrierung – für Modellkarte nach load()
-            (d / "ergebnisse.json").write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+            atomic_write_text(d / "ergebnisse.json", json.dumps(results, ensure_ascii=False, indent=1))
         from .analysis.modelcard import environment_info
         from .data.artifacts import export_artifacts
 
@@ -2323,12 +2323,10 @@ class Project:
         except Exception:  # noqa: BLE001 - ohne ladbare Daten gibt es eben keine Vorverarbeitung
             artifacts = {}
         if artifacts:
-            (d / "vorverarbeitung.json").write_text(json.dumps(artifacts, ensure_ascii=False, default=str),
-                                                    encoding="utf-8")
+            atomic_write_text(d / "vorverarbeitung.json", json.dumps(artifacts, ensure_ascii=False, default=str))
         if self.config.deployment.model_card:
-            (d / "umgebung.json").write_text(json.dumps(environment_info(), ensure_ascii=False, indent=1),
-                                             encoding="utf-8")
-            (d / "MODELLKARTE.md").write_text(self.model_card(), encoding="utf-8")
+            atomic_write_text(d / "umgebung.json", json.dumps(environment_info(), ensure_ascii=False, indent=1))
+            atomic_write_text(d / "MODELLKARTE.md", self.model_card())
         return d
 
     @classmethod

@@ -180,6 +180,10 @@ class TensorFileConfig(BaseConfig):
     path = Param("daten.pt", tooltip=T(
         "torch.save-Datei mit dict von Tensoren (z. B. inputs/targets).", "Beliebige vorbereitete Daten.", "Eigene Daten."))
     val_path = Param(None, type=str, tooltip=T("Optionale Validierungsdatei.", "Eigene Validierung.", "Optional."))
+    allow_pickle = Param(False, level=Level.EXPERT, tooltip=T(
+        "Die Datendatei auch dann laden, wenn sie beliebige Python-Objekte enthält (Pickle – kann beim Laden Code "
+        "ausführen).", "Standardmäßig wird nur geladen, was keinen Code ausführen kann (weights_only).",
+        "Nur bei Dateien aus vertrauenswürdiger Quelle."))
 
 
 # ===========================================================================
@@ -407,8 +411,10 @@ def _anomaly(a: AnomalyDataConfig) -> DatasetBundle:
 
 
 def _tensor_file(a: TensorFileConfig) -> DatasetBundle:
-    train = torch.load(a.path, map_location="cpu", weights_only=False)
-    val = torch.load(a.val_path, map_location="cpu", weights_only=False) if a.val_path else None
+    from ..core.safeio import safe_load
+
+    train = safe_load(a.path, "cpu", a.allow_pickle, "Datendatei")
+    val = safe_load(a.val_path, "cpu", a.allow_pickle, "Datendatei") if a.val_path else None
     return DatasetBundle(train, val, info={"task": "custom"})
 
 
