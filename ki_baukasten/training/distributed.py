@@ -66,8 +66,9 @@ def _numpy_free_broadcast():
     import torch.distributed as dist
     from torch.distributed.optim import zero_redundancy_optimizer as zro
 
-    def broadcast_object(obj: Any, src_rank: int, group: Any = dist.group.WORLD,
-                         device: torch.device = torch.device("cpu")) -> Any:
+    def broadcast_object(obj: Any, src_rank: int, group: Any = None, device: Any = None) -> Any:
+        group = dist.group.WORLD if group is None else group
+        device = torch.device("cpu") if device is None else device
         if dist.get_rank() == src_rank:
             buffer = io.BytesIO()
             torch.save(obj, buffer)

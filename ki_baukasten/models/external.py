@@ -80,6 +80,10 @@ class ExternalModelConfig(ModelConfig):
     strict = Param(True, tooltip=T(
         "Fehlende/überzählige Gewichte als Fehler behandeln.",
         "Aus: teilweise laden (z. B. neuer Kopf); der Bericht zeigt, was fehlte.", "an."), level=Level.ADVANCED)
+    trust_remote_code = Param(False, level=Level.EXPERT, tooltip=T(
+        "Beim Hugging-Face-Import Python-Code aus dem Modellordner ausführen lassen.",
+        "Standardmäßig wird nie fremder Code ausgeführt – nur Gewichte werden gelesen.",
+        "Nur bei Modellen aus vertrauenswürdiger Quelle."))
     hf_task = Param("auto", choices={
         "auto": "Kopf aus der Hugging-Face-Konfiguration", "causal_lm": "Sprachmodell", "base": "nur Rumpf",
         "sequence_classification": "Klassifikation"}, tooltip=T(
@@ -158,19 +162,27 @@ def _load_state(path: Path, fmt: str, allow_pickle: bool) -> dict[str, torch.Ten
     return {k: v for k, v in state.items() if isinstance(v, torch.Tensor)}
 
 
-def _load_hf(path: str, task: str) -> nn.Module:
+def _load_hf(path: str, task: str, trust_remote_code: bool = False) -> nn.Module:
+    """Hugging-Face-Modell laden – im Offline-Modus (Standard) nur aus einem lokalen Ordner, ohne Netzwerkzugriff und
+    ohne fremden Python-Code (``trust_remote_code`` nur auf ausdrücklichen Wunsch)."""
+    from ..core.offline import is_offline, require_network
+
     try:
         import transformers  # type: ignore
     except ImportError as exc:
         raise ImportError("Hugging-Face-Import braucht 'pip install transformers'.") from exc
+    local = Path(path).is_dir()
+    if not local:
+        require_network(f"Das Laden von '{path}' vom Modell-Hub")       # kein Ordner → wäre eine Hub-Anfrage
+    kw = {"local_files_only": is_offline() or local, "trust_remote_code": bool(trust_remote_code)}
     classes = {"causal_lm": "AutoModelForCausalLM", "sequence_classification": "AutoModelForSequenceClassification",
                "base": "AutoModel"}
     if task == "auto":
-        cfg = transformers.AutoConfig.from_pretrained(path)
+        cfg = transformers.AutoConfig.from_pretrained(path, **kw)
         archs = getattr(cfg, "architectures", None) or []
         task = "causal_lm" if any("CausalLM" in a or "LMHead" in a for a in archs) else (
             "sequence_classification" if any("SequenceClassification" in a for a in archs) else "base")
-    return getattr(transformers, classes[task]).from_pretrained(path)
+    return getattr(transformers, classes[task]).from_pretrained(path, **kw)
 
 
 class ExternalModel(BaseModel):
@@ -214,7 +226,7 @@ class ExternalModel(BaseModel):
                     raise ConfigError(f"Gewichte passen nicht: fehlend {list(missing)[:5]}, überzählig "
                                       f"{list(unexpected)[:5]} – key_map anpassen oder strict = false.")
         elif fmt == "huggingface":
-            self.inner = _load_hf(c.path, c.hf_task)
+            self.inner = _load_hf(c.path, c.hf_task, c.trust_remote_code)
         else:
             raise ConfigError(f"Unbekanntes Format '{fmt}'.")
         try:

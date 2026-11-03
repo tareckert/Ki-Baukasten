@@ -185,7 +185,7 @@ class Service:
             return "generieren", json.dumps({"prompt": "Der", "max_new_tokens": 40}, ensure_ascii=False)
         if self.kind == "tabelle":
             cols = self.info["preprocessor"].input_columns
-            return "vorhersage", json.dumps({"daten": [{c: "" for c in cols}]}, ensure_ascii=False, indent=1)
+            return "vorhersage", json.dumps({"daten": [dict.fromkeys(cols, "")]}, ensure_ascii=False, indent=1)
         if self.kind == "text":
             return "vorhersage", json.dumps({"daten": ["Ein Beispieltext."]}, ensure_ascii=False)
         return "vorhersage", json.dumps({"daten": [{"base64": "…"}]} if self.kind in ("bild", "audio") else

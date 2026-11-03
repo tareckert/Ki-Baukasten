@@ -20,15 +20,13 @@ Fabrik-Signatur: ``factory(args) -> DatasetBundle`` mit ``train``, optional
 
 from __future__ import annotations
 
-import csv
 import math
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 import torch
 
 from ..core import BaseConfig, Level, Param, T, create_registry
+from .types import DatasetBundle  # noqa: F401 - bleibt hier importierbar
 from .files import (CSVConfig, ImageFolderConfig, TextClassificationConfig, load_csv, load_image_folder,
                     load_text_classification)
 from .tokenizers import KINDS as TOKENIZERS, CharTokenizer, make_tokenizer  # noqa: F401 - CharTokenizer: Export
@@ -45,16 +43,6 @@ DATASETS = create_registry(
     ),
     context_doc="factory(args) -> DatasetBundle(train, val, info)",
 )
-
-
-@dataclass
-class DatasetBundle:
-    """Ergebnis eines Datensatzes: Trainings-/Validierungsdaten + Zusatzinfos."""
-
-    train: Any
-    val: Any = None
-    info: dict[str, Any] = field(default_factory=dict)
-    test: Any = None            # optionale, nie fürs Training benutzte Testmenge (Project.test)
 
 
 BEISPIELTEXT = (

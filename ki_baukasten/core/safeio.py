@@ -23,7 +23,6 @@ import time
 from pathlib import Path
 from typing import Any
 
-import torch
 
 MANIFEST = "manifest.json"
 
@@ -75,6 +74,8 @@ def _atomic(path: str | Path, write: Any) -> str:
 
 def atomic_save(obj: Any, path: str | Path) -> str:
     """``torch.save`` atomar → SHA-256 der geschriebenen Datei."""
+    import torch
+
     return _atomic(path, lambda w: torch.save(obj, w))
 
 
@@ -102,6 +103,8 @@ def safe_load(path: str | Path, map_location: Any = None, allow_pickle: bool = F
     Enthält die Datei beliebige Python-Objekte, wird sie nur mit ``allow_pickle=True`` geladen – das ist eine
     ausdrückliche Vertrauenserklärung für genau diese Datei.
     """
+    import torch
+
     try:
         return torch.load(path, map_location=map_location, weights_only=True)
     except Exception as exc:  # noqa: BLE001 - UnpicklingError, RuntimeError je nach Torch-Version

@@ -60,19 +60,59 @@ Paketübersicht
 
 from __future__ import annotations
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
-from .core import (BaseConfig, BuildError, ComponentListParam, ComponentParam, ComponentSpec, ConfigError,
+import importlib
+from typing import TYPE_CHECKING, Any
+
+# Der Kern (Konfiguration, Tooltips, Registries, Selektoren) braucht kein PyTorch und wird sofort geladen.
+from .core import (BaseConfig, BuildError, ComponentListParam, ComponentParam, ComponentSpec, ConfigError,  # noqa: E402
                    ConfigListParam, FreeConfig, KIBaukastenError, Level, NestedParam, Param, T, Tooltip,
                    TrainingError, all_registries, register, registry, select_indices)
-from . import components, models, training, memory, tensor, compress, data, presets, analysis  # noqa: E402,F401
-from . import requirements, techniques, workflow  # noqa: E402,F401
-from .memory import MemoryConfig, estimate_memory  # noqa: E402
-from .models import BaseModel, ModelConfig, build_model  # noqa: E402
-from .presets import DOMAINS, MEMORY_PROFILES, apply_memory_profile, get_preset, presets_by_domain  # noqa: E402
-from .project import Project, ProjectConfig  # noqa: E402
-from .tensor import ModuleRuleConfig, ModuleSurgeon, TensorRuleConfig, TensorSurgeon  # noqa: E402
-from .training import Trainer, TrainingConfig  # noqa: E402
+
+# Alles Weitere wird erst beim ersten Zugriff importiert (``from ki_baukasten import Project`` funktioniert wie
+# gewohnt): so starten Konfigurationseditor, CLI-Hilfe und Doku-Erzeugung sofort, und der Kern ist auch ohne
+# installiertes PyTorch importierbar.
+_LAZY: dict[str, str] = {
+    "Project": ".project", "ProjectConfig": ".project",
+    "Trainer": ".training", "TrainingConfig": ".training",
+    "MemoryConfig": ".memory", "estimate_memory": ".memory",
+    "BaseModel": ".models", "ModelConfig": ".models", "build_model": ".models",
+    "DOMAINS": ".presets", "MEMORY_PROFILES": ".presets", "apply_memory_profile": ".presets",
+    "get_preset": ".presets", "presets_by_domain": ".presets",
+    "ModuleRuleConfig": ".tensor", "ModuleSurgeon": ".tensor", "TensorRuleConfig": ".tensor",
+    "TensorSurgeon": ".tensor",
+}
+_SUBMODULES = ("components", "models", "training", "memory", "tensor", "compress", "data", "presets", "analysis",
+               "requirements", "techniques", "workflow", "project", "ui", "core")
+
+if TYPE_CHECKING:  # pragma: no cover - nur für Editoren/Typprüfer
+    from . import analysis, components, compress, data, memory, models, presets, tensor, training, workflow  # noqa: F401
+    from . import requirements, techniques  # noqa: F401
+    from .memory import MemoryConfig, estimate_memory  # noqa: F401
+    from .models import BaseModel, ModelConfig, build_model  # noqa: F401
+    from .presets import DOMAINS, MEMORY_PROFILES, apply_memory_profile, get_preset, presets_by_domain  # noqa: F401
+    from .project import Project, ProjectConfig  # noqa: F401
+    from .tensor import ModuleRuleConfig, ModuleSurgeon, TensorRuleConfig, TensorSurgeon  # noqa: F401
+    from .training import Trainer, TrainingConfig  # noqa: F401
+
+
+def __getattr__(name: str) -> Any:
+    target = _LAZY.get(name)
+    if target is not None:
+        value = getattr(importlib.import_module(target, __name__), name)
+        globals()[name] = value
+        return value
+    if name in _SUBMODULES:
+        module = importlib.import_module(f".{name}", __name__)
+        globals()[name] = module
+        return module
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_LAZY) | set(_SUBMODULES))
+
 
 __all__ = [
     "__version__", "Project", "ProjectConfig", "Trainer", "TrainingConfig", "MemoryConfig", "TensorRuleConfig",

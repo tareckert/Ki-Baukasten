@@ -39,6 +39,7 @@ import torch
 from torch import nn
 
 from .core import BaseConfig, ComponentParam, ConfigError, ConfigListParam, Level, NestedParam, Param, T
+from .core.offline import RuntimeConfig, apply_runtime
 from .analysis.goals import GoalsConfig
 from .analysis.inference import InferenceConfig
 from .analysis.targets import DeploymentConfig
@@ -87,6 +88,7 @@ class ProjectConfig(BaseConfig):
         "Standard-Einstellungen für generate()/ask() (Temperatur, top_p, Beam Search, Wiederholungssperre …).",
         "Einmal einstellen, überall gleich – auch im HTTP-Server.", "Sprachmodelle."))
     workflow = NestedParam(WorkflowConfig, group="Ablauf")
+    runtime = NestedParam(RuntimeConfig, group="Laufzeit", level=Level.ADVANCED)
     auto_fit_dims = Param(True, tooltip=T(
         "Modellgrößen (Ein-/Ausgabe, Vokabular, Beobachtungen …) automatisch an Daten/Umgebung anpassen.",
         "Vorlagen passen dadurch ohne Handarbeit zu jedem Datensatz.", "Aus, wenn exakte Werte erzwungen werden sollen."),
@@ -94,6 +96,12 @@ class ProjectConfig(BaseConfig):
     output_dir = Param("ausgaben", tooltip=T(
         "Basisordner für Ausgaben (Checkpoints, Protokolle, gespeicherte Projekte).", "Ordnung.", "ausgaben."),
         level=Level.ADVANCED)
+
+    @classmethod
+    def _on_load(cls, data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+        from .core.migrations import migrate
+
+        return migrate(data)
 
 
 #: Bereiche, deren Änderung ein trainiertes Modell nicht ungültig macht.
@@ -115,7 +123,7 @@ def _numbers(d: Any) -> dict[str, Any]:
 
 _STRUCTURE_MEMORY = ("param_dtype", "quantization", "quant_bits", "quant_group_size", "quant_skip", "quant_only",
                      "quant_compute_dtype", "quant_targets", "lora")
-_KEEP_MODEL = {"inference", "generation", "deployment", "goals", "workflow", "compression", "name", "description",
+_KEEP_MODEL = {"inference", "generation", "deployment", "goals", "workflow", "compression", "runtime", "name", "description",
                "domain", "output_dir"}
 
 
@@ -164,6 +172,7 @@ class Project:
         self.last_baseline: dict[str, float] = {}
         self.last_export: Any = None                 # Bericht des letzten Exports (was entfernt/eingerechnet wurde)
         self._artifacts: dict[str, Any] | None = None  # gespeicherte Vorverarbeitung (Project.load)
+        apply_runtime(self.config.runtime)              # Offline-Modus, Umgebungsvariablen, Netzwerksperre
         self._built_from: str | None = None          # Aufbau-Einstellungen, aus denen self.model gebaut wurde
         self._reference: dict | None = None          # Ausgangsvorlage (Wirkungsprüfung meldet nur eigene Änderungen)
         self._auto_done: dict[str, Any] = {}         # von auto_lr/auto_batch_size gesetzte Werte (Nutzer gewinnt)
@@ -330,8 +339,11 @@ class Project:
 
     @classmethod
     def from_file(cls, path: str | Path) -> "Project":
-        """Projekt aus JSON/YAML-Datei."""
-        return cls(ProjectConfig.load(path))
+        """Projekt aus JSON/YAML-Datei (ältere Dateien werden kontrolliert migriert; Hinweise in ``notes``)."""
+        config = ProjectConfig.load(path)
+        project = cls(config)
+        project.notes.extend(getattr(config, "_load_notes", []))
+        return project
 
     # ================================================================ Einstellungen
     def set(self, path: str, value: Any) -> "Project":
@@ -930,6 +942,7 @@ class Project:
     def build(self) -> nn.Module:
         """Baut das Modell (inkl. automatischer Dimensionen und Tensor-Chirurgie)."""
         cfg = self.config
+        apply_runtime(cfg.runtime)
         if cfg.auto_fit_dims:
             self._fit_dims()
         cfg.validate()
@@ -2305,7 +2318,9 @@ class Project:
         if not is_main_process():
             return d
         d.mkdir(parents=True, exist_ok=True)
-        self.config.save(d / "projekt.json", only_changed=self.config.deployment.export.compact_config)
+        from .core.migrations import meta
+
+        self.config.save(d / "projekt.json", only_changed=self.config.deployment.export.compact_config, meta=meta())
         if state is not None:
             atomic_save(state, d / "modell.pt")
         atomic_write_text(d / "verlauf.json", json.dumps(self.history, ensure_ascii=False, indent=1, default=str))

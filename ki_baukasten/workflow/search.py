@@ -276,8 +276,8 @@ def _evolution(dims, s, rng, evaluate, start) -> None:
         scored.sort(key=lambda x: x[0])
         nxt = [scored[0][1]]                                      # Elitismus: Bester überlebt unverändert
 
-        def pick():
-            a, b = rng.sample(scored, 2) if len(scored) > 1 else (scored[0], scored[0])
+        def pick(pool=scored):
+            a, b = rng.sample(pool, 2) if len(pool) > 1 else (pool[0], pool[0])
             return a[1] if a[0] <= b[0] else b[1]
         while len(nxt) < s.population:
             mother, father = pick(), pick()

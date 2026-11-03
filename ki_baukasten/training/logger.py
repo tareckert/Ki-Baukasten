@@ -49,6 +49,7 @@ from typing import Any
 import torch
 
 from ..core import BaseConfig, ComponentListParam, Level, Param, T, create_registry
+from ..core.offline import is_offline, is_remote_uri
 from ..core.config import flatten_dict
 
 LEVELS = {"still": 0, "minimal": 1, "normal": 2, "ausfuehrlich": 3, "debug": 4}
@@ -325,8 +326,9 @@ class TensorBoardBackend(LogBackend):
 class WandbConfig(BackendConfig):
     project = Param("ki-baukasten", tooltip=T("W&B-Projekt.", "Läufe gruppieren.", "Projektname."))
     entity = Param(None, type=str, nullable=True, tooltip=T("W&B-Team/Benutzer (None = Standard).", "", ""))
-    mode = Param("online", choices=["online", "offline", "disabled"], tooltip=T(
-        "online, offline (später synchronisieren) oder aus.", "Ohne Internet: offline.", "online."))
+    mode = Param("offline", choices=["online", "offline", "disabled"], tooltip=T(
+        "offline (lokal speichern, später mit 'wandb sync' hochladen), online oder aus. Bei runtime.offline wird "
+        "'online' automatisch zu 'offline'.", "Ohne Internet: offline – nichts verlässt den Rechner.", "offline."))
 
 
 class WandbBackend(LogBackend):
@@ -339,8 +341,13 @@ class WandbBackend(LogBackend):
         except ImportError:
             warnings.warn("wandb nicht installiert ('pip install wandb') – Ziel übersprungen.")
             return
+        mode = self.a.mode
+        if mode == "online" and is_offline():
+            warnings.warn("W&B: runtime.offline ist an – Modus 'online' wird zu 'offline' (lokal speichern; später "
+                          "'wandb sync').")
+            mode = "offline"
         self.run = wandb.init(project=self.a.project, entity=self.a.entity, name=run.name, config=config,
-                              dir=str(run.directory), mode=self.a.mode, reinit=True)
+                              dir=str(run.directory), mode=mode, reinit=True)
 
     def metrics(self, step, values, phase):
         if self.run is not None:
@@ -367,8 +374,14 @@ class MLflowBackend(LogBackend):
         except ImportError:
             warnings.warn("mlflow nicht installiert ('pip install mlflow') – Ziel übersprungen.")
             return
-        if self.a.tracking_uri:
-            mlflow.set_tracking_uri(self.a.tracking_uri)
+        uri = self.a.tracking_uri or os.environ.get("MLFLOW_TRACKING_URI")
+        if is_offline() and is_remote_uri(uri):
+            local = (run.directory / "mlruns").resolve().as_uri()
+            warnings.warn(f"MLflow: runtime.offline ist an – der entfernte Server '{uri}' wird nicht verwendet, "
+                          f"stattdessen lokal nach {local}.")
+            uri = local
+        if uri:
+            mlflow.set_tracking_uri(uri)
         mlflow.set_experiment(self.a.experiment)
         mlflow.start_run(run_name=run.name)
         flat = {k: str(v)[:250] for k, v in flatten_dict(config).items()}

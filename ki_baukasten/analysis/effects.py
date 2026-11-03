@@ -36,11 +36,7 @@ class InactiveSetting:
         return f"{self.path} = {self.value!r} wirkt nicht: {self.reason} → {self.fix}"
 
 
-def _get(cfg: BaseConfig, path: str, default: Any = None) -> Any:
-    try:
-        return cfg.get(path)
-    except Exception:  # noqa: BLE001 - Einstellung gibt es in dieser Konfiguration nicht
-        return default
+from ..core.config import safe_get as _get  # noqa: E402 - gemeinsame, präzise Variante
 
 
 def _images(cfg: BaseConfig) -> bool:

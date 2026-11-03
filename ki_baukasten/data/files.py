@@ -224,7 +224,7 @@ class CSVConfig(BaseConfig):
 
 
 def load_csv(a: CSVConfig) -> Any:
-    from .datasets import DatasetBundle
+    from .types import DatasetBundle
 
     with open(a.path, newline="", encoding="utf-8") as f:
         rows = list(csv.reader(f, delimiter=a.delimiter))
@@ -318,7 +318,7 @@ class TextClassificationConfig(BaseConfig):
 
 
 def load_text_classification(a: TextClassificationConfig) -> Any:
-    from .datasets import DatasetBundle
+    from .types import DatasetBundle
 
     if a.path:
         delim = ("\t" if str(a.path).endswith((".tsv", ".tab")) else ",") if a.delimiter == "auto" else a.delimiter
@@ -399,7 +399,7 @@ def _scan(folder: Path, classes: list[str] | None, limit: int | None) -> tuple[l
 
 
 def load_image_folder(a: ImageFolderConfig) -> Any:
-    from .datasets import DatasetBundle
+    from .types import DatasetBundle
 
     root = Path(a.path)
     if not root.is_dir():

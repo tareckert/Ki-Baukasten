@@ -648,6 +648,22 @@ def _short_repr(value: Any, limit: int = 60) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _not_serializable(o: Any) -> Any:
+    raise ConfigError(
+        f"Wert {o!r} ist nicht JSON-serialisierbar. Tipp: eigene Funktionen/Objekte "
+        f"in einer Registry registrieren und per Namen referenzieren."
+    )
+
+
+def safe_get(cfg: "BaseConfig", path: str, default: Any = None) -> Any:
+    """``cfg.get(path)`` – bei einem Pfad, den es in dieser Konfiguration nicht gibt, ``default``. Nur
+    Konfigurationsfehler werden abgefangen; echte Programmfehler bleiben sichtbar."""
+    try:
+        return cfg.get(path)
+    except (ConfigError, AttributeError, KeyError, IndexError):
+        return default
+
+
 def flatten_dict(data: Mapping, prefix: str = "") -> dict[str, Any]:
     """``{"a": {"b": 1}}`` → ``{"a.b": 1}`` (Listen bleiben als Ganzes erhalten)."""
     out: dict[str, Any] = {}
@@ -817,13 +833,8 @@ class BaseConfig:
     def to_json(self, path: str | Path | None = None, indent: int = 2, only_changed: bool = False) -> str:
         """Als JSON-Text; mit ``path`` zusätzlich in Datei schreiben."""
 
-        def _fail(o: Any) -> Any:
-            raise ConfigError(
-                f"Wert {o!r} ist nicht JSON-serialisierbar. Tipp: eigene Funktionen/Objekte "
-                f"in einer Registry registrieren und per Namen referenzieren."
-            )
-
-        text = json.dumps(self.to_dict(only_changed=only_changed), indent=indent, ensure_ascii=False, default=_fail)
+        text = json.dumps(self.to_dict(only_changed=only_changed), indent=indent, ensure_ascii=False,
+                          default=_not_serializable)
         if path is not None:
             Path(path).write_text(text + "\n", encoding="utf-8")
         return text
@@ -836,23 +847,34 @@ class BaseConfig:
             text = Path(text_or_path).read_text(encoding="utf-8")
         return cls.from_dict(json.loads(text))
 
-    def save(self, path: str | Path, only_changed: bool = False) -> Path:
-        """Speichert als JSON (``.json``) oder YAML (``.yaml``/``.yml``, benötigt PyYAML)."""
+    def save(self, path: str | Path, only_changed: bool = False, meta: dict[str, Any] | None = None) -> Path:
+        """Speichert als JSON (``.json``) oder YAML (``.yaml``/``.yml``, benötigt PyYAML).
+
+        ``meta``: Zusatzblock (``_meta``) mit Schema-/Programmversion – beim Laden für Migrationen genutzt.
+        """
         from .safeio import atomic_write_text
 
         path = Path(path)
+        data = self.to_dict(only_changed=only_changed)
+        if meta:
+            data = {"_meta": meta, **data}
         if path.suffix in (".yaml", ".yml"):
             import yaml  # optional
 
-            text = yaml.safe_dump(self.to_dict(only_changed=only_changed), allow_unicode=True, sort_keys=False)
+            text = yaml.safe_dump(data, allow_unicode=True, sort_keys=False)
         else:
-            text = self.to_json(only_changed=only_changed)
+            text = json.dumps(data, indent=2, ensure_ascii=False, default=_not_serializable) + "\n"
         atomic_write_text(path, text)          # nie halb geschrieben, auch bei Absturz
         return path
 
     @classmethod
+    def _on_load(cls, data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+        """Hook: gelesene Rohdaten vor ``from_dict`` anpassen (Migrationen) → ``(daten, hinweise)``."""
+        return data, []
+
+    @classmethod
     def load(cls, path: str | Path) -> "BaseConfig":
-        """Lädt JSON oder YAML (an der Dateiendung erkannt)."""
+        """Lädt JSON oder YAML (an der Dateiendung erkannt); Hinweise zu Migrationen in ``_load_notes``."""
         path = Path(path)
         text = path.read_text(encoding="utf-8")
         if path.suffix in (".yaml", ".yml"):
@@ -861,7 +883,10 @@ class BaseConfig:
             data = yaml.safe_load(text) or {}
         else:
             data = json.loads(text)
-        return cls.from_dict(data)
+        data, notes = cls._on_load(data)
+        cfg = cls.from_dict(data)
+        object.__setattr__(cfg, "_load_notes", notes)
+        return cfg
 
     # ------------------------------------------------------------ Kopieren / Ändern
     def copy(self) -> "BaseConfig":

@@ -117,7 +117,7 @@ class DriftReport:
 
 
 def _inputs(data: Any) -> Any:
-    from .datacheck import _tensors
+    from ._datautil import _tensors
 
     x, _, _ = _tensors(data)
     return x

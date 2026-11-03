@@ -213,7 +213,8 @@ def resolve_layer_config(base: C, overrides: Mapping[str, Any] | None, index: in
     cfg = base.copy()
     if not overrides:
         return cfg
-    for selector, changes in overrides.items():
+    for selector in overrides:
+        changes = overrides[selector]
         if str(selector).startswith("_"):
             continue  # Kommentar-Schlüssel
         if matches(selector, index, n):
@@ -233,7 +234,7 @@ def validate_overrides(base: BaseConfig, overrides: Mapping[str, Any] | None, n:
     problems: list[str] = []
     if not overrides:
         return problems
-    for selector, changes in overrides.items():
+    for selector in overrides:
         if str(selector).startswith("_"):
             continue
         try:
