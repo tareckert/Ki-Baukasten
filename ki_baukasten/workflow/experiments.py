@@ -256,12 +256,32 @@ class ExperimentStore:
         fa, fb = _flatten(a), _flatten(b)
         return [(k, fa.get(k), fb.get(k)) for k in sorted(set(fa) | set(fb)) if fa.get(k) != fb.get(k)]
 
+    @staticmethod
+    def _default_columns(lasts: list[dict[str, float]], limit: int = 8) -> list[str]:
+        """Aussagekräftigste Kennzahlen zuerst: Validierung/Test, dann Verlust und Genauigkeit, dann der Rest – ohne
+        Doppelungen (``ergebnis.x`` zeigt dasselbe wie ``x``, solange es ``x`` gibt)."""
+        names = {k for d in lasts for k in d}
+
+        def rank(key: str) -> tuple[int, bool, str]:
+            base = key.removeprefix("ergebnis.")
+            group = 0 if base.startswith(("val_", "test_")) else 1 if base in ("loss", "accuracy") else 2
+            return group, key.startswith("ergebnis."), key
+
+        cols: list[str] = []
+        seen: set[str] = set()
+        for key in sorted(names, key=rank):
+            base = key.removeprefix("ergebnis.")
+            if base not in seen:
+                seen.add(base)
+                cols.append(key)
+        return cols[:limit]
+
     def compare(self, records: list[RunRecord], keys: list[str] | None = None) -> str:
         """Tabelle Lauf × Kennzahl (letzter Wert) plus die Konfigurationsunterschiede zum ersten Lauf."""
         if not records:
             return "(keine Läufe)"
         lasts = [self.last(r.id) | {f"ergebnis.{k}": v for k, v in r.final.items() if isinstance(v, (int, float))} for r in records]
-        cols = keys or sorted({k for d in lasts for k in d})[:8]
+        cols = keys or self._default_columns(lasts)
         head = ["Lauf", "Status", *cols]
         rows = [[r.name[:22], r.status, *[f"{d[c]:.4g}" if c in d else "–" for c in cols]] for r, d in zip(records, lasts)]
         widths = [max(len(str(x)) for x in col) for col in zip(head, *rows)]

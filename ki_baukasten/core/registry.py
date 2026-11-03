@@ -306,6 +306,7 @@ _BUILTIN_MODULES = (
     "ki_baukasten.training.rl",
     "ki_baukasten.memory",
     "ki_baukasten.tensor",
+    "ki_baukasten.compress",
     "ki_baukasten.data",
     "ki_baukasten.presets",
 )

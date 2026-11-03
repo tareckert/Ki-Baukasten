@@ -65,6 +65,23 @@ def test_store_queries_best_and_compare():
     assert ExperimentStore.config_diff({"a": {"b": 1}, "c": 2}, {"a": {"b": 1}, "c": 3, "d": 4}) == [("c", 2, 3), ("d", None, 4)]
 
 
+def test_compare_default_columns_put_validation_first_and_skip_duplicates():
+    s = ExperimentStore()
+    ids = []
+    for name, v in (("a", 0.7), ("b", 0.5)):
+        r = s.start_run(name, {"lr": v})
+        s.log_metrics(r, 0, {"loss": 1.0, "accuracy": 0.3, "beispiele_pro_s": 100.0, "zzz": 1.0}, phase="train")
+        s.log_metrics(r, 0, {"val_loss": v, "val_accuracy": 1 - v}, phase="val")
+        s.finish_run(r, "fertig", {"loss": 1.0, "accuracy": 0.3, "val_loss": v, "extra": 5.0})
+        ids.append(r)
+    text = s.compare([s.get(i) for i in ids])
+    head = text.splitlines()[0].split()
+    assert head[:4] == ["Lauf", "Status", "val_accuracy", "val_loss"]            # Validierung vor allem anderen
+    assert "ergebnis.val_loss" not in head and "ergebnis.loss" not in head      # keine Doppelungen
+    assert "ergebnis.extra" in head                                              # nur im Endergebnis vorhanden → bleibt
+    assert len(head) <= 2 + 8
+
+
 def test_store_artifacts_are_verified_by_checksum(tmp_path):
     s = ExperimentStore(tmp_path / "e.db")
     r = s.start_run("x")

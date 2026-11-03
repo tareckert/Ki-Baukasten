@@ -109,6 +109,28 @@ def test_autoload_is_thread_safe():
     assert "fehler: []" in r.stdout, r.stdout + r.stderr
 
 
+def test_autoload_finds_every_builtin_component():
+    """Nach dem Autoload sind alle Bausteine da – auch die der Kompression (Registry ``compress_step``,
+    Struktur-Operationen), die früher beim Nachschlagen fehlten, solange ``Project`` nicht importiert war."""
+    code = textwrap.dedent("""
+        import importlib, json, pkgutil
+        import ki_baukasten
+        from ki_baukasten.core.registry import all_registries
+        auto = {k: sorted(r.names()) for k, r in all_registries().items()}
+        for m in pkgutil.walk_packages(ki_baukasten.__path__, "ki_baukasten."):
+            if m.name.endswith("__main__") or ".gui" in m.name or m.name.endswith((".assistant", ".inspector")):
+                continue                                     # Tk-Oberfläche: braucht tkinter
+            importlib.import_module(m.name)
+        voll = {k: sorted(r.names()) for k, r in all_registries().items()}
+        fehlt = {k: sorted(set(voll.get(k, [])) - set(auto.get(k, []))) for k in voll}
+        print("FEHLT:", json.dumps({k: v for k, v in fehlt.items() if v}))
+        print("COMPRESS:", len(auto.get("compress_step", [])))
+    """)
+    r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=180)
+    assert "FEHLT: {}" in r.stdout, r.stdout + r.stderr
+    assert "COMPRESS: 0" not in r.stdout
+
+
 # ---------------------------------------------------------------------------------------------- torch-freier Kern
 def test_core_works_without_torch():
     code = textwrap.dedent("""

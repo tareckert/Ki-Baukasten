@@ -12,7 +12,7 @@ kombinieren, trainieren und speichern lassen – mit einer **Erklärung zu jeder
   fusionierter Optimierer, Grouped-Query-Attention ohne KV-Kopien, eine GPU-Synchronisation je Schritt
 - **Export ohne Ballast**: Trainings-Hüllen entfernt, EMA übernommen, LoRA exakt eingerechnet, BatchNorm gefaltet,
   ungenutzte Gewichte/Puffer entfernt, Ausgabe gegen das Original geprüft – jeder Schritt schaltbar
-- **Über 1.550 einzeln dokumentierte Einstellungen** (alle Parameter aller 280 Konfigurationsklassen) – jede mit
+- **Über 1.850 einzeln dokumentierte Einstellungen** (alle Parameter aller 325 Konfigurationsklassen) – jede mit
   Tooltip: *Was ist das? Warum/Nutzen? Wofür wichtig? Tipp* – und jede mit Schalter **An · Aus · Eigen**
 - **Anforderungs-Katalog & Perfektions-Check**: 56 Anforderungen, die eine KI je nach Anwendung (Tabellen, Bilder,
   Segmentierung, Sprache, Generierung, Zeitreihen, Audio, RL, Entscheidungen über Menschen …) und Phase (Daten →
@@ -20,21 +20,21 @@ kombinieren, trainieren und speichern lassen – mit einer **Erklärung zu jeder
   Projekt, was **aktiv**, **eingebaut**, **ausgeschaltet**, **offen** oder **nicht vorhanden** ist (mit Punktzahl),
   `apply_perfection()` schaltet alles Empfohlene ein – siehe [`docs/ANFORDERUNGEN.md`](docs/ANFORDERUNGEN.md)
 - **Übersichtlich in drei Ebenen**: **Ziel-Assistent** (Zweck und Prioritäten angeben → passende Modelle werden
-  empfohlen, unpassende abgeraten), **Techniken-Katalog** (114 Verfahren aus Community, Forschung und Industrie in
+  empfohlen, unpassende abgeraten), **Techniken-Katalog** (134 Verfahren aus Community, Forschung und Industrie in
   14 Kategorien, je mit einem Häkchen an/aus) und **Einstellungen** (jede einzeln, mit Ansichtsfilter)
-- **399 austauschbare Komponenten** in 27 Registries (Aktivierungen, Normen, Attention-Kernel, Mixer, FFN/MoE/KAN,
+- **443 austauschbare Komponenten** in 27 Registries (Aktivierungen, Normen, Attention-Kernel, Mixer, FFN/MoE/KAN,
   Modelle, Optimierer, Zeitpläne, Verluste, **Metriken**, Belohnungen, Tensor- und Modul-Operationen, Kompressions-
   Schritte …) – alle per Name überall einsetzbar; Gesamtübersicht in [`docs/MOEGLICHKEITEN.md`](docs/MOEGLICHKEITEN.md)
 - **20 Modelle** (inkl. **U-Net** und **Import fremder Modelle**), beliebig kombinierbar und verschachtelbar
-- **13 Trainings-Paradigmen** inkl. Reinforcement Learning mit frei kombinierbaren Belohnungen und gradientenfreien
+- **16 Trainings-Paradigmen** inkl. Reinforcement Learning mit frei kombinierbaren Belohnungen und gradientenfreien
   **Evolution Strategies**
-- **37 Vorlagen** für 12 Anwendungsgebiete – sofort lauffähig ohne Downloads; **27 kommentierte Beispiele**
+- **37 Vorlagen** für 12 Anwendungsgebiete – sofort lauffähig ohne Downloads; **32 kommentierte Beispiele**
 - **Eigene Daten ohne Code**: CSV mit Kategorien, fehlenden Werten und Skalierung (leckfrei nur auf Trainingszeilen
   gelernt), Texte mit Labels (Tokenizer Zeichen/Wort/**BPE**), Bildordner, Segmentierungs-Masken, **Audio (WAV →
   Log-Mel-Spektrogramm)**, Frage-Antwort-Paare fürs **Instruction-Tuning**; Aufteilung zufällig/**stratifiziert**/
   **zeitlich** und zurückgehaltene **Testmenge**; **Datenprüfung** (Lecks, Duplikate, Klassen, NaN, Skalen) und
   **Drift-Bericht** (PSI, KS, Vorhersage-Drift)
-- **Ehrlich messen**: 27 Metriken (F1, AUROC, Kalibrierungsfehler, MCC, RMSE, R², Perplexität, BLEU, IoU, Dice …)
+- **Ehrlich messen**: 42 Metriken (F1, AUROC, Kalibrierungsfehler, MCC, RMSE, R², Perplexität, BLEU, IoU, Dice …)
   automatisch je Aufgabe über alle Beispiele, Early Stopping/Suche auf jeder Metrik (Richtung automatisch),
   Klassengewichte, Vergleich mit einer **Basis**, **Fehleranalyse** (Konfusionsmatrix, sicherste Fehler)
 - **Vertrauen**: Temperature Scaling, optimale Schwelle, **Enthaltung** („unsicher“), **Conformal Prediction**
@@ -306,7 +306,7 @@ Trotz über tausend Einstellungen bleibt es übersichtlich, weil man auf drei Eb
 | Ebene | Wofür | Python | CLI | GUI |
 |---|---|---|---|---|
 | **1. Ziele** | Zweck, wichtige Punkte, Zielgerät → Modell wird empfohlen, Unpassendes abgeraten | `Project.from_goals`, `set_goals`, `goal_check` | `ziele` | ✚ Neue KI nach Zielen |
-| **2. Techniken** | 114 bewährte Verfahren in 14 Kategorien mit einem Häkchen | `enable`, `disable`, `techniques` | `techniken` | Techniken |
+| **2. Techniken** | 134 bewährte Verfahren in 14 Kategorien mit einem Häkchen | `enable`, `disable`, `techniques` | `techniken` | Techniken |
 | **3. Einstellungen** | jede einzelne: An (empfohlen) · Aus · Eigen | `switch`, `set(…, "aus")`, `switches` | `schalter` | Formular + Ansicht |
 
 **Ziel-Assistent** – Beispiel `evaluate_goals({"description": "Pflanzenkrankheiten per Handykamera in Echtzeit",
@@ -1022,35 +1022,44 @@ außerdem ein freies `extras`-dict.
 
 ```
 ki_baukasten/
-├── core/          Param, BaseConfig, Tooltip/Level, Registry, ComponentSpec, Selektoren, Schalter, Fehler
-├── components/    activations, normalization, initializers, positional, attention, feedforward, mixers, layers,
-│                  scan (schnelle lineare Rekurrenzen), cache (KV-/Zustands-Cache)
+├── core/          Param, BaseConfig, Tooltip/Level, Registry, ComponentSpec, Selektoren, Schalter, Fehler,
+│                  events (Ereignisbus), offline (Offline-Modus, Netzwächter), safeio (atomar speichern, sicher laden),
+│                  migrations (Schema-Versionen), catalog (Modellkatalog), runtime, tensorfile (safetensors/GGUF lesen)
+├── components/    activations, normalization, initializers, positional, attention (Masken-Teilen, Dokument-Masken, MLA),
+│                  feedforward, mixers (+ mixers_extra), layers, scan (schnelle lineare Rekurrenzen), cache (KV-/Zustands-Cache)
 ├── models/        base, mlp, cnn, rnn, transformer (+ssm/hybrid, Beam Search), autoencoder, generative
 │                  (gan/diffusion), gnn, rl_nets, graph (freies Netz), composite (ensemble/pipeline/fusion/mixture/
 │                  multitask), unet (Segmentierung), external (Import fremder Modelle)
-├── training/      config, trainer, paradigms (+ Evolution Strategies), optimizers, schedulers, losses, metrics,
-│                  callbacks (+ LISA, SWA), data_utils, continual, distributed (DDP/ZeRO-1/FSDP), logger, lr_finder
+├── training/      config, trainer, paradigms (+ Evolution Strategies, Präferenzverfahren), optimizers (+ optim_extra),
+│                  schedulers, losses (+ losses_extra), metrics (+ metrics_extra), callbacks (+ LISA, SWA), data_utils
+│                  (Aufteilungen, Token-Budget), continual, distributed (DDP/ZeRO-1/FSDP), logger (Konsole … SQLite,
+│                  Ereignisse), lr_finder
 │   └── rl/        environments, rewards, algorithms (ppo/a2c/reinforce/dqn)
-├── memory/        config, manager, streaming (RAM-/SSD-Training), offload (Swapping, device_map), quant
-│                  (int8/int4/nf4), lora (LoRA/DoRA/QLoRA), estimator, execution (stückweise, OOM-Teilung)
-├── tensor/        surgery (Tensor-Chirurgie), modules (Modul-Chirurgie), selection (Geltungsbereiche)
+├── memory/        config, manager, streaming (RAM-/SSD-Training), offload (Swapping, device_map), quant (int8/int4/nf4)
+│                  + quant_extra (GPTQ/AWQ/HQQ/ternär), lora (LoRA/DoRA/QLoRA, rsLoRA, LoRA+, VeRA), adapters (benannte
+│                  Adapter), precision (Rezepte), hardware, resources (Ressourcenplan), estimator, execution
+├── tensor/        surgery (Tensor-Chirurgie), modules (Modul-Chirurgie), selection (Geltungsbereiche), merge
+│                  (Modell-Merging), upcycle (Dense → MoE)
 ├── compress/      structure, methods (Pruning, Low-Rank, Sparsity), pipeline (Rezepte + Messung)
 ├── analysis/      architecture, advisor, export, benchmark (Größe/MACs/Latenz), targets (Zielsysteme), probe,
 │                  fallback (Notfall-Ausführung), goals (Ziel-Assistent), datacheck, drift, inference
-│                  (Kalibrierung/Conformal/Unsicherheit), explain, fairness, robustness, modelcard
-├── workflow/      config (Ablauf), search (Zufall/Gitter/Evolution/PSO/PBT), federated (FedAvg/FedProx, Model
-│                  Soup), active (Active Learning, Pseudo-Labeling)
+│                  (Kalibrierung/Conformal/Unsicherheit), explain, fairness, robustness, modelcard, compat
+│                  (Kompatibilitäts-Engine), doctor, diagnosis, effects
+├── workflow/      config (Ablauf), search (Zufall/Gitter/Evolution/PSO/PBT) + search_extra (TPE, CMA-ES, ASHA/Hyperband,
+│                  NSGA-II, Inselmodell, MAP-Elites), journal (Wiederaufnahme), experiments (SQLite-Experimentverwaltung),
+│                  federated (FedAvg/FedProx, Model Soup), active (Active Learning, Pseudo-Labeling)
 ├── techniques.py  Techniken-Katalog (an/aus, Status)
 ├── requirements.py Anforderungs-Katalog + Perfektions-Check
 ├── data/          datasets (synthetisch), files (CSV-Vorverarbeitung, Texte, Bildordner, Aufteilungen), tokenizers
-│                  (Zeichen/Wort/BPE), domains (Segmentierung, Audio, Anweisungen), artifacts (Vorverarbeitung
-│                  speichern, Rohdaten → Eingaben)
+│                  (Zeichen/Wort/BPE/Byte-BPE), domains (Segmentierung, Audio, Anweisungen), artifacts (Vorverarbeitung
+│                  speichern, Rohdaten → Eingaben), dedup (MinHash), token_cache, packing, lm_data (Memory-Map, Ströme),
+│                  specaugment, fingerprint (Daten-Fingerabdruck)
 ├── presets/       Vorlagen je Anwendungsgebiet, Speicherprofile
 ├── ui/            cli, gui (Tkinter), assistant (Ziel-Assistent, Techniken-Fenster), inspector (Probelauf-Fenster),
-│                  docs (Referenz + Möglichkeiten-Katalog), serve (HTTP-Dienst, OpenAI-kompatibel)
+│                  docs (Referenz + Möglichkeiten-Katalog), serve (HTTP-Dienst), openai_api (OpenAI-kompatibel)
 │   └── editor/    KI-Editor im Browser: service (Dienstschicht), server (Token, Host-/CSRF-Schutz), static/ (UI)
 └── project.py     Project-Fassade
-examples/          28 ausführlich kommentierte Beispiele + Beispiel-Konfigurationsdatei
+examples/          32 ausführlich kommentierte Beispiele + Beispiel-Konfigurationsdatei
 tests/             ~580 Tests (pytest), CI per GitHub Actions (Python 3.10 und 3.12)
 docs/              ARCHITEKTUR.md, MOEGLICHKEITEN.md (Katalog), PARAMETER_REFERENZ.md, ANFORDERUNGEN.md
                    (die letzten drei automatisch erzeugt)
@@ -1079,6 +1088,9 @@ docs/              ARCHITEKTUR.md, MOEGLICHKEITEN.md (Katalog), PARAMETER_REFERE
 | `27_einsatz_und_domaenen.py` | Speichern mit Modellkarte, Laden ohne Daten, HTTP-Dienst, Segmentierung, Audio, SFT + Beam Search |
 | `28_auto_hardware_export.py` | `Project.auto` aus einer CSV, Hardware-Bericht, Tempo-Vergleich mit reinem PyTorch, schlanker Export |
 | `29_diagnose_verbessern.py` | Diagnose nach dem Training, `improve` (nur Besseres bleibt), wirkungslose Einstellungen, Technik-Konflikte |
+| `30_suche_experimente_adapter.py` | TPE-Suche mit Journal (Wiederaufnahme ohne Neuberechnung), Ereignisse, SQLite-Experimentverwaltung, LoRA-Varianten, benannte Adapter |
+| `31_daten_fuer_sprachmodelle.py` | Byte-BPE (verlustfrei), Dubletten, Packing mit Dokument-Masken, Token-Budget, NEFTune |
+| `32_editor_per_skript.py` | KI-Editor im Browser starten – oder dieselbe Sitzung per Skript über die HTTP-Schnittstelle (Graph bearbeiten, trainieren, vorhersagen) |
 
 Konvention: **Code-Bezeichner englisch** (wie in PyTorch und Fachliteratur), **alle Erklärungen,
 Kommentare, Tooltips und Ausgaben deutsch**.

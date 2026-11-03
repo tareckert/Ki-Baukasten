@@ -130,10 +130,11 @@ def deduplicate(texts: list[str], threshold: float | None = 0.8, num_perm: int =
     removed_near = 0
     if threshold is not None and len(keep) > 1:
         sub = [texts[i] for i in keep]
-        for g in near_duplicate_groups(sub, threshold, num_perm, shingle, seed):
+        drop: set[int] = set()
+        for g in near_duplicate_groups(sub, threshold, num_perm, shingle, seed):      # Signaturen nur einmal berechnen
             near_groups.append([keep[k] for k in g])
             removed_near += len(g) - 1
-        drop = {keep[k] for g in near_duplicate_groups(sub, threshold, num_perm, shingle, seed) for k in g[1:]}
+            drop.update(keep[k] for k in g[1:])
         keep = [i for i in keep if i not in drop]
     return keep, DedupReport(len(texts), len(keep), exact, removed_near, near_groups)
 
