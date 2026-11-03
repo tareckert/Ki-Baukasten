@@ -44,7 +44,7 @@ from typing import Any
 import torch
 from torch import nn
 
-from ..components.attention import AttentionConfig, MultiHeadAttention
+from ..components.attention import AttentionConfig, MultiHeadAttention, shared_masks
 from ..components.cache import KVCacheConfig, ModelCache, module_supports_cache
 from ..components.layers import LAYERS, DropPath
 from ..components.normalization import build_norm
@@ -628,6 +628,11 @@ class Transformer(BaseModel):
         Mit ``cache`` (nur decoder_only) enthält ``inputs`` nur die **neuen** Tokens;
         frühere Positionen kommen aus dem Cache (siehe ``new_cache``).
         """
+        with shared_masks():                         # die Attention-Maske wird je Vorwärtslauf nur einmal gebaut
+            return self._encode(inputs, attention_mask, cache)
+
+    def _encode(self, inputs: torch.Tensor, attention_mask: torch.Tensor | None = None,
+                cache: ModelCache | None = None) -> tuple[torch.Tensor, Any]:
         c = self.config
         mask = self._auto_mask(inputs, attention_mask)
         if cache is not None and c.architecture != "decoder_only":
@@ -666,6 +671,12 @@ class Transformer(BaseModel):
                 decoder_inputs: torch.Tensor | None = None,
                 decoder_attention_mask: torch.Tensor | None = None,
                 cache: ModelCache | None = None) -> torch.Tensor:
+        with shared_masks():                         # Encoder, Decoder und Kreuz-Attention teilen gleiche Masken
+            return self._forward(inputs, attention_mask, decoder_inputs, decoder_attention_mask, cache)
+
+    def _forward(self, inputs: torch.Tensor, attention_mask: torch.Tensor | None = None,
+                 decoder_inputs: torch.Tensor | None = None, decoder_attention_mask: torch.Tensor | None = None,
+                 cache: ModelCache | None = None) -> torch.Tensor:
         c = self.config
         if c.architecture == "encoder_decoder":
             if decoder_inputs is None:

@@ -121,6 +121,22 @@ class MaskInfo:
 
 
 _DOC_IDS: contextvars.ContextVar[torch.Tensor | None] = contextvars.ContextVar("ki_doc_ids", default=None)
+_MASK_SHARE: contextvars.ContextVar[dict | None] = contextvars.ContextVar("ki_mask_share", default=None)
+
+
+@contextlib.contextmanager
+def shared_masks():
+    """Innerhalb des Blocks bauen alle Attention-Schichten mit gleicher Form/Fenster/Auffüllung/Dokumenten-Zuordnung die
+    boolesche Maske **nur einmal** (statt je Schicht neu: bei 24 Schichten und Länge 2048 sind das sonst 24 Maskentensoren
+    ``[Batch, 1, T, T]`` je Vorwärtslauf). Verschachtelte Aufrufe nutzen den äußeren Bereich."""
+    if _MASK_SHARE.get() is not None:
+        yield
+        return
+    token = _MASK_SHARE.set({})
+    try:
+        yield
+    finally:
+        _MASK_SHARE.reset(token)
 
 
 @contextlib.contextmanager
@@ -489,6 +505,12 @@ class AttentionConfig(BaseConfig):
         "Normalisierung des MLA-Latent-Vektors (nur mit kv_compression_dim).",
         "Stabilisiert die Rekonstruktion von Keys/Values.", "DeepSeek: RMSNorm."),
         level=Level.EXPERT, group="Speicher & Geschwindigkeit")
+    kv_cache_expanded = Param(False, tooltip=T(
+        "MLA-lite: statt des Latents die fertig rekonstruierten (und gedrehten) Keys/Values cachen.",
+        "Der Latent-Cache muss in jedem Dekodier-Schritt alle bisherigen Positionen neu aufwärts projizieren und "
+        "drehen – der Aufwand wächst mit der Länge. Der erweiterte Cache rechnet nur die neue Position (gleiche "
+        "Ausgabe), braucht aber wieder den normalen KV-Speicher.", "Schnelles Dekodieren wichtiger als Cache-Größe."),
+        level=Level.EXPERT, group="Speicher & Geschwindigkeit")
 
     def check(self) -> list[str]:
         problems = []
@@ -581,7 +603,20 @@ class MultiHeadAttention(nn.Module):
 
         q = self.q_proj(x).view(B, Tq, H, hd).transpose(1, 2)
         mla = self.cfg.kv_compression_dim is not None
-        if mla and cache is not None:
+        expanded = mla and cache is not None and self.cfg.kv_cache_expanded
+        if expanded:
+            # Nur die neuen Positionen aufwärts projizieren, normieren und drehen – Keys/Values dann wie bei normaler Attention cachen.
+            latent = self.kv_norm(self.kv_down(src))
+            k = self.k_up(latent).view(B, Tq, Hkv, hd).transpose(1, 2)
+            v = self.v_up(latent).view(B, Tq, Hkv, hd).transpose(1, 2)
+            if self.q_norm is not None:
+                q, k = self.q_norm(q), self.k_norm(k)
+            if positional is not None and is_self:
+                q, k = positional.rotate_keys(q, positions), positional.rotate_keys(k, positions)
+            k = cache.append("k", k, dim=2)
+            v = cache.append("v", v, dim=2)
+            S = k.shape[2]
+        elif mla and cache is not None:
             # Latent cachen, Keys/Values für alle (alten + neuen) Positionen daraus rekonstruieren.
             c = cache.append("latent", self.kv_norm(self.kv_down(src)), dim=1)
             old = cache.get("positions")
@@ -593,17 +628,17 @@ class MultiHeadAttention(nn.Module):
         else:
             k, v = self._keys_values(src, B, S)
             k_positions = positions
-        if self.q_norm is not None:
+        if self.q_norm is not None and not expanded:
             q, k = self.q_norm(q), self.k_norm(k)
 
-        if positional is not None and is_self:
+        if positional is not None and is_self and not expanded:
             if mla and cache is not None:
                 # Queries (neue Positionen) und rekonstruierte Keys (alle Positionen) getrennt drehen.
                 q = positional.rotate_keys(q, positions)
                 k = positional.rotate_keys(k, k_positions)
             else:
                 q, k = positional.rotate(q, k, positions)
-        if cache is not None and not mla:
+        if cache is not None and not mla and not expanded:
             k = cache.append("k", k, dim=2)
             v = cache.append("v", v, dim=2)
             S = k.shape[2]
@@ -618,7 +653,12 @@ class MultiHeadAttention(nn.Module):
         doc = _DOC_IDS.get()
         if doc is not None and not (is_self and cache is None and doc.shape == (B, Tq) and Tq == S):
             doc = None                                             # nur Selbst-Attention über die ganze Folge, nie mit Cache
-        masks = MaskInfo(Tq, S, use_causal, self.cfg.window_size if is_self else None, key_padding_mask, x.device, doc)
+        window = self.cfg.window_size if is_self else None
+        masks = MaskInfo(Tq, S, use_causal, window, key_padding_mask, x.device, doc)
+        share = _MASK_SHARE.get()
+        if share is not None:                                       # gleiche Maske wie die Schicht davor (einmal gebaut)
+            key = (Tq, S, use_causal, window, id(key_padding_mask), id(doc), x.device)
+            masks = share.setdefault(key, (masks, key_padding_mask, doc))[0]      # Tensoren mitführen: ids bleiben gültig
         bias = positional.bias(Tq, S, H, x.device, use_causal) if (positional is not None and is_self) else None
         dropout_p = self.cfg.dropout if self.training else 0.0
 

@@ -458,3 +458,77 @@ def test_batched_difficulties_match_the_loop_and_are_cached():
                                                   curriculum={"strategy": "length"}, logging={"backends": []}))
     tr._loaders({"inputs": x.float(), "targets": torch.zeros(50, dtype=torch.long)}, None)
     assert len(tr._difficulty_cache) == 1
+
+
+# ================================================================================================ Masken & MLA-Cache (G-01)
+def _count_mask_builds(model, x, mask):
+    from ki_baukasten.components import attention as A
+
+    built = {"n": 0}
+    real = A.MaskInfo.combined
+
+    def counting(self):
+        if self._cache is None and not self.is_empty:
+            built["n"] += 1
+        return real(self)
+
+    A.MaskInfo.combined = counting
+    try:
+        with torch.no_grad():
+            out = model(x, attention_mask=mask)
+    finally:
+        A.MaskInfo.combined = real
+    return built["n"], out
+
+
+def test_attention_masks_are_built_once_per_forward_not_per_layer(monkeypatch):
+    import contextlib
+
+    import ki_baukasten.models.transformer as T
+
+    torch.manual_seed(0)
+    model = build_model({"name": "transformer", "args": {"vocab_size": 40, "d_model": 32, "n_layers": 4, "max_seq_len": 64}}).eval()
+    x = torch.randint(1, 40, (3, 16))
+    mask = torch.ones(3, 16, dtype=torch.bool)
+    mask[1, 10:] = False
+    shared_n, shared_out = _count_mask_builds(model, x, mask)
+    monkeypatch.setattr(T, "shared_masks", lambda: contextlib.nullcontext())
+    plain_n, plain_out = _count_mask_builds(model, x, mask)
+    assert shared_n == 1 and plain_n == 4                                       # 4 Schichten: einmal statt viermal
+    assert torch.equal(shared_out, plain_out)                                   # gleiche Ausgabe, bitgenau
+
+
+def test_shared_masks_do_not_mix_different_padding():
+    torch.manual_seed(1)
+    model = build_model({"name": "transformer", "args": {"vocab_size": 40, "d_model": 32, "n_layers": 3, "max_seq_len": 64}}).eval()
+    x = torch.randint(1, 40, (2, 12))
+    m1 = torch.ones(2, 12, dtype=torch.bool)
+    m2 = m1.clone()
+    m2[:, 8:] = False
+    with torch.no_grad():
+        a, b = model(x, attention_mask=m1), model(x, attention_mask=m2)
+        again = model(x, attention_mask=m1)
+    assert torch.allclose(a[:, :8], b[:, :8], atol=1e-5)                          # Auffüllung am Ende ändert die ersten Positionen nicht (kausal)
+    assert not torch.allclose(a[:, 9:], b[:, 9:], atol=1e-6)                      # …wohl aber die aufgefüllten Positionen: Maske wirkt
+    assert torch.equal(a, again)                                                # kein Zustand bleibt zwischen Aufrufen hängen
+
+
+def test_expanded_mla_cache_gives_identical_output_with_the_normal_kv_footprint():
+    from ki_baukasten.components.attention import AttentionConfig
+
+    assert AttentionConfig().kv_cache_expanded is False                          # Standard: platzsparender Latent-Cache
+    att = {"name": "attention", "num_heads": 4, "kv_compression_dim": 8}
+    base = {"name": "transformer", "vocab_size": 40, "d_model": 32, "n_layers": 2, "max_seq_len": 64}
+    torch.manual_seed(0)
+    latent = build_model({**base, "block": {"mixer": att}}).eval()
+    expanded = build_model({**base, "block": {"mixer": {**att, "kv_cache_expanded": True}}}).eval()
+    expanded.load_state_dict(latent.state_dict())                                # gleiche Gewichte
+    x = torch.randint(0, 40, (2, 6))
+    assert torch.equal(latent.generate(x, max_new_tokens=10, temperature=0), expanded.generate(x, max_new_tokens=10, temperature=0))
+    ids = torch.randint(0, 40, (2, 20))
+    with torch.no_grad():
+        c1, c2 = latent.new_cache(), expanded.new_cache()
+        o1 = torch.cat([latent(ids[:, :12], cache=c1)] + [latent(ids[:, t:t + 1], cache=c1) for t in range(12, 20)], 1)
+        o2 = torch.cat([expanded(ids[:, :12], cache=c2)] + [expanded(ids[:, t:t + 1], cache=c2) for t in range(12, 20)], 1)
+    assert torch.allclose(o1, o2, atol=1e-5)
+    assert c2.nbytes() > c1.nbytes() * 2                                         # Preis: der volle KV-Speicher
