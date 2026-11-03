@@ -131,6 +131,19 @@ def test_autoload_finds_every_builtin_component():
     assert "COMPRESS: 0" not in r.stdout
 
 
+def test_pyproject_metadata_builds_with_current_setuptools():
+    """Lizenz als SPDX-Ausdruck: setuptools >= 77 lehnt die Tabellenform ``{ text = ... }`` zusammen mit ``license-files``
+    ab (``pip install -e .`` bräche dann ab); die Editor-Dateien müssen als Paketdaten mitgeliefert werden."""
+    tomllib = pytest.importorskip("tomllib")                              # Python >= 3.11
+    data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    project = data["project"]
+    assert isinstance(project["license"], str) and project["license-files"] == ["LICENSE"]
+    assert (ROOT / "LICENSE").is_file()
+    assert any(r.replace(" ", "").startswith("setuptools>=77") for r in data["build-system"]["requires"])
+    patterns = data["tool"]["setuptools"]["package-data"]["ki_baukasten.ui.editor"]
+    assert "static/*" in patterns and (ROOT / "ki_baukasten" / "ui" / "editor" / "static" / "index.html").is_file()
+
+
 # ---------------------------------------------------------------------------------------------- torch-freier Kern
 def test_core_works_without_torch():
     code = textwrap.dedent("""
