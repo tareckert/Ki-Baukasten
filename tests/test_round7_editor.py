@@ -469,6 +469,19 @@ def test_editor_cli_command_is_registered():
     assert args.arbeitsordner == "arbeit" and args.port == 9999 and args.ohne_browser and args.host == "127.0.0.1"
 
 
+def test_gui_command_without_tkinter_points_to_the_browser_editor(monkeypatch):
+    import sys
+
+    from ki_baukasten.ui import cli
+
+    monkeypatch.setitem(sys.modules, "tkinter", None)                       # „Tk nicht installiert“ nachstellen
+    monkeypatch.delitem(sys.modules, "ki_baukasten.ui.gui", raising=False)
+    with pytest.raises(SystemExit) as info:
+        cli.cmd_gui(cli.build_parser().parse_args(["gui"]))
+    message = str(info.value)
+    assert "Tkinter" in message and "python -m ki_baukasten editor" in message
+
+
 def test_editor_cli_command_serves_the_token_url(tmp_path):
     """``python -m ki_baukasten editor`` startet wirklich, druckt die Adresse mit Token und antwortet auf /api/info."""
     import os

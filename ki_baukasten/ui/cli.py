@@ -809,8 +809,13 @@ def cmd_bereitstellen(a: argparse.Namespace) -> None:
 
 
 def cmd_gui(a: argparse.Namespace) -> None:
-    from .gui import main as gui_main
-
+    try:
+        from .gui import main as gui_main
+    except ImportError as exc:
+        if "Tkinter" not in str(exc):
+            raise
+        # ohne Traceback; der Browser-Editor braucht kein Tk
+        raise SystemExit(f"{exc}\nOhne Tk geht der KI-Editor im Browser: python -m ki_baukasten editor") from None
     gui_main(a.quelle)
 
 
