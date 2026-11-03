@@ -128,6 +128,12 @@ def atomic_write_text(path: str | Path, text: str, encoding: str = "utf-8") -> s
     return _atomic(path, lambda w: w.write(data))
 
 
+def atomic_write_bytes(path: str | Path, data: bytes) -> str:
+    """Binärdatei atomar schreiben (prüft vorher den freien Platz) → SHA-256."""
+    ensure_space(path, len(data))
+    return _atomic(path, lambda w: w.write(data))
+
+
 def sha256_file(path: str | Path, chunk: int = 1 << 22) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as f:

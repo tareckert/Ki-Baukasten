@@ -85,7 +85,7 @@ Es gibt keine „verbotenen“ Einstellungen: auch experimentelle, exotische ode
 ## Inhalt
 
 1. [Installation](#installation)
-2. [Schnellstart](#schnellstart) – Python, Kommandozeile, GUI
+2. [Schnellstart](#schnellstart) – Python, Kommandozeile, GUI, [Browser-Editor](#ki-editor-im-browser--modern-mit-drag-and-drop)
 3. [Ziele, Techniken, Schalter – die drei Ebenen](#ziele-techniken-schalter--die-drei-ebenen)
 4. [Perfektions-Check: was braucht meine KI?](#perfektions-check-was-braucht-meine-ki)
 5. [Daten, Metriken & Bewertung](#daten-metriken--bewertung)
@@ -248,6 +248,35 @@ python -m ki_baukasten gui sprachmodell_mini
 - **Reduzieren / Export**: Zielsystem wählen → Empfehlung lesen → anwenden → exportieren; **Notfall-Ausführung…**
   (Optionen mit Schätzung, eine wählen und einschalten); **Modell importieren…**,
 - **Ausführen**: Ablauf, automatische Suche, föderiert, Model Soup, Kreuzvalidierung, LR-Finder – im Hintergrund.
+
+---
+
+### KI-Editor im Browser – modern, mit Drag-and-drop
+
+```bash
+python -m ki_baukasten editor                  # öffnet den Browser (Adresse mit einmaligem Zugangs-Token)
+python -m ki_baukasten editor meine_projekte --port 9000 --ohne-browser
+```
+
+Ein vollständiger Editor ohne Zusatzpakete (reine Standardbibliothek, **keine** Schriften/Skripte aus dem Internet,
+Hell/Dunkel, auch am Handy bedienbar):
+
+| Bereich | Was geht |
+|---|---|
+| **Start** | Galerie aller Vorlagen nach Anwendungsgebiet (mit Suche), gespeicherte Projekte, Schritte „Daten → Netz → Einstellungen → Training → Einsatz“ |
+| **Daten** | Dateien **hineinziehen** (CSV/TSV/Text/Bilder/Audio/NumPy); CSV-Vorschau mit Spaltentypen, **Zielspalte wählen**, Trennzeichen und Dezimalkomma werden erkannt; oder eingebauten Datensatz wählen |
+| **Netz-Editor** | Schichten aus der **Palette auf die Fläche ziehen** (auf eine Verbindung gezogen wird die Schicht **eingefügt**), per Anschluss verbinden (Zweige, Überbrückungen, Zusammenführen: concat/add/mul/…), Wiederholen, Gewichte teilen, Eingänge/Ausgänge; Inspektor mit **allen Einstellungen der Schicht**; laufende Prüfung mit Form je Knoten und Parameterzahl; Rückgängig/Wiederholen (Strg+Z/Y), Zoom, Verschieben, Auto-Anordnung |
+| **Einstellungen** | **jede** Einstellung des Projekts: passendes Eingabeelement, **Erklär-Tooltip** (Was/Warum/Wofür/Tipp), Schalter **An · Aus · Eigen**, „Standard“-Knopf, Stufen (Basis … Alles), Suche (Taste `/`) |
+| **Training** | Starten/Stoppen, **Live-Kurve** jeder Messgröße, Protokoll, Schnelleinstellungen |
+| **Analyse** | Hardware (Kerne, Befehlssätze, RAM), Speicher-Auslastung, Kompatibilitäts-Prüfung (mit „automatisch beheben“), Ratgeber (Vorschläge ankreuzen und anwenden), **Techniken-Katalog** (114 Bausteine, an/aus) |
+| **Einsatz** | Ausprobieren (Text erzeugen bzw. Vorhersage mit Wahrscheinlichkeiten), Export (torch.export, TorchScript, ONNX, Gewichte), Modellkarte, Zielsysteme |
+| **Modelle** | Lokale Modelle (safetensors, GGUF, PyTorch) hineinziehen und prüfen: Größe, Parameter, Genauigkeit, Vollständigkeit |
+
+Sicherheit: hört nur auf `127.0.0.1`; jeder Aufruf braucht das **Token** (Cookie `HttpOnly`/`SameSite=Strict`);
+`Host`-, `Origin`- und `X-Requested-With`-Prüfung (Schutz vor DNS-Rebinding und fremden Webseiten); strenge
+Content-Security-Policy; Uploads nur mit erlaubtem Dateityp, begrenzter Größe und bereinigtem Namen im Arbeitsordner;
+Änderungen sind während eines Trainings gesperrt. `--host 0.0.0.0` öffnet den Editor bewusst fürs lokale Netz (mit
+Warnung) – nie ins Internet stellen. Der Editor schaltet den **Offline-Modus** ein: er lädt nichts von selbst nach.
 
 ---
 
@@ -999,7 +1028,8 @@ ki_baukasten/
 │                  speichern, Rohdaten → Eingaben)
 ├── presets/       Vorlagen je Anwendungsgebiet, Speicherprofile
 ├── ui/            cli, gui (Tkinter), assistant (Ziel-Assistent, Techniken-Fenster), inspector (Probelauf-Fenster),
-│                  docs (Referenz + Möglichkeiten-Katalog), serve (HTTP-Dienst)
+│                  docs (Referenz + Möglichkeiten-Katalog), serve (HTTP-Dienst, OpenAI-kompatibel)
+│   └── editor/    KI-Editor im Browser: service (Dienstschicht), server (Token, Host-/CSRF-Schutz), static/ (UI)
 └── project.py     Project-Fassade
 examples/          28 ausführlich kommentierte Beispiele + Beispiel-Konfigurationsdatei
 tests/             ~580 Tests (pytest), CI per GitHub Actions (Python 3.10 und 3.12)

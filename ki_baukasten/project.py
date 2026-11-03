@@ -362,12 +362,18 @@ class Project:
         if "*" in path:
             self.set_all(path, value)
             return self
+        redo = list(self._redo)
         self._snapshot()
         try:
             self.config.set(path, value)
         except Exception:
             self._undo.pop()  # fehlgeschlagene Änderung nicht in den Verlauf
+            self._redo[:] = redo
             raise
+        if self._undo[-1] == self.config.to_dict():           # Wert war schon so → kein Verlaufseintrag, nichts wird ungültig
+            self._undo.pop()
+            self._redo[:] = redo
+            return self
         self._invalidate([path])
         return self
 

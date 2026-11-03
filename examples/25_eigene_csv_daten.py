@@ -16,7 +16,6 @@ import tempfile
 import warnings
 from pathlib import Path
 
-import torch
 
 from ki_baukasten import Project
 

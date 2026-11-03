@@ -814,6 +814,12 @@ def cmd_gui(a: argparse.Namespace) -> None:
     gui_main(a.quelle)
 
 
+def cmd_editor(a: argparse.Namespace) -> None:
+    from .editor import run_editor
+
+    run_editor(a.arbeitsordner, host=a.host, port=a.port, open_browser=not a.ohne_browser)
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="ki_baukasten", description="KI-Baukasten – KIs bis ins Detail bauen.")
     sub = ap.add_subparsers(dest="befehl", required=True)
@@ -1226,9 +1232,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("-o", "--ausgabe", default="docs/PARAMETER_REFERENZ.md")
     sp.set_defaults(fn=cmd_doku)
 
-    sp = sub.add_parser("gui", help="grafische Oberfläche")
+    sp = sub.add_parser("gui", help="grafische Oberfläche (Fenster, tkinter)")
     sp.add_argument("quelle", nargs="?", default=None)
     sp.set_defaults(fn=cmd_gui)
+
+    sp = sub.add_parser("editor", help="KI-Editor im Browser: Drag-and-drop-Netz, alle Einstellungen, Live-Training")
+    sp.add_argument("arbeitsordner", nargs="?", default="editor_projekte", help="Ordner für Projekte, Daten, Modelle, Exporte")
+    sp.add_argument("--host", default="127.0.0.1", help="Adresse (Standard 127.0.0.1 = nur dieser Rechner)")
+    sp.add_argument("--port", type=int, default=8765)
+    sp.add_argument("--ohne-browser", action="store_true", help="Browser nicht automatisch öffnen")
+    sp.set_defaults(fn=cmd_editor)
     return ap
 
 
