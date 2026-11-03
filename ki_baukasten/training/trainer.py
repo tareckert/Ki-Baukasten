@@ -42,10 +42,12 @@ from typing import Any, Callable, Iterator
 import torch
 from torch import nn
 
-from ..core import ConfigError, TrainingError, format_number
+from ..core import CompositionError, ConfigError, KIBaukastenError, TrainingError, format_number
 from ..memory import MemoryConfig, MemoryManager
 from ..memory.execution import batch_len, free_memory, is_oom, split_batch
 from .config import TrainingConfig
+from ..core.runtime import numerics_state, restore_numerics
+from .step_diagnosis import DIAGNOSE_TYPES, first_step_diagnosis
 from .data_utils import (CurriculumSampler, TokenBudgetBatchSampler, as_dataset, batched_difficulties, class_weight_tensor,
                          collate, find_collate, make_loader, sequence_lengths, split_dataset, to_device)
 from .distributed import DistributedContext
@@ -180,6 +182,8 @@ class Trainer:
                  surgeon: Any = None, teacher: nn.Module | None = None, callbacks: list | None = None,
                  log_backends: list | None = None, run_name: str = "training", run_config: dict | None = None):
         self.cfg = (config or TrainingConfig()).validate()
+        # Numerik-Schalter von außen merken: nach jedem Training wird dieser Zustand wiederhergestellt.
+        self._outer_numerics = numerics_state()
         set_seed(self.cfg.seed, self.cfg.deterministic)
         self.mem = MemoryManager(memory)
         self.dist = DistributedContext(self.cfg.distributed, self.mem.device)
@@ -223,6 +227,7 @@ class Trainer:
         self._micro: dict[str, int] = defaultdict(int)
         self._pending: set[str] = set()
         self._split = 1                          # >1 nach Speichermangel: Batch wird in so viele Stücke geteilt
+        self._first_step_done = False           # bis zum ersten gelungenen Schritt: Erstschritt-Diagnose
         self._seen = [0, 0, time.time()]         # Beispiele, Tokens, Zeitpunkt seit der letzten Ausgabe
         self._loss_ema: float | None = None      # Spitzen-Schutz: gleitender Mittelwert des Verlusts
         self._guard_steps = 0
@@ -568,6 +573,9 @@ class Trainer:
             model_state, opt_states = self._good_state
             target = getattr(self.model, "_orig_mod", self.model)
             target.load_state_dict(model_state)
+            # float32-Hauptgewichte gehören zum verworfenen Stand – beim nächsten Schritt neu aus den
+            # zurückgesetzten Gewichten ableiten (sonst würde der Rücksprung sofort wieder überschrieben).
+            self._masters.clear()
             for k, o in self.optimizers.items():
                 o.load_state_dict(opt_states[k])
             for k, o in self.optimizers.items():
@@ -728,34 +736,39 @@ class Trainer:
                                 "gradientennorm", kind="info")
         for cb in self.callbacks:
             cb.on_before_step(self, key)
-        if ox.lookahead_k:
-            for p in params:
-                if id(p) not in self._slow:
-                    self._slow[id(p)] = p.detach().clone()
+        # Bei float32-Hauptgewichten (reines 16-Bit-Training) bleiben sie für den ganzen Schritt eingetauscht:
+        # Lookahead und die Nachbearbeitung der Tensor-Chirurgie (Masken, Beschränkungen, Ausschnitte) wirken so auf
+        # die echten Gewichte – nicht nur auf die gerundete 16-Bit-Kopie, die der nächste Schritt überschreiben würde.
         swapped = self._master_enter(params) if self._use_masters else None
         try:
+            if ox.lookahead_k:
+                for p in params:
+                    if id(p) not in self._slow:
+                        self._slow[id(p)] = p.detach().clone()
+            if self.surgeon is not None and self.surgeon.needs_pre_step:
+                self.surgeon.pre_step(opt)
             if self.scaler is not None:
                 self.scaler.step(opt)
                 self.scaler.update()
             else:
                 opt.step()
+            opt.zero_grad(set_to_none=True)
+            if ox.lookahead_k:
+                self._la_count[key] += 1
+                if self._la_count[key] % ox.lookahead_k == 0:
+                    with torch.no_grad():
+                        for p in params:
+                            slow = self._slow[id(p)]
+                            slow.add_(p.detach() - slow, alpha=ox.lookahead_alpha)
+                            p.copy_(slow)
+            if self.surgeon is not None:
+                self.surgeon.post_step()
         finally:
             if swapped:
                 self._master_exit(swapped)
-        opt.zero_grad(set_to_none=True)
         self._pending.discard(key)
-        if ox.lookahead_k:
-            self._la_count[key] += 1
-            if self._la_count[key] % ox.lookahead_k == 0:
-                with torch.no_grad():
-                    for p in params:
-                        slow = self._slow[id(p)]
-                        slow.add_(p.detach() - slow, alpha=ox.lookahead_alpha)
-                        p.copy_(slow)
         if key in self.schedulers:
             self.schedulers[key].step()
-        if self.surgeon is not None:
-            self.surgeon.post_step()
         if key == self.paradigm.primary_key or len(self.optimizers) == 1:
             self.global_step += 1
             self._last_grad_norm = grad_norm
@@ -778,7 +791,7 @@ class Trainer:
         for p in params:
             if p.dtype in (torch.float16, torch.bfloat16) and p.grad is not None:
                 master = self._masters.get(id(p))
-                if master is None:
+                if master is None:            # erster Schritt bzw. nach Rücksprung: aus den 16-Bit-Gewichten ableiten
                     master = self._masters[id(p)] = p.detach().float().clone()
                 swapped.append((p, p.data, master))
                 p.data = master
@@ -937,11 +950,17 @@ class Trainer:
         Endet das Training mit einem Fehler oder per Strg+C, erfahren die Logger-Ziele den Status
         (``fehler``/``abgebrochen``) – z. B. die Experiment-Datenbank markiert den Lauf entsprechend.
         """
+        # Numerik-Schalter (Determinismus, Matmul-Präzision, cuDNN) gelten nur während des Trainings.
+        if self.cfg.deterministic:
+            torch.use_deterministic_algorithms(True, warn_only=True)
+        self.mem.apply_numerics()
         try:
             return self._fit(train_data, val_data, extend)
         except BaseException as exc:
             self.logger.close("abgebrochen" if isinstance(exc, (KeyboardInterrupt, SystemExit)) else "fehler")
             raise
+        finally:
+            restore_numerics(self._outer_numerics)
 
     def _fit(self, train_data: Any, val_data: Any, extend: bool) -> list[dict[str, Any]]:
         if hasattr(self.paradigm, "run"):
@@ -1082,21 +1101,31 @@ class Trainer:
         return self.history
 
     def _train_step(self, batch: Any) -> dict[str, Any]:
-        """Ein Trainingsschritt – bei Speichermangel automatisch in kleinere Stücke geteilt."""
+        """Ein Trainingsschritt – bei Speichermangel automatisch in kleinere Stücke geteilt.
+
+        Scheitert der **erste** Schritt an einer unpassenden Zusammenstellung (Formen, Datentypen, Aufruf), wird die
+        kryptische PyTorch-Meldung in eine ``TrainingError`` mit Kontext und Hinweisen übersetzt
+        (``training.step_diagnosis``)."""
         mc = self.mem.cfg
         while True:
             try:
                 if self._split == 1:
-                    return self.paradigm.training_step(self, batch)
+                    out = self.paradigm.training_step(self, batch)
+                    self._first_step_done = True
+                    return out
                 collected: dict[str, list[Any]] = defaultdict(list)
                 for part in split_batch(batch, self._split):
                     for k, v in self.paradigm.training_step(self, part).items():
                         if isinstance(v, (int, float, torch.Tensor)):
                             collected[k].append(v.detach() if isinstance(v, torch.Tensor) else float(v))
+                self._first_step_done = True
                 return mean_metrics(collected, as_tensor=True)
             except Exception as exc:  # noqa: BLE001 - nur Speicherfehler werden behandelt
                 n = batch_len(batch)
                 if mc.oom_strategy != "batch_teilen" or not is_oom(exc) or self._split >= min(mc.oom_max_splits, n):
+                    if (not self._first_step_done and isinstance(exc, DIAGNOSE_TYPES) and not is_oom(exc)
+                            and not isinstance(exc, KIBaukastenError)):
+                        raise CompositionError(first_step_diagnosis(self, batch, exc)) from exc
                     raise
                 self.zero_grad()
                 self._micro.clear()

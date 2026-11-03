@@ -33,7 +33,7 @@ import math
 import torch
 from torch import nn
 
-from ..core import BaseConfig, ComponentListParam, Level, Param, T, create_registry
+from ..core import ConfigError, BaseConfig, ComponentListParam, Level, Param, T, create_registry
 
 POSITIONALS = create_registry(
     "positional",
@@ -56,7 +56,8 @@ class PositionalEncoding(nn.Module):
     def check_length(self, length: int) -> None:
         """Länge der Positionen prüfen (reine Python-Zahlen → keine Synchronisation, kein Export-Hindernis)."""
         if self.max_positions is not None and length > self.max_positions:
-            raise ValueError(f"Sequenz länger als max_seq_len={self.max_positions} der Positionskodierung.")
+            raise ConfigError(f"Sequenz ({length}) länger als max_seq_len={self.max_positions} der Positionskodierung – "
+                              "model.max_seq_len erhöhen oder kürzere Sequenzen verwenden.")
 
     def embed(self, x: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
         """Absolute Kodierung auf Embeddings ``x`` ``[B, T, D]``."""

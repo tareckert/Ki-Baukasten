@@ -32,7 +32,7 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
-from ..core import (BaseConfig, ComponentListParam, ComponentParam, ConfigListParam, Level, Param, T)
+from ..core import (BaseConfig, ComponentListParam, ComponentParam, ConfigError, ConfigListParam, Level, Param, T)
 from .base import MODELS, BaseModel, ModelConfig
 
 
@@ -308,8 +308,15 @@ class Fusion(BaseModel):
         self.finish()
 
     def forward(self, inputs: dict[str, Any] | None = None, **kwargs: Any) -> torch.Tensor:
+        if inputs is not None and not isinstance(inputs, dict):
+            raise ConfigError("Das Fusionsmodell erwartet mehrere Modalitäten als dict (z. B. Daten 'multimodal' oder "
+                              f"eigene Daten mit Schlüsseln {list(self.keys)}); bekommen: {type(inputs).__name__}. "
+                              "Für eine einzelne Eingabe ein Einzelmodell wählen.")
         data = dict(inputs or {})
         data.update(kwargs)
+        missing = [k for k in self.keys if k not in data]
+        if missing:
+            raise ConfigError(f"Dem Fusionsmodell fehlen die Modalitäten {missing} (vorhanden: {sorted(data)}).")
         c = self.config
         feats = []
         for key, branch, proj in zip(self.keys, self.branches, self.proj):

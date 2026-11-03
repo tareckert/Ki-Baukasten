@@ -363,6 +363,29 @@ def all_registries() -> dict[str, Registry]:
     return dict(_REGISTRIES)
 
 
+@contextlib.contextmanager
+def registry_scope() -> Iterator[None]:
+    """Namensraum für Registrierungen: alles, was innerhalb angemeldet, ersetzt oder entfernt wird, ist danach
+    wieder wie vorher – in **allen** Registries.
+
+    Für Tests, Experimente und Erweiterungen, die sich nicht dauerhaft im Prozess festsetzen sollen::
+
+        with registry_scope():
+            register("activation", "probe", lambda a: nn.Identity())
+            ...                                   # nur hier verfügbar
+    """
+    _autoload()
+    with contextlib.ExitStack() as stack:
+        for reg in list(_REGISTRIES.values()):
+            stack.enter_context(reg.isolated())
+        known = set(_REGISTRIES)
+        try:
+            yield
+        finally:
+            for kind in set(_REGISTRIES) - known:  # neu angelegte Registries ebenfalls wieder entfernen
+                _REGISTRIES.pop(kind, None)
+
+
 def register(kind: str, name: str, factory: Callable[..., Any] | None = None, **kwargs: Any) -> Any:
     """Kurzform: ``register("activation", "meine", fabrik, tooltip=T(...))``.
 

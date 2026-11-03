@@ -32,7 +32,7 @@ from torch import nn
 import torch.nn.functional as F
 
 from ..components.normalization import build_norm
-from ..core import ComponentParam, Level, NestedParam, Param, T
+from ..core import ComponentParam, ConfigError, Level, NestedParam, Param, T
 from .base import MODELS, BaseModel, ModelConfig
 from .mlp import MLP, MLPConfig
 
@@ -88,6 +88,18 @@ class GANConfig(ModelConfig):
         "Aktivierung der Generator-Ausgabe.", "tanh für Daten in [-1, 1] (normalisierte Bilder).", "Bilder: tanh."))
 
 
+def _fitted_submodel(spec: Any, input_dim: int, output_dim: int) -> nn.Module:
+    """Eigenes Modell als Generator/Diskriminator bauen – mit passenden Ein-/Ausgabegrößen, sofern es diese
+    Einstellungen hat (MLP, KAN …). Vorher blieben die Standardgrößen stehen und das Training brach mit einem
+    Formfehler ab."""
+    params = type(spec.args)._params
+    fitted = {k: v for k, v in (("input_dim", input_dim), ("output_dim", output_dim)) if k in params}
+    if fitted:
+        spec = spec.copy()
+        spec.args = spec.args.replace(**fitted)
+    return spec.build()
+
+
 class GAN(BaseModel):
     """GAN gemäß ``GANConfig``. ``model(z, labels)`` erzeugt Daten."""
 
@@ -96,12 +108,12 @@ class GAN(BaseModel):
         c = config
         cond = c.label_embedding_dim if c.num_classes else 0
         if c.generator_model is not None:
-            self.generator: nn.Module = c.generator_model.build()
+            self.generator: nn.Module = _fitted_submodel(c.generator_model, c.latent_dim + cond, c.data_dim)
         else:
             g = c.generator.replace(input_dim=c.latent_dim + cond, output_dim=c.data_dim)
             self.generator = MLP(g)
         if c.discriminator_model is not None:
-            self.discriminator: nn.Module = c.discriminator_model.build()
+            self.discriminator: nn.Module = _fitted_submodel(c.discriminator_model, c.data_dim + cond, 1)
         else:
             dcfg = c.discriminator.replace(input_dim=c.data_dim + cond, output_dim=1)
             self.discriminator = MLP(dcfg)
@@ -111,15 +123,19 @@ class GAN(BaseModel):
         self.finish()
 
     def sample_noise(self, n: int, device: Any = None) -> torch.Tensor:
-        device = device or next(self.parameters()).device
+        ref = next(self.parameters())
+        device = device or ref.device
+        # Im Datentyp der Gewichte erzeugen (reines 16-/64-Bit-Training: memory.param_dtype ≠ float32).
+        dtype = ref.dtype if ref.is_floating_point() else torch.float32
         if self.config.noise_distribution == "uniform":
-            return torch.rand(n, self.config.latent_dim, device=device) * 2 - 1
-        return torch.randn(n, self.config.latent_dim, device=device)
+            return torch.rand(n, self.config.latent_dim, device=device, dtype=dtype) * 2 - 1
+        return torch.randn(n, self.config.latent_dim, device=device, dtype=dtype)
 
     def forward(self, z: torch.Tensor, labels: torch.Tensor | None = None) -> torch.Tensor:
         if self.g_label is not None:
             if labels is None:
-                raise ValueError("Bedingtes GAN braucht labels.")
+                raise ConfigError("Bedingtes GAN (num_classes > 0) braucht Labels – die Daten liefern keine. "
+                                  "num_classes = 0 setzen oder Daten mit Labels wählen.")
             z = torch.cat([z, self.g_label(labels)], dim=-1)
         return self.out_act(self.generator(z))
 
@@ -129,7 +145,8 @@ class GAN(BaseModel):
         h = x.flatten(1) if is_mlp else x  # eigene Modelle (z. B. CNN) bekommen die Originalform
         if self.d_label is not None:
             if not is_mlp:
-                raise ValueError("Bedingte Diskriminierung (num_classes > 0) wird nur mit dem MLP-Diskriminator unterstützt.")
+                raise ConfigError("Bedingte Diskriminierung (num_classes > 0) wird nur mit dem MLP-Diskriminator "
+                                  "unterstützt.")
             h = torch.cat([h, self.d_label(labels)], dim=-1)
         return self.discriminator(h).reshape(x.shape[0], -1).mean(-1)
 
@@ -282,8 +299,9 @@ class DiffusionModel(BaseModel):
     # ------------------------------------------------------------ Netz
     def forward(self, x_t: torch.Tensor, t: torch.Tensor, labels: torch.Tensor | None = None) -> torch.Tensor:
         c = self.config
-        h = self.inp(x_t.reshape(x_t.shape[0], -1))
-        temb = self.t_mlp(timestep_embedding(t, c.time_embedding_dim))
+        dtype = self.inp.weight.dtype              # Eingaben in den Datentyp der Gewichte (16/32/64 Bit)
+        h = self.inp(x_t.reshape(x_t.shape[0], -1).to(dtype))
+        temb = self.t_mlp(timestep_embedding(t, c.time_embedding_dim).to(dtype))
         if self.label is not None:
             lab = labels if labels is not None else torch.full_like(t, c.num_classes)
             if self.training and c.class_dropout > 0:

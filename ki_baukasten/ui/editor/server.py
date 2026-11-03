@@ -17,6 +17,7 @@ Sicherheit – der Editor kann Dateien anlegen und Training starten, deshalb:
 
 from __future__ import annotations
 
+import contextlib
 import hmac
 import json
 import logging
@@ -42,6 +43,10 @@ COOKIE = "ki_editor"
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+
+
+#: POST-Pfade, die ohne die Dienst-Sperre laufen (dürfen nie auf eine laufende Änderung warten).
+_UNLOCKED_POSTS = frozenset({"training/stopp"})
 
 
 class Router:
@@ -213,15 +218,23 @@ def make_handler(service: EditorService, token: str, port_of: Callable[[], int])
             try:
                 raw = self.rfile.read(length) if length else b""
                 if upload:
-                    return self._json(200, service.save_upload(query.get("name", "datei"), raw, query.get("ordner", "daten"),
-                                                              query.get("unterordner")))
+                    with service.lock:
+                        saved = service.save_upload(query.get("name", "datei"), raw, query.get("ordner", "daten"),
+                                                    query.get("unterordner"))
+                    return self._json(200, saved)
                 body = json.loads(raw or b"{}")
                 if not isinstance(body, dict):
                     raise EditorError("Erwartet wird ein JSON-Objekt.")
-                fn = router.post.get(path.removeprefix("api/")) if path.startswith("api/") else None
+                name = path.removeprefix("api/") if path.startswith("api/") else ""
+                fn = router.post.get(name) if name else None
                 if fn is None:
                     return self._json(404, {"fehler": f"Unbekannter Pfad '/{path}'."})
-                return self._json(200, fn(body, query))
+                # Ändernde Anfragen nacheinander ausführen: Der Server bedient Anfragen parallel, ein Browser schickt
+                # bei schnellem Tippen mehrere „setzen“ gleichzeitig – ohne Sperre könnten sich Verlauf und Zustand
+                # gegenseitig überschreiben. Nur „Training stoppen“ darf nie warten.
+                with (contextlib.nullcontext() if name in _UNLOCKED_POSTS else service.lock):
+                    result = fn(body, query)
+                return self._json(200, result)
             except json.JSONDecodeError as exc:
                 return self._json(400, {"fehler": f"Ungültiges JSON: {exc}"})
             except KeyError as exc:

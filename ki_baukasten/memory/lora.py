@@ -54,7 +54,7 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
-from ..core import BaseConfig, Level, Param, T, select_indices
+from ..core import ConfigError, BaseConfig, Level, Param, T, select_indices
 from .quant import QuantLinear, quantize_weight
 
 
@@ -293,7 +293,8 @@ def apply_lora(model: nn.Module, cfg: LoRAConfig) -> list[str]:
     """Baut Adapter ein (und friert ggf. die Basis ein). Liefert die Namen der angepassten Schichten."""
     names = lora_targets(model, cfg)
     if not names:
-        raise ValueError(f"LoRA: keine lineare Schicht passt auf targets='{cfg.targets}'.")
+        raise ConfigError(f"LoRA: keine lineare Schicht passt auf targets='{cfg.targets}' (LoRA wirkt auf nn.Linear; "
+                          "reine Faltungsnetze haben keine) – targets anpassen oder LoRA ausschalten.")
     modules = dict(model.named_modules())
     shared: dict = {}
     for n in names:

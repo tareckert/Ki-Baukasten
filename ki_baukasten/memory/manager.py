@@ -170,11 +170,19 @@ class MemoryManager:
 
         #: aufgelöste ``auto``-Einstellungen {name: (wert, begründung)} – siehe ``memory.hardware``
         self.resolved = resolve(c, self.device)
-        torch.set_float32_matmul_precision(self.resolved["matmul_precision"][0])
-        if c.cudnn_benchmark:
-            torch.backends.cudnn.benchmark = True
+        self.apply_numerics()
         if c.max_memory_fraction and self.device.type == "cuda":
             torch.cuda.set_per_process_memory_fraction(c.max_memory_fraction, self.device)
+
+    def apply_numerics(self) -> None:
+        """Prozessweite Numerik-Schalter setzen (Matmul-Präzision, cuDNN-Benchmark).
+
+        Der Trainer setzt sie vor jedem Training erneut und stellt danach den vorherigen Zustand wieder her
+        (``core.runtime.torch_numerics``) – so wirken sie nicht in fremden Code hinein, der später im selben Prozess
+        läuft."""
+        torch.set_float32_matmul_precision(self.resolved["matmul_precision"][0])
+        if self.cfg.cudnn_benchmark:
+            torch.backends.cudnn.benchmark = True
 
     @property
     def precision(self) -> str:

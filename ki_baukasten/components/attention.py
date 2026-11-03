@@ -42,7 +42,7 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
-from ..core import BaseConfig, ComponentParam, Level, Param, T, create_registry
+from ..core import ConfigError, BaseConfig, ComponentParam, Level, Param, T, create_registry
 from .normalization import build_norm
 
 KERNELS = create_registry(
@@ -550,7 +550,8 @@ class MultiHeadAttention(nn.Module):
         self.num_heads = cfg.num_heads
         self.num_kv_heads = cfg.num_kv_heads or cfg.num_heads
         if cfg.head_dim is None and d_model % cfg.num_heads:
-            raise ValueError(f"d_model ({d_model}) ist nicht durch num_heads ({cfg.num_heads}) teilbar – head_dim setzen.")
+            raise ConfigError(f"d_model ({d_model}) ist nicht durch num_heads ({cfg.num_heads}) teilbar – num_heads anpassen "
+                              "oder head_dim ausdrücklich setzen.")
         self.head_dim = cfg.head_dim or d_model // cfg.num_heads
         kv_dim = kv_dim or d_model
         inner, kv_inner = self.num_heads * self.head_dim, self.num_kv_heads * self.head_dim
@@ -682,8 +683,11 @@ class MultiHeadAttention(nn.Module):
 
         if self.training and self.cfg.head_dropout > 0:
             keep = 1.0 - self.cfg.head_dropout
-            head_mask = torch.bernoulli(torch.full((B, H, 1, 1), keep, device=x.device, dtype=out.dtype))
-            out = out * head_mask / keep
+            if keep <= 0:                                   # alle Köpfe weg: 0 statt 0/0 = NaN
+                out = out * 0
+            else:
+                head_mask = torch.bernoulli(torch.full((B, H, 1, 1), keep, device=x.device, dtype=out.dtype))
+                out = out * head_mask / keep
         out = out.transpose(1, 2).reshape(B, Tq, H * hd)
         if self.gate_proj is not None:
             out = out * torch.sigmoid(self.gate_proj(x))

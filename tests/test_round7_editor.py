@@ -524,6 +524,29 @@ def test_editor_cli_command_serves_the_token_url(tmp_path):
             proc.stdout.close()
 
 
+def test_parallel_changes_are_serialized(project):
+    """Der Browser schickt bei schnellem Tippen mehrere Änderungen gleichzeitig – keine darf verloren gehen."""
+    client, service = project
+    p = service.project
+    before = len(p._undo)
+    values = {"training.batch_size": 17, "training.epochs": 3, "training.seed": 5, "training.optimizer.lr": 0.0123,
+              "training.optimizer.weight_decay": 0.05, "training.gradient_accumulation_steps": 2}
+    errors = []
+
+    def send(path, value):
+        try:
+            client.post("/api/setzen", {"pfad": path, "wert": value})
+        except AssertionError as exc:               # pragma: no cover - nur bei Fehlern
+            errors.append(str(exc))
+
+    threads = [threading.Thread(target=send, args=item) for item in values.items()]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert not errors
+    assert {k: p.config.get(k) for k in values} == values
+    assert len(p._undo) - before == len(values)                       # genau ein Verlaufseintrag je Änderung
+
+
 def test_setting_an_unchanged_value_leaves_no_history_entry():
     """Feld verlassen, ohne etwas zu ändern (Browser feuert trotzdem „change“) → Rückgängig bleibt sinnvoll."""
     from ki_baukasten import Project

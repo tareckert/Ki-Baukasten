@@ -819,6 +819,15 @@ def cmd_gui(a: argparse.Namespace) -> None:
     gui_main(a.quelle)
 
 
+def cmd_plugins(a: argparse.Namespace) -> None:
+    from ..core.plugins import load_plugins, plugin_report
+
+    if a.laden:
+        for info in load_plugins(a.laden):
+            print(f"geladen: {info}")
+    print(plugin_report())
+
+
 def cmd_editor(a: argparse.Namespace) -> None:
     from .editor import run_editor
 
@@ -1240,6 +1249,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("gui", help="grafische Oberfläche (Fenster, tkinter)")
     sp.add_argument("quelle", nargs="?", default=None)
     sp.set_defaults(fn=cmd_gui)
+
+    sp = sub.add_parser("plugins", help="Erweiterungen (Entry Points) anzeigen und laden")
+    sp.add_argument("--laden", nargs="*", default=[], metavar="NAME", help="diese Erweiterungen laden")
+    sp.set_defaults(fn=cmd_plugins)
 
     sp = sub.add_parser("editor", help="KI-Editor im Browser: Drag-and-drop-Netz, alle Einstellungen, Live-Training")
     sp.add_argument("arbeitsordner", nargs="?", default="editor_projekte", help="Ordner für Projekte, Daten, Modelle, Exporte")

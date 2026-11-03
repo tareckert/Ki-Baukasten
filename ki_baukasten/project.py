@@ -103,6 +103,21 @@ class ProjectConfig(BaseConfig):
 
         return migrate(data)
 
+    # Erweiterungen zuerst laden – Bausteine daraus werden beim Setzen sofort geprüft.
+    @classmethod
+    def from_dict(cls, data: Any, *, path: str | None = None) -> "ProjectConfig":
+        _preload_plugins(data)
+        return super().from_dict(data, path=path)
+
+    def update(self, changes: Any, *, _path: str | None = None) -> "ProjectConfig":
+        _preload_plugins(changes)
+        return super().update(changes, _path=_path)
+
+    def set(self, path: str, value: Any, *, _path: str | None = None) -> "ProjectConfig":
+        if path == "runtime.plugins" or path == "runtime":
+            _preload_plugins({path: value} if path == "runtime.plugins" else {"runtime": value})
+        return super().set(path, value, _path=_path)
+
 
 #: Bereiche, deren Änderung ein trainiertes Modell nicht ungültig macht.
 _RESULTS = ("last_test", "last_baseline", "last_calibration")   # mit save() gespeicherte Ergebnisse
@@ -129,6 +144,23 @@ _KEEP_MODEL = {"inference", "generation", "deployment", "goals", "workflow", "co
 
 def _changed_tops(a: dict, b: dict) -> list[str]:
     return [k for k in set(a) | set(b) if a.get(k) != b.get(k)]
+
+
+def _preload_plugins(changes: Any) -> None:
+    """Erweiterungen (``runtime.plugins``) laden, **bevor** Bausteine daraus geprüft werden.
+
+    Sonst schlüge z. B. ``Project.load`` eines Projekts mit einer Aktivierung aus einer Erweiterung fehl, weil die
+    Modell-Einstellungen vor ``runtime`` gelesen werden. Geladen werden nur Entry Points (siehe ``core.plugins``)."""
+    names = None
+    if isinstance(changes, dict):
+        runtime = changes.get("runtime")
+        if isinstance(runtime, dict):
+            names = runtime.get("plugins")
+        names = changes.get("runtime.plugins", names)
+    if names:
+        from .core.plugins import load_plugins
+
+        load_plugins(names)
 
 
 # (Info-Schlüssel des Datensatzes, Modellparameter, Modus)
@@ -946,6 +978,31 @@ class Project:
             self._fit_value("training.paradigm.bos_token_id", info["bos_token_id"])
         if cfg.model.name == "rnn" and "vocab_size" in info and info.get("task") != "regression":
             self._fit_value("model.input_type", "tokens")
+        if cfg.model.name == "graph":
+            self._fit_graph(info)
+
+    def _fit_graph(self, info: dict) -> None:
+        """Freies Netz an die Daten anpassen: Form eines einzelnen Zahlen-Eingangs und Breite der Ausgabeschicht.
+
+        Nur, wenn es eindeutig ist – ein Eingang vom Typ ``float`` bzw. eine Ausgabeschicht mit ``out_features`` (lineare
+        Schicht) bei Klassifikation/Regression. Alles andere bleibt, wie es im Netz steht."""
+        args = self.config.model.args
+        if len(args.inputs) == 1 and args.inputs[0].dtype == "float":
+            if isinstance(info.get("input_dim"), int) and len(args.inputs[0].shape) == 1:
+                self._fit_value("model.inputs.0.shape", [info["input_dim"]])
+            elif isinstance(info.get("in_channels"), int) and isinstance(info.get("input_size"), (list, tuple)) \
+                    and len(args.inputs[0].shape) == 1 + len(info["input_size"]):
+                self._fit_value("model.inputs.0.shape", [info["in_channels"], *[int(v) for v in info["input_size"]]])
+        out = info.get("output_dim")
+        if not isinstance(out, int) or out <= 0 or info.get("task") not in ("classification", "regression") \
+                or not args.nodes:
+            return
+        names = [n.name for n in args.nodes]
+        target = args.outputs[0] if len(args.outputs) == 1 else (names[-1] if not args.outputs else None)
+        if target in names:
+            i = names.index(target)
+            if "out_features" in type(args.nodes[i].layer.args)._params:
+                self._fit_value(f"model.nodes.{i}.layer.out_features", out)
 
     def build(self) -> nn.Module:
         """Baut das Modell (inkl. automatischer Dimensionen und Tensor-Chirurgie)."""
@@ -1876,6 +1933,10 @@ class Project:
         from .training.paradigms import is_segmentation
 
         ic = self.config.inference
+        paradigm = self.config.training.paradigm.name
+        if paradigm != "supervised":
+            raise ConfigError(f"Kalibrierung gibt es für überwachtes Lernen (Klassifikation/Regression) – nicht für "
+                              f"das Paradigma '{paradigm}'.")
         out, target, _ = self._outputs(self._eval_data(data))
         if is_segmentation(out, target):                 # je Pixel kalibrieren
             out, target = out.permute(0, 2, 3, 1).reshape(-1, out.shape[1]), target.reshape(-1)

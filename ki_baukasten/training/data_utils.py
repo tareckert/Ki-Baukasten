@@ -19,6 +19,7 @@ import math
 from typing import Any, Callable, Iterator, Sequence
 
 import torch
+from ..core.errors import ConfigError
 from torch.utils.data import DataLoader, Dataset, Sampler, Subset, default_collate
 
 
@@ -99,7 +100,8 @@ def split_dataset(ds: Dataset, fraction: float, seed: int | None, strategy: str 
     labels = class_labels(ds) if strategy == "stratifiziert" else None
     groups = group_labels(ds) if strategy == "gruppe" else None
     if strategy == "gruppe" and groups is None:
-        raise ValueError("validation_strategy 'gruppe' braucht ein Datenfeld 'groups' (eine Gruppen-Nummer je Beispiel).")
+        raise ConfigError("validation_strategy 'gruppe' braucht ein Datenfeld 'groups' (eine Gruppen-Nummer je Beispiel) – "
+                          "die gewählten Daten haben keins; 'zufall' oder 'stratifiziert' wählen.")
     train, val = split_indices(n, fraction, strategy, labels.tolist() if labels is not None else None,
                                seed if seed is not None else 0, groups.tolist() if groups is not None else None)
     if not val:
@@ -214,7 +216,8 @@ def difficulty_of(item: Any, strategy: str) -> float:
     """Schwierigkeit eines Elements für das Curriculum."""
     if strategy == "key":
         if not isinstance(item, dict) or "difficulty" not in item:
-            raise KeyError("Curriculum 'key' braucht ein Feld 'difficulty' in jedem Datenelement.")
+            raise ConfigError("Curriculum 'key' braucht ein Feld 'difficulty' in jedem Datenelement – die Daten haben keins; "
+                              "eine andere Strategie (z. B. 'length', 'loss') wählen.")
         return float(item["difficulty"])
     x = item["inputs"] if isinstance(item, dict) else item[0]
     if isinstance(x, torch.Tensor):
@@ -330,11 +333,12 @@ class TokenBudgetBatchSampler(Sampler[list[int]]):
     def __init__(self, lengths: Sequence[int], max_tokens: int, shuffle: bool = True, seed: int = 0,
                  bucket: int = 256, drop_last: bool = False):
         if max_tokens < 1:
-            raise ValueError("max_tokens muss mindestens 1 sein.")
+            raise ConfigError("max_tokens muss mindestens 1 sein.")
         self.lengths = [max(1, int(n)) for n in lengths]
         longest = max(self.lengths, default=1)
         if max_tokens < longest:
-            raise ValueError(f"Token-Budget {max_tokens} ist kleiner als das längste Beispiel ({longest} Tokens).")
+            raise ConfigError(f"Token-Budget {max_tokens} ist kleiner als das längste Beispiel ({longest} Tokens) – "
+                              f"training.max_tokens_per_batch mindestens auf {longest} setzen.")
         self.max_tokens, self.shuffle, self.seed, self.bucket, self.drop_last = max_tokens, shuffle, seed, bucket, drop_last
         self.epoch = 0
         self._len = len(self._batches())              # Länge der ersten Epoche (spätere können um wenige Batches abweichen)

@@ -73,6 +73,11 @@ class RuntimeConfig(BaseConfig):
         "Python-Code aus importierten Modellordnern ausführen lassen (Hugging Face 'trust_remote_code').",
         "Standardmäßig wird nie fremder Code ausgeführt – nur Gewichte werden gelesen.",
         "Nur bei Modellen aus vertrauenswürdiger Quelle."))
+    plugins = Param([], item_type=str, level=Level.ADVANCED, tooltip=T(
+        "Erweiterungspakete (Entry Point 'ki_baukasten.plugins'), die vor dem Bauen geladen werden – nur diese.",
+        "Eigene Bausteine aus installierten Paketen nutzen; eine Freigabeliste statt automatischen Ladens.",
+        "Firmen-/Forschungsbausteine als Paket; Übersicht: python -m ki_baukasten plugins.",
+        "Python-Module ohne Entry Point lädt nur load_plugins(..., allow_modules=True) – nie eine Projektdatei."))
 
 
 # ---------------------------------------------------------------------------------------------- Zustand
@@ -225,6 +230,10 @@ def apply_runtime(cfg: RuntimeConfig) -> None:
     _state["trust_code"] = bool(cfg.trust_remote_code)
     if _STRENGTH[cfg.network_guard] > _STRENGTH[current_guard()]:
         set_network_guard(cfg.network_guard)
+    if cfg.plugins:
+        from .plugins import load_plugins
+
+        load_plugins(cfg.plugins)                  # nur Entry Points (Freigabeliste), siehe core.plugins
 
 
 def is_remote_uri(uri: str | None) -> bool:

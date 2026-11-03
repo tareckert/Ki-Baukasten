@@ -42,6 +42,7 @@ import warnings
 import torch
 from torch import nn
 import torch.nn.functional as F
+from ..core.errors import MissingDependencyError
 
 # NormalFloat-4-Codebuch (Dettmers et al. 2023, QLoRA): Quantile einer Normalverteilung, auf [-1, 1] normiert.
 NF4_CODE = torch.tensor([
@@ -335,7 +336,7 @@ def quantize_torchao(model: nn.Module, fmt: str = "int8", group_size: int | None
     try:
         import torchao.quantization as tq  # type: ignore
     except ImportError as exc:
-        raise ImportError("Backend 'torchao' benötigt 'pip install torchao'. Alternative ohne Zusatzpaket: "
+        raise MissingDependencyError("Backend 'torchao' benötigt 'pip install torchao'. Alternative ohne Zusatzpaket: "
                           "memory.quantization = 'int8' / 'int4' / 'nf4' (eigene Implementierung).") from exc
     if fmt == "int8":
         cfg = tq.Int8WeightOnlyConfig() if hasattr(tq, "Int8WeightOnlyConfig") else tq.int8_weight_only()

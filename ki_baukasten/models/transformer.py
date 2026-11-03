@@ -48,7 +48,7 @@ from ..components.attention import AttentionConfig, MultiHeadAttention, shared_m
 from ..components.cache import KVCacheConfig, ModelCache, module_supports_cache
 from ..components.layers import LAYERS, DropPath
 from ..components.normalization import build_norm
-from ..core import (BaseConfig, ComponentParam, Level, NestedParam, Param, T, resolve_layer_config,
+from ..core import (ConfigError, BaseConfig, ComponentParam, Level, NestedParam, Param, T, resolve_layer_config,
                     validate_overrides)
 from .base import MODELS, BaseModel, InitConfig, ModelConfig, mark_residual_projections
 
@@ -490,7 +490,8 @@ class TransformerConfig(ModelConfig):
             return self.vocab_size
         if self.input_type == "continuous" and self.pooling == "none":
             return self.input_dim
-        raise ValueError("output_dim muss gesetzt sein (z. B. Klassenzahl).")
+        raise ConfigError("output_dim muss gesetzt sein (z. B. Klassenzahl): mit pooling/patches wird aus dem Transformer "
+                          "ein Klassifikator bzw. Regressor – für ein Sprachmodell pooling = 'none' lassen.")
 
     def num_patches(self) -> int:
         h, w = self.image_size
@@ -680,7 +681,8 @@ class Transformer(BaseModel):
         c = self.config
         if c.architecture == "encoder_decoder":
             if decoder_inputs is None:
-                raise ValueError("encoder_decoder braucht decoder_inputs.")
+                raise ConfigError("Encoder-Decoder-Transformer braucht decoder_inputs – das Paradigma 'seq2seq' liefert sie "
+                                  "(oder architecture = 'decoder_only'/'encoder_only' wählen).")
             memory, mem_mask = self.encode(inputs, attention_mask)
             dmask = self._auto_mask(decoder_inputs, decoder_attention_mask)
             h, dmask, positions = self._embed(decoder_inputs, self.decoder_embed, dmask, with_prefix=False)

@@ -34,9 +34,11 @@ from .errors import (
     KIBaukastenError,
     RegistryError,
     TrainingError,
+    MissingDependencyError,
+    CompositionError,
     UnknownParameterError,
 )
-from .registry import Component, Registry, all_registries, create_registry, register, registry
+from .registry import Component, Registry, all_registries, create_registry, register, registry, registry_scope
 from .selectors import matches, resolve_layer_config, select_indices, validate_overrides
 from .switches import STATES, SwitchInfo, off_value, on_value, set_state, state_of, switch_table
 from .text import format_number
@@ -46,8 +48,8 @@ __all__ = [
     "BaseConfig", "Param", "NestedParam", "ConfigListParam", "ComponentParam", "ComponentListParam",
     "ComponentSpec", "EmptyConfig", "FreeConfig", "ParamRef", "flatten_dict", "UNSET",
     "STATES", "SwitchInfo", "off_value", "on_value", "set_state", "state_of", "switch_table",
-    "Component", "Registry", "registry", "create_registry", "register", "all_registries",
+    "Component", "Registry", "registry", "create_registry", "register", "all_registries", "registry_scope",
     "Level", "T", "Tooltip",
     "format_number", "matches", "select_indices", "resolve_layer_config", "validate_overrides",
-    "KIBaukastenError", "ConfigError", "UnknownParameterError", "RegistryError", "BuildError", "TrainingError",
+    "KIBaukastenError", "ConfigError", "UnknownParameterError", "RegistryError", "BuildError", "TrainingError", "MissingDependencyError", "CompositionError",
 ]
