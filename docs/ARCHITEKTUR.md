@@ -286,6 +286,40 @@ mit Token-Cookie, Host-/Origin-/`X-Requested-With`-Prüfung und strenger CSP; st
 `static/*.js` sind ES-Module ohne Bauschritt (DOM-Aufbau mit `h()`, nie `innerHTML` mit Daten): `graph.js` (Fläche, Ports,
 Inspektor), `settings.js` (Eingabeelemente je `Param`), `pages.js`, `app.js` (Router per `#/…`).
 
+## 5j. Bis zum einzelnen Neuron, Formeln, Erweiterungen
+
+**Neuronen.** Modul-Regeln mit Datenfluss-Operation hängen einen Forward-Hook an das Modul. Mit `neurons` wird nur
+der gewählte Ausschnitt der (ersten) Ausgabe verändert: Die Ausgabe wird kopiert, der Ausschnitt ersetzt, der Rest
+bleibt bitgleich – so bleibt Autograd korrekt (`stop_gradient` auf Neuron 0:4 nullt genau deren Gradienten).
+`neuron_activation` rechnet bei Aktivierungs-Modulen aus der *Eingabe* neu (ersetzt die Nichtlinearität je Neuron),
+bei Schichten mit Gewichten wirkt sie zusätzlich auf die Ausgabe.
+
+**Gewichte.** Tensor-Regeln laufen in vier Phasen: Aufbau (einmal), Gradient (Hook), **vor dem Schritt** (neu) und
+nach dem Schritt. Parametergruppen kennen nur ganze Tensoren – `lr_scale`/`weight_decay` mit `index` merken sich
+deshalb vor dem Schritt den Ausschnitt und skalieren danach die Änderung des Optimierers
+(`neu = alt + Faktor·(neu − alt)`, bzw. ziehen `lr·Wert·alt` ab). Bei float32-Hauptgewichten (reines 16-Bit-Training)
+bleiben diese während des ganzen Schritts eingetauscht: Nachbearbeitungen (Masken, Beschränkungen, festgehaltene
+Ausschnitte, Lookahead) wirken auf die echten Gewichte; ein Rücksprung bei Verlust-Spitzen verwirft sie.
+
+**Formeln.** `core/formula.py` zerlegt den Text mit `ast` und übersetzt nur erlaubte Knoten in einen Baum aus
+Python-Funktionen (kein `eval`). Die Bausteine (`components/formulas.py`, `training/formulas.py`, Tensor-Funktion in
+`tensor/surgery.py`) liefern die Variablen: z. B. bereitet der Formel-Verlust bei Klassifikation `logp`, `prob`,
+`correct` … aus Logits und Zielen auf (auch `[B, T, V]` und `[B, C, H, W]`, Polsterung wird ignoriert).
+
+**Erweiterungen.** `core/plugins.py` lädt Entry Points der Gruppe `ki_baukasten.plugins` – nur die in
+`runtime.plugins` genannten. `ProjectConfig` lädt sie, *bevor* Modell-Einstellungen geprüft werden (sonst würde
+`Project.load` an einem Baustein aus der Erweiterung scheitern). `registry_scope()` macht Registrierungen in allen
+Registries rückgängig.
+
+**Erstschritt-Diagnose.** `training/step_diagnosis.py`: Scheitert der erste Trainingsschritt mit einer
+PyTorch-Ausnahme (Formen, Datentypen, Aufruf), wird sie zur `CompositionError` mit Modell, Paradigma,
+Batch-Beschreibung und Hinweisen; die Originalausnahme hängt als Ursache daran.
+
+**Aufteilung der Fassade.** `project.py` enthält nur noch das Anlegen von Projekten; die Methoden stehen nach
+Fachbereich in `project_parts/` (Einstellungen, Daten, Bauen, Training, Zielsysteme, Ablauf, Vertrauen, Benutzen,
+Analyse, Speichern) und werden als Mixins eingemischt. Ein Test stellt sicher, dass keine Methode doppelt
+vorkommt und die Teile `Project` nie direkt beim Namen nennen (`type(self)`).
+
 ## 6. Eigene Bausteine integrieren
 
 1. **Komponente registrieren** (Aktivierung, Mixer, FFN, Verlust, Metrik, Belohnung, Modul-Operation …):

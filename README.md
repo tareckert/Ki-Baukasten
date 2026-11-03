@@ -86,7 +86,7 @@ Es gibt keine „verbotenen“ Einstellungen: auch experimentelle, exotische ode
 
 1. [Installation](#installation)
 2. [Schnellstart](#schnellstart) – Python, Kommandozeile, GUI, [Browser-Editor](#ki-editor-im-browser--modern-mit-drag-and-drop)
-   · [Neu in Version 1.7](#neu-in-version-17)
+   · [Neu in Version 1.8](#neu-in-version-18) · [Neu in Version 1.7](#neu-in-version-17)
 3. [Ziele, Techniken, Schalter – die drei Ebenen](#ziele-techniken-schalter--die-drei-ebenen)
 4. [Perfektions-Check: was braucht meine KI?](#perfektions-check-was-braucht-meine-ki)
 5. [Daten, Metriken & Bewertung](#daten-metriken--bewertung)
@@ -106,12 +106,23 @@ Es gibt keine „verbotenen“ Einstellungen: auch experimentelle, exotische ode
 19. [Fremde Modelle importieren & Probelauf](#fremde-modelle-importieren--probelauf)
 20. [Aufbau, Ratgeber & Export](#aufbau-ratgeber--export)
 21. [Reinforcement Learning & Belohnungen](#reinforcement-learning--belohnungen)
-22. [Eigene Komponenten](#eigene-komponenten)
+22. [Eigene Komponenten](#eigene-komponenten) – auch [ohne Code per Formel](#formel-bausteine-neues-ohne-code), [bis zum einzelnen Neuron](#bis-zum-einzelnen-neuron) und als [Erweiterungspaket](#erweiterungen-plugins)
 23. [Projektstruktur](#projektstruktur)
 24. [Tests](#tests)
 25. [Ehrliche Grenzen](#ehrliche-grenzen)
 
 Ausführliche Erklärung des inneren Aufbaus und aller Eingriffspunkte: [`docs/ARCHITEKTUR.md`](docs/ARCHITEKTUR.md).
+
+## Neu in Version 1.8
+
+| Bereich | Neu |
+|---|---|
+| **Bis zum einzelnen Neuron** | Modul-Regeln wirken auf ausgewählte Neuronen/Kanäle (`neurons`): skalieren, verschieben, Rauschen, Dropout, begrenzen, Gradient stoppen, **ausschalten** (`ablate`: 0, Wert, Mittelwert) und **eigene Aktivierung je Neuron**; Tensor-Regeln `lr_scale`/`weight_decay` gelten mit `index` exakt für einzelne Zeilen/Gewichte (bei jedem Optimierer), `unfreeze` mit `index` taut nur den Ausschnitt auf |
+| **Neues ohne Code** | **Formel-Bausteine** (`"formel"`) für Aktivierung (mit lernbaren Konstanten, auch je Neuron), Verlust, Lernraten-Zeitplan, Metrik, Initialisierung, Tensor-Funktion, Zusammenführung und Funktionsschicht – sicher ausgewertet, ohne `eval` |
+| **Erweiterungen** | Eigene Bausteine als installierbares Paket (Entry Point `ki_baukasten.plugins`), geladen nur über die Freigabeliste `runtime.plugins`; `registry_scope()` für isolierte Registrierungen; CLI `plugins` |
+| **Fallstricke beseitigt** | Ein Einstellungs-Fuzzer hat jede Einstellung von neun Vorlagen umgestellt und trainiert (≈ 6.500 Läufe). Behoben u. a.: float32-Hauptgewichte ignorierten Masken/Beschränkungen/Rücksprung, GAN/Diffusion im 16-Bit-Training, GAN mit eigenem Generator, Fusion, CNN mit geraden Kerneln, `drop_path = 1`, Kalibrierung bei seq2seq, globale torch-Schalter nach dem Training, parallele Anfragen im Editor |
+| **Verständliche Fehler** | Scheitert der erste Trainingsschritt an einer unpassenden Zusammenstellung, erklärt `CompositionError` Modell, Paradigma, Formen/Datentypen und gibt Hinweise; Zusammenführungen prüfen Formen schon beim Bauen; das freie Netz passt Eingang und Ausgabe an die Daten an |
+| **Übersichtlicher Code** | `Project` ist in zehn thematische Teile aufgeteilt (`ki_baukasten/project_parts/`), jede Datei mit Erklärung; die Schnittstelle ist unverändert |
 
 ## Neu in Version 1.7
 
@@ -1016,6 +1027,52 @@ Umgebungen, Belohnungen, Tensor-Operationen, Datensätze und Vorlagen. Ohne Sche
 `register(..., free_args=True)` reicht beliebige Argumente durch. Für Ad-hoc-Experimente hat jedes Modell
 außerdem ein freies `extras`-dict.
 
+### Formel-Bausteine: Neues ohne Code
+
+Wo eine Komponente gewählt wird, gibt es `"formel"` – der Text wird zerlegt und nur Zahlen, Variablen, Rechenzeichen,
+Vergleiche, `a if bedingung else b` und freigegebene Funktionen (sin, exp, sigmoid, relu, clamp, where, min, max,
+mean …) sind erlaubt. Attribute, Indizes, Zeichenketten oder Importe werden abgelehnt.
+
+```python
+p.set("model.layer.activation", {"name": "formel", "expression": "x * sigmoid(a * x)", "learnable": "a=1.0",
+                                 "per_neuron": 64})                     # Swish-β, jedes Neuron lernt sein eigenes a
+p.set("training.losses", [{"name": "formel", "expression": "-(1 - prob) ** 2 * logp"}])          # Focal Loss
+p.set("training.scheduler", {"name": "formel",
+                             "expression": "min(1, (step + 1) / warmup) * 0.5 * (1 + cos(pi * progress))"})
+p.set("training.metrics", ["accuracy", {"name": "formel", "expression": "1 - mean(correct)"}])  # Fehlerrate
+```
+
+| Registry | Variablen |
+|---|---|
+| `activation`, `function` | `x` (+ lernbare Konstanten) |
+| `loss`, `metric` | Regression: `pred`, `target`, `error` · Klassifikation (auch Sprachmodell, Segmentierung): `logp`, `prob`, `logit`, `correct`, `entropy`, `target` |
+| `scheduler` | `step`, `total`, `progress`, `warmup` |
+| `initializer`, `tensor_function` | `i`, `j`, `n`, `rows`, `cols`, `fan_in`, `fan_out`, `normal`, `uniform` (bzw. `w` = bisherige Werte) |
+| `merge` | `a`, `b`, `c`, `d` (Eingänge eines Knotens im freien Netz) |
+
+### Bis zum einzelnen Neuron
+
+```python
+p.set("module_rules", [
+    {"target": "blocks.0.ffn.w1", "match": "exact", "op": {"name": "ablate", "neurons": "3,17"}},       # ausschalten
+    {"module_type": "GELU", "op": {"name": "neuron_activation", "activation": "tanh", "neurons": "0:32"}},
+    {"target": "head", "op": {"name": "stop_gradient", "neurons": "0:2"}},
+])
+p.set("tensor_rules", [
+    {"target": "head.weight", "index": "0, :", "op": {"name": "lr_scale", "factor": 0.0}},  # Neuron 0 lernt nicht
+    {"target": "blocks.1.ffn.w2.weight", "index": ":, 5", "op": {"name": "weight_decay", "value": 0.1}},
+])
+```
+
+`neurons` nimmt `"0:16"`, `"5"`, `"1,3,7"`, `"0:8,12:16"`, `"-4:"`; `dim` wählt die Achse (−1 Merkmale, 1 Conv-Kanäle).
+
+### Erweiterungen (Plugins)
+
+Ein Paket meldet Bausteine über einen Entry Point an (`[project.entry-points."ki_baukasten.plugins"]
+meine_bausteine = "meine_bausteine:registrieren"`); geladen wird nur, was in `runtime.plugins` steht. Projekte mit
+solchen Bausteinen lassen sich speichern und wieder laden – die Erweiterung wird dabei zuerst geladen. Python-Module
+ohne Entry Point lädt ausschließlich `load_plugins([...], allow_modules=True)`, nie eine Projektdatei.
+
 ---
 
 ## Projektstruktur
@@ -1231,4 +1288,13 @@ einer Verbindung, Verbinden, Rückgängig/Wiederholen, Training mit Live-Kurven,
   Netz-Ansicht kann nur das Modell „graph“ (freies Netz) bearbeiten – andere Modelle werden als Baum gezeigt und lassen sich
   in ein freies Netz umwandeln (Gewichte gehen dabei verloren). Der Browser-Test läuft nur, wenn `node` und das
   Node-Paket `playwright` samt Chromium vorhanden sind (sonst wird er übersprungen).
-- **`Project` bleibt groß** (eine Fassade über viele Fachbereiche); die Aufteilung in Teilmodule ist nicht erfolgt.
+- **`Project`** ist in thematische Teilmodule aufgeteilt (`project_parts/`); die Fassade bündelt bewusst weiterhin
+  alle Funktionen an einer Stelle (ein Objekt für alles), ihre Methoden greifen auf gemeinsamen Zustand zu.
+- **Formel-Bausteine** rechnen mit gewöhnlichen torch-Operationen (keine eigenen Kernel); Formel-Metriken gelten als
+  „kleiner ist besser“ (für „größer ist besser“ die Formel negieren). `neuron_activation`/`ablate` arbeiten über
+  Hooks auf der Ausgabe und kosten etwas Zeit; `lr_scale` mit `index` setzt Optimierer voraus, deren Zustand nicht
+  von der Lernrate abhängt (das gilt für alle eingebauten).
+- Die **Erstschritt-Diagnose** erkennt typische Fehlerbilder an der PyTorch-Meldung; bei unbekannten Fehlern bleibt
+  es beim allgemeinen Hinweis – die Originalmeldung hängt immer als Ursache an.
+- Der **Einstellungs-Fuzzer** prüft jede Einstellung einzeln (nicht alle Kombinationen); viele verbleibende Meldungen
+  sind gewollte Ablehnungen unpassender Kombinationen (z. B. Diffusionsmodell im Paradigma `supervised`).
