@@ -32,6 +32,7 @@ from .files import (CSVConfig, ImageFolderConfig, TextClassificationConfig, load
 from .tokenizers import KINDS as TOKENIZERS, CharTokenizer, make_tokenizer  # noqa: F401 - CharTokenizer: Export
 from .domains import (AudioDataConfig, InstructionDataConfig, SegmentationDataConfig, load_audio,  # noqa: E402
                       load_instructions, load_segmentation)
+from .lm_data import MemmapTokensConfig, PackedTextConfig, load_memmap_tokens, load_packed_text  # noqa: E402
 
 DATASETS = create_registry(
     "dataset",
@@ -435,6 +436,15 @@ R("sequence_classification", _sequence, config=SequenceDataConfig, aliases=("seq
 R("text", _text, config=TextDataConfig, aliases=("char_lm", "zeichen"), tags=("nlp",), tooltip=T(
     "Zeichenbasierter Text für Sprachmodelle (eigener Text oder Beispieltext).", "Sofort lauffähiges Mini-LLM.",
     "causal_lm-Presets."))
+R("packed_text", load_packed_text, config=PackedTextConfig, aliases=("gepackter_text", "packing"), tags=("nlp", "eigene"),
+  tooltip=T("Texte in Dokumente trennen, optional Dubletten entfernen, tokenisieren (Byte-BPE) und zu Zeilen packen – "
+            "Verlust und Attention bleiben an Dokumentgrenzen sauber.",
+            "Kaum Auffüllung: bei vielen kurzen Dokumenten oft mehrfach schneller als einzeln aufgefüllte Beispiele.",
+            "Sprachmodelle auf eigenen Korpora."))
+R("memmap_tokens", load_memmap_tokens, config=MemmapTokensConfig, aliases=("token_datei", "streaming_tokens"),
+  tags=("nlp", "eigene"), tooltip=T("Vorab tokenisierte Binärdatei, per Memory-Map gelesen – nichts liegt im RAM.",
+                                    "Beliebig große Korpora; Fenster werden erst beim Zugriff gelesen.",
+                                    "Sehr große Textmengen (write_token_file erzeugt die Datei)."))
 R("seq2seq_toy", _seq2seq, config=Seq2SeqDataConfig, aliases=("seq2seq",), tooltip=T(
     "Sequenz-Transformationen (umkehren, sortieren …).", "Encoder-Decoder-Tests.", "seq2seq-Presets."))
 R("time_series", _timeseries, config=TimeSeriesDataConfig, aliases=("zeitreihe",), tags=("zeitreihen",), tooltip=T(

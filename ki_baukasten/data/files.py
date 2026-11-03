@@ -22,6 +22,7 @@ Statistiken (Mittelwerte, Skalen, Vokabular) nur auf dem Trainingsteil berechnet
 from __future__ import annotations
 
 import csv
+from dataclasses import dataclass
 import math
 import random
 from collections import Counter
@@ -39,14 +40,33 @@ SPLITS = {"zufall": "zufällige Auswahl", "stratifiziert": "Klassenanteile bleib
 
 
 def split_indices(n: int, fraction: float, strategy: str = "zufall", labels: list | None = None,
-                  seed: int = 0) -> tuple[list[int], list[int]]:
-    """Indizes für (Training, Validierung) nach Strategie."""
+                  seed: int = 0, groups: list | None = None) -> tuple[list[int], list[int]]:
+    """Indizes für (Training, Validierung) nach Strategie (``zufall`` | ``stratifiziert`` | ``zeitlich`` | ``gruppe``).
+
+    ``gruppe``: jede Gruppe (z. B. Patient, Kunde, Dokument) liegt **ganz** im Training oder **ganz** in der Validierung –
+    sonst erkennt das Modell Personen/Dokumente wieder und die Validierung ist geschönt."""
     n_val = int(round(n * fraction))
     if fraction <= 0 or n_val == 0 or n_val >= n:
         return list(range(n)), []
     if strategy == "zeitlich":
         return list(range(n - n_val)), list(range(n - n_val, n))
     rng = random.Random(seed)
+    if strategy == "gruppe":
+        if groups is None:
+            raise ValueError("Aufteilung 'gruppe' braucht eine Gruppen-Nummer je Beispiel.")
+        by_group: dict[Any, list[int]] = {}
+        for i, g in enumerate(groups):
+            by_group.setdefault(g, []).append(i)
+        names = list(by_group)
+        rng.shuffle(names)
+        val_idx: list[int] = []
+        for name in names:                                   # ganze Gruppen, bis der Validierungsanteil erreicht ist
+            if len(val_idx) >= n_val:
+                break
+            if len(val_idx) + len(by_group[name]) <= n_val * 1.5 or not val_idx:
+                val_idx += by_group[name]
+        chosen = set(val_idx)
+        return [i for i in range(n) if i not in chosen], sorted(chosen)
     if strategy == "stratifiziert" and labels is not None:
         by: dict[Any, list[int]] = {}
         for i, y in enumerate(labels):
@@ -223,9 +243,20 @@ class CSVConfig(BaseConfig):
     seed = Param(0, min=0, tooltip=T("Seed der Aufteilung.", "Reproduzierbar.", "0."), level=Level.ADVANCED)
 
 
-def load_csv(a: CSVConfig) -> Any:
-    from .types import DatasetBundle
+@dataclass
+class CSVTable:
+    """Eingelesene Tabelle (noch nicht vorverarbeitet) – damit Aufteilung und Vorverarbeitung getrennt wiederholt werden
+    können (z. B. je Fold der Kreuzvalidierung: Skalierung nur aus den Trainingszeilen des Folds)."""
 
+    header: list[str]
+    keep: list[int]
+    body: list[list[str]]
+    y: torch.Tensor
+    is_cls: bool
+    labels: list[str]
+
+
+def read_csv_table(a: CSVConfig) -> CSVTable:
     with open(a.path, newline="", encoding="utf-8") as f:
         rows = list(csv.reader(f, delimiter=a.delimiter))
     header, body = rows[0], [r for r in rows[1:] if any(c.strip() for c in r)]
@@ -241,19 +272,27 @@ def load_csv(a: CSVConfig) -> Any:
     as_numbers = all(v is not None for v in numeric_y)
     is_cls = a.task == "classification" or (a.task == "auto" and (not as_numbers or (
         all(float(v).is_integer() for v in numeric_y) and len(set(numeric_y)) <= 50)))  # type: ignore[arg-type]
+    labels: list[str] = []
     if is_cls:
         labels = sorted(set(raw_y), key=lambda v: (_num(v) is None, _num(v) or 0.0, v))
         y = torch.tensor([labels.index(v) for v in raw_y])
     else:
         y = torch.tensor([float(v) for v in numeric_y], dtype=torch.float32).unsqueeze(1)  # type: ignore[arg-type]
-    train_idx, val_idx = split_indices(len(body), a.val_fraction, a.split, y.tolist() if is_cls else None, a.seed)
-    sub_header = [header[j] for j in keep]
-    project = (lambda idx: [[body[i][j] if j < len(body[i]) else "" for j in keep] for i in idx])
+    return CSVTable(header, keep, body, y, is_cls, labels)
+
+
+def bundle_from_table(t: CSVTable, a: CSVConfig, train_idx: list[int], val_idx: list[int]) -> Any:
+    """Vorverarbeitung **nur aus den Trainingszeilen** lernen und beide Teile damit umwandeln (kein Leck)."""
+    from .types import DatasetBundle
+
+    y = t.y
+    sub_header = [t.header[j] for j in t.keep]
+    project = (lambda idx: [[t.body[i][j] if j < len(t.body[i]) else "" for j in t.keep] for i in idx])
     prep = TabularPreprocessor("keine" if not a.standardize else a.scaling, a.missing, a.encoding, a.max_categories,
                                a.missing_indicator, a.categorical).fit(sub_header, project(train_idx))
-    info: dict[str, Any] = {"task": "classification" if is_cls else "regression", "features": prep.feature_names,
+    info: dict[str, Any] = {"task": "classification" if t.is_cls else "regression", "features": prep.feature_names,
                             "preprocessor": prep}
-    if not is_cls and a.target_scaling != "keine":         # 'auto' = standard
+    if not t.is_cls and a.target_scaling != "keine":         # 'auto' = standard
         tr = y[train_idx]
         if a.target_scaling == "log":
             y = torch.log1p(y.clamp_min(0))
@@ -263,12 +302,20 @@ def load_csv(a: CSVConfig) -> Any:
             y = (y - m) / s
             info["target_transform"] = {"art": "standard", "mittel": m, "std": s}
     x_train = prep.transform(project(train_idx))
-    info.update({"input_dim": x_train.shape[1], "output_dim": len(labels) if is_cls else 1})
-    if is_cls:
-        info["label_names"] = labels
+    info.update({"input_dim": x_train.shape[1], "output_dim": len(t.labels) if t.is_cls else 1})
+    if t.is_cls:
+        info["label_names"] = t.labels
     train = {"inputs": x_train, "targets": y[train_idx]}
     val = {"inputs": prep.transform(project(val_idx)), "targets": y[val_idx]} if val_idx else None
     return DatasetBundle(train, val, info)
+
+
+def load_csv(a: CSVConfig) -> Any:
+    t = read_csv_table(a)
+    train_idx, val_idx = split_indices(len(t.body), a.val_fraction, a.split, t.y.tolist() if t.is_cls else None, a.seed)
+    bundle = bundle_from_table(t, a, train_idx, val_idx)
+    bundle.info["_tabelle"] = (t, a, train_idx)               # für Kreuzvalidierung mit Vorverarbeitung je Fold
+    return bundle
 
 
 # ===========================================================================

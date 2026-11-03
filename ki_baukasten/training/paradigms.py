@@ -49,6 +49,7 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
+from ..components.attention import document_attention
 from ..core import BaseConfig, ComponentParam, ConfigError, Level, Param, T, TrainingError, create_registry
 
 PARADIGMS = create_registry(
@@ -372,6 +373,14 @@ class CausalLM(Paradigm):
             mask = mask[:, :-1]
         if batch.get("loss_mask") is not None:          # SFT: Verlust nur auf den Antworten
             tgt[~batch["loss_mask"][:, 1:].bool()] = -100
+        doc = batch.get("doc_ids")                      # gepackte Dokumente: nie das erste Token des nächsten Dokuments
+        if doc is not None:                             # aus dem Ende des vorigen vorhersagen; Attention bleibt im Dokument
+            tgt[doc[:, 1:] != doc[:, :-1]] = -100
+            doc = doc[:, :-1]
+        with document_attention(doc):
+            return self._compute(trainer, batch, train, inp, tgt, mask)
+
+    def _compute(self, trainer, batch, train, inp, tgt, mask):
         fused = self._fused_head(trainer, train)
         if fused is not None:                           # Ausgabekopf + Verlust blockweise (kein voller Logit-Tensor)
             model, head = fused

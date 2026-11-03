@@ -46,8 +46,8 @@ from ..core import ConfigError, TrainingError, format_number
 from ..memory import MemoryConfig, MemoryManager
 from ..memory.execution import batch_len, free_memory, is_oom, split_batch
 from .config import TrainingConfig
-from .data_utils import (CurriculumSampler, as_dataset, class_weight_tensor, difficulty_of, make_loader, split_dataset,
-                         to_device)
+from .data_utils import (CurriculumSampler, TokenBudgetBatchSampler, as_dataset, batched_difficulties, class_weight_tensor,
+                         collate, find_collate, make_loader, sequence_lengths, split_dataset, to_device)
 from .distributed import DistributedContext
 from .logger import RunLogger, memory_now
 from .losses import build_losses
@@ -187,6 +187,7 @@ class Trainer:
                                 self.cfg.log_every_steps)
         self.run_name = run_name
         self.run_config = run_config
+        self._neftune = None
         self.mem.device = self.dist.device
         self.device = self.mem.device
         self.model = self.mem.prepare_model(model, training=True)
@@ -203,6 +204,7 @@ class Trainer:
         if self.cfg.regularization.sam_rho > 0 and self.scaler is not None:
             raise ConfigError("SAM ist nicht mit fp16-Loss-Scaling kombinierbar – nutze bf16 oder fp32.")
         self.paradigm.setup(self)
+        self._install_neftune()
         self.optimizers: dict[str, torch.optim.Optimizer] = {}
         self.group_params: dict[str, list[nn.Parameter]] = {}
         self._build_optimizers()
@@ -212,6 +214,8 @@ class Trainer:
         self.global_step = 0
         self.epoch = 0
         self.total_steps = 0
+        self._stream_iter: Any = None                 # laufender Datenstrom (IterableDataset) zwischen Epochen
+        self._difficulty_cache: dict[tuple, list[float]] = {}
         self.history: list[dict[str, Any]] = []
         self.should_stop = False
         self.skipped_steps = 0          # wegen NaN/Inf übersprungene Schritte (für Project.diagnose)
@@ -268,6 +272,29 @@ class Trainer:
     def module(self) -> nn.Module:
         """Das eigentliche Modell (ohne DDP-Hülle) – für Vorhersage, Speichern, Export."""
         return self.dist.unwrap(self.model)
+
+    # ===================================================================== NEFTune
+    def _install_neftune(self) -> None:
+        """NEFTune (Jain et al. 2023): im Training gleichverteiltes Rauschen der Stärke α/√(Länge·Dimension) auf die
+        Einbettungen – verbessert Feintuning von Sprachmodellen ohne Mehrkosten. Aus bei Auswertung/Generierung."""
+        alpha = self.cfg.regularization.neftune_alpha
+        if alpha <= 0 or self._neftune is not None:
+            return
+        raw = getattr(self.model, "_orig_mod", self.model)
+        embed = getattr(self.module, "embed", None)
+        if not isinstance(embed, nn.Embedding):
+            embed = next((m for m in raw.modules() if isinstance(m, nn.Embedding)), None)
+        if embed is None:
+            self.log("⚠ neftune_alpha: keine Einbettungsschicht gefunden – ignoriert.", "warnung")
+            return
+
+        def hook(module: nn.Module, args: Any, output: torch.Tensor) -> torch.Tensor:
+            if module.training and output.dim() == 3:
+                length, dim = output.shape[1], output.shape[2]
+                return output + torch.empty_like(output).uniform_(-1.0, 1.0) * (alpha / math.sqrt(length * dim))
+            return output
+
+        self._neftune = embed.register_forward_hook(hook)
 
     # ===================================================================== Aufbau
     def collect(self, pred: Any, target: Any, kind: str = "auto") -> None:
@@ -358,6 +385,11 @@ class Trainer:
             if vocab:
                 swap = torch.rand(inputs.shape, device=inputs.device) < a.token_noise
                 inputs = torch.where(swap, torch.randint_like(inputs, vocab), inputs)
+        if isinstance(inputs, torch.Tensor) and inputs.is_floating_point() and inputs.dim() in (3, 4) \
+                and (a.spec_freq_masks or a.spec_time_masks):
+            from ..data.specaugment import spec_augment
+
+            inputs = spec_augment(inputs, a.spec_freq_masks, a.spec_freq_width, a.spec_time_masks, a.spec_time_width)
         # Ziele je Position (Segmentierungsmasken, Token-Labels): kein Mixup/CutMix, Geometrie wird mitgeführt
         dense = isinstance(targets, torch.Tensor) and targets.dim() >= 2 and not targets.is_floating_point()
         if isinstance(inputs, torch.Tensor) and inputs.is_floating_point() and inputs.dim() == 4:
@@ -834,14 +866,30 @@ class Trainer:
         c = self.cfg
         if not isinstance(train, torch.utils.data.DataLoader):
             ds = as_dataset(train)
+            if isinstance(ds, torch.utils.data.IterableDataset):       # Datenstrom: keine Länge, kein Mischen, keine Aufteilung
+                ignored = [n for n, on in (("Curriculum", c.curriculum.strategy != "none"),
+                                           ("Token-Budget", bool(c.max_tokens_per_batch)), ("Klassengewichte", c.class_weights != "keine"),
+                                           ("Klassen-Ausgleich", c.balance_classes), ("validation_split", val is None and c.validation_split > 0))
+                           if on]
+                if ignored:
+                    self.log(f"⚠ Datenstrom (IterableDataset): {', '.join(ignored)} wird ignoriert – Validierungsdaten "
+                             "bitte getrennt übergeben.", "warnung")
+                train_loader = make_loader(ds, c.batch_size, False, c.drop_last, c.num_workers, self._pin, None)
+                self.val_data = val
+                val_loader = make_loader(val, c.eval_batch_size or c.batch_size, False, False, c.num_workers, self._pin) \
+                    if val is not None else None
+                return train_loader, val_loader
             if val is None and c.validation_split > 0:
                 ds, val = split_dataset(ds, c.validation_split, c.seed, c.validation_strategy)
             sampler = self.dist.sampler(ds, c.shuffle, c.seed or 0)
             if sampler is not None and c.curriculum.strategy != "none":
                 self.log("⚠ Curriculum wird im verteilten Training ignoriert (DistributedSampler).")
             elif c.curriculum.strategy != "none":
-                diffs = [difficulty_of(ds[i], c.curriculum.strategy) for i in range(len(ds))]
-                sampler = CurriculumSampler(diffs, c.curriculum.start_fraction, c.curriculum.full_after_fraction,
+                key = (id(ds), c.curriculum.strategy)
+                if key not in self._difficulty_cache:               # einmal je Datensatz, gebatcht statt Element für Element
+                    self._difficulty_cache = {key: batched_difficulties(ds, c.curriculum.strategy)}
+                sampler = CurriculumSampler(self._difficulty_cache[key], c.curriculum.start_fraction,
+                                            c.curriculum.full_after_fraction,
                                             lambda: self.global_step / max(1, self.total_steps), c.shuffle, c.seed or 0)
             if c.class_weights != "keine":
                 self.class_weight = class_weight_tensor(ds, c.class_weights)
@@ -853,7 +901,22 @@ class Trainer:
                 sampler = _balanced_sampler(ds, c.seed or 0)
                 if sampler is None:
                     self.log("⚠ balance_classes: keine ganzzahligen Klassen-Ziele gefunden – ignoriert.", "warnung")
-            train_loader = make_loader(ds, c.batch_size, c.shuffle, c.drop_last, c.num_workers, self._pin, sampler)
+            train_loader = None
+            if c.max_tokens_per_batch:
+                lengths = sequence_lengths(ds)
+                if sampler is not None:
+                    self.log("⚠ max_tokens_per_batch wird mit Curriculum, Klassen-Ausgleich oder verteiltem Training nicht "
+                             "kombiniert – feste Batchgröße.", "warnung")
+                elif lengths is None:
+                    self.log("⚠ max_tokens_per_batch: Längen der Beispiele nicht ermittelbar (nur Tensor-Daten) – feste Batchgröße.",
+                             "warnung")
+                else:
+                    batcher = TokenBudgetBatchSampler(lengths, c.max_tokens_per_batch, c.shuffle, c.seed or 0, drop_last=c.drop_last)
+                    train_loader = torch.utils.data.DataLoader(ds, batch_sampler=batcher, num_workers=c.num_workers,
+                                                               pin_memory=self._pin, collate_fn=find_collate(ds) or collate)
+                    self.log(f"  Token-Budget: {len(batcher)} Batches à höchstens {c.max_tokens_per_batch} Tokens", "detail")
+            if train_loader is None:
+                train_loader = make_loader(ds, c.batch_size, c.shuffle, c.drop_last, c.num_workers, self._pin, sampler)
         else:
             train_loader = train
         self.val_data = val                      # für Kalibrierung/Erklärungen nach dem Training
@@ -891,7 +954,21 @@ class Trainer:
             raise TrainingError(f"Paradigma '{self.cfg.paradigm.name}' braucht Trainingsdaten.")
         c = self.cfg
         train_loader, val_loader = self._loaders(train_data, val_data)
-        steps_per_epoch = max(1, math.ceil(len(train_loader) / c.gradient_accumulation_steps))
+        try:
+            n_batches: int | None = len(train_loader)
+        except TypeError:
+            n_batches = None                                       # Datenstrom ohne Länge
+        if n_batches is None:
+            if c.steps_per_epoch is None and c.max_steps is None:
+                raise TrainingError("Ein Datenstrom (IterableDataset) hat keine Länge – training.steps_per_epoch (Schritte je "
+                                    "Epoche) oder training.max_steps setzen.")
+            steps_per_epoch = c.steps_per_epoch or c.max_steps
+        else:
+            steps_per_epoch = max(1, math.ceil(n_batches / c.gradient_accumulation_steps))
+            if c.steps_per_epoch:
+                steps_per_epoch = min(steps_per_epoch, c.steps_per_epoch)
+        epoch_cap = c.steps_per_epoch if (c.steps_per_epoch or n_batches is None) else None
+        stream = n_batches is None
         if extend:
             self.should_stop = False
             self.total_steps = self.global_step + (c.max_steps or c.epochs * steps_per_epoch)
@@ -932,7 +1009,13 @@ class Trainer:
                 self._set_rng(resume["epoch_rng"])    # gleiche Reihenfolge wie im unterbrochenen Lauf
             self._epoch_rng = self.rng_snapshot()
             self._batch_in_epoch = 0
-            batches = iter(train_loader)
+            epoch_start_step = self.global_step
+            if stream and self._stream_iter is not None:
+                batches = self._stream_iter                        # der Strom läuft über Epochen hinweg weiter
+            else:
+                batches = iter(train_loader)
+                if stream:
+                    self._stream_iter = batches
             if resume is not None:
                 for _ in range(int(resume.get("batch_in_epoch", 0))):   # schon verarbeitete Batches überspringen
                     if next(batches, None) is None:
@@ -966,6 +1049,11 @@ class Trainer:
                 self._after_step(running, start, val_loader)
                 if self.should_stop or self.global_step >= self.total_steps:
                     break
+                if epoch_cap and self.global_step - epoch_start_step >= epoch_cap:
+                    break                                          # „Epoche“ nach so vielen Schritten (training.steps_per_epoch)
+            else:
+                if stream:
+                    self._stream_iter = None                       # Strom zu Ende: nächste Epoche beginnt von vorn
             before = self.global_step
             self.flush()
             if self.global_step > before:              # angefangener Akkumulationszyklus: wie jeder andere Schritt

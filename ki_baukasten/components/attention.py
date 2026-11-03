@@ -33,6 +33,8 @@ verwenden.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import math
 from dataclasses import dataclass, field
 
@@ -77,20 +79,23 @@ class MaskInfo:
     window: int | None
     key_padding_mask: torch.Tensor | None
     device: torch.device
+    doc_ids: torch.Tensor | None = None       # [B, T]: Dokument-Nummer je Position (gepackte Sequenzen) – nur gleiche Dokumente sehen sich
     _cache: torch.Tensor | None = field(default=None, repr=False)
 
     @property
     def is_empty(self) -> bool:
-        return not self.causal and self.window is None and self.key_padding_mask is None
+        return not self.causal and self.window is None and self.key_padding_mask is None and self.doc_ids is None
 
     @property
     def is_simple_causal(self) -> bool:
-        return self.causal and self.window is None and self.key_padding_mask is None and self.q_len == self.k_len
+        return (self.causal and self.window is None and self.key_padding_mask is None and self.doc_ids is None
+                and self.q_len == self.k_len)
 
     @property
     def is_decode_step(self) -> bool:
         """Generierung mit Cache: ein Query hinter allen Keys – kausal erlaubt es alle (ohne Fenster/Padding)."""
-        return self.causal and self.window is None and self.key_padding_mask is None and self.q_len == 1
+        return self.causal and self.window is None and self.key_padding_mask is None and self.doc_ids is None \
+            and self.q_len == 1
 
     def combined(self) -> torch.Tensor | None:
         """Boolesche Maske ``[B|1, 1, T, S]`` (``True`` = erlaubt) oder ``None``."""
@@ -108,8 +113,28 @@ class MaskInfo:
         mask = allowed.view(1, 1, self.q_len, self.k_len)
         if self.key_padding_mask is not None:
             mask = mask & self.key_padding_mask.bool().view(-1, 1, 1, self.k_len)
+        if self.doc_ids is not None:                       # gepackte Dokumente: nur innerhalb desselben Dokuments
+            d = self.doc_ids
+            mask = mask & (d.unsqueeze(2) == d.unsqueeze(1)).unsqueeze(1)
         self._cache = mask
         return mask
+
+
+_DOC_IDS: contextvars.ContextVar[torch.Tensor | None] = contextvars.ContextVar("ki_doc_ids", default=None)
+
+
+@contextlib.contextmanager
+def document_attention(doc_ids: torch.Tensor | None):
+    """Innerhalb des Blocks sehen sich in jeder **Selbst-Attention** nur Positionen **desselben Dokuments** (``doc_ids``
+    ``[B, T]``, z. B. aus ``data.packing.pack_documents``) – gepackte Sequenzen verhalten sich wie getrennte Dokumente.
+
+    Gilt für alle Softmax-Kerne (SDPA, manuell, …). Linear-Attention und rekurrente Mixer (SSM, RetNet, Hyena) tragen
+    ihren Zustand über Dokumentgrenzen; dort wirkt nur das Ausblenden des Verlusts an den Grenzen."""
+    token = _DOC_IDS.set(doc_ids)
+    try:
+        yield
+    finally:
+        _DOC_IDS.reset(token)
 
 
 _GQA_OK: bool | None = None
@@ -590,7 +615,10 @@ class MultiHeadAttention(nn.Module):
             v = v.repeat_interleave(H // Hkv, dim=1)
 
         use_causal = (self.cfg.causal if self.cfg.causal is not None else causal) and is_self
-        masks = MaskInfo(Tq, S, use_causal, self.cfg.window_size if is_self else None, key_padding_mask, x.device)
+        doc = _DOC_IDS.get()
+        if doc is not None and not (is_self and cache is None and doc.shape == (B, Tq) and Tq == S):
+            doc = None                                             # nur Selbst-Attention über die ganze Folge, nie mit Cache
+        masks = MaskInfo(Tq, S, use_causal, self.cfg.window_size if is_self else None, key_padding_mask, x.device, doc)
         bias = positional.bias(Tq, S, H, x.device, use_causal) if (positional is not None and is_self) else None
         dropout_p = self.cfg.dropout if self.training else 0.0
 

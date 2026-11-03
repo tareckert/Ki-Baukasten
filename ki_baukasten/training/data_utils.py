@@ -97,11 +97,24 @@ def split_dataset(ds: Dataset, fraction: float, seed: int | None, strategy: str 
         perm = torch.randperm(n, generator=g).tolist()
         return Subset(ds, perm[n_val:]), Subset(ds, perm[:n_val])
     labels = class_labels(ds) if strategy == "stratifiziert" else None
+    groups = group_labels(ds) if strategy == "gruppe" else None
+    if strategy == "gruppe" and groups is None:
+        raise ValueError("validation_strategy 'gruppe' braucht ein Datenfeld 'groups' (eine Gruppen-Nummer je Beispiel).")
     train, val = split_indices(n, fraction, strategy, labels.tolist() if labels is not None else None,
-                               seed if seed is not None else 0)
+                               seed if seed is not None else 0, groups.tolist() if groups is not None else None)
     if not val:
         return ds, None
     return Subset(ds, train), Subset(ds, val)
+
+
+def group_labels(ds: Any) -> torch.Tensor | None:
+    """Gruppen-Nummern (Datenfeld ``groups``) eines (Teil-)Datensatzes oder ``None``."""
+    if isinstance(ds, Subset):
+        inner = group_labels(ds.dataset)
+        return inner[list(ds.indices)] if inner is not None else None
+    data = getattr(ds, "data", None) if isinstance(ds, DictDataset) else None
+    groups = data.get("groups") if isinstance(data, dict) else None
+    return groups if isinstance(groups, torch.Tensor) and groups.dim() == 1 else None
 
 
 def class_labels(ds: Any) -> torch.Tensor | None:
@@ -175,6 +188,26 @@ class CurriculumSampler(Sampler[int]):
 
     def __len__(self) -> int:
         return len(self.order)
+
+
+def batched_difficulties(ds: Any, strategy: str) -> list[float]:
+    """Schwierigkeit **aller** Elemente – bei Tensor-Daten in einem Zug (statt Element für Element in einer Python-Schleife)."""
+    source = _tensor_source(ds)
+    if source is not None:
+        data, mapping = source
+        if strategy == "key" and isinstance(data.get("difficulty"), torch.Tensor):
+            d = data["difficulty"].float().reshape(data["difficulty"].shape[0], -1)[:, 0]
+        elif strategy == "length" and isinstance(data.get("inputs"), torch.Tensor):
+            x = data["inputs"]
+            if not x.is_floating_point() and x.dim() >= 2:
+                d = (x != 0).flatten(1).sum(1).float()
+            else:
+                d = torch.full((x.shape[0],), float(x.shape[1]) if x.dim() >= 2 else 1.0)
+        else:
+            d = None
+        if d is not None:
+            return (d if mapping is None else d[mapping]).tolist()
+    return [difficulty_of(ds[i], strategy) for i in range(len(ds))]
 
 
 def difficulty_of(item: Any, strategy: str) -> float:
@@ -284,3 +317,128 @@ def make_loader(data: Any, batch_size: int, shuffle: bool, drop_last: bool = Fal
     return DataLoader(ds, batch_size=batch_size, shuffle=shuffle and sampler is None, drop_last=drop_last,
                       num_workers=num_workers, pin_memory=pin_memory, sampler=sampler,
                       collate_fn=collate_fn or find_collate(ds) or collate)
+
+
+class TokenBudgetBatchSampler(Sampler[list[int]]):
+    """Batches nach **Token-Budget** statt fester Anzahl: Beispiele ähnlicher Länge werden gruppiert, und
+    ``(Anzahl × längstes Beispiel im Batch) ≤ max_tokens``. Der Speicherbedarf je Schritt bleibt gleich, und kaum
+    Rechenzeit geht an Auffüllung verloren.
+
+    ``bucket``: Beispiele werden in Gruppen dieser Größe nach Länge sortiert (innerhalb gemischt) – gleiche Längen
+    landen im selben Batch, die Reihenfolge der Batches bleibt zufällig."""
+
+    def __init__(self, lengths: Sequence[int], max_tokens: int, shuffle: bool = True, seed: int = 0,
+                 bucket: int = 256, drop_last: bool = False):
+        if max_tokens < 1:
+            raise ValueError("max_tokens muss mindestens 1 sein.")
+        self.lengths = [max(1, int(n)) for n in lengths]
+        longest = max(self.lengths, default=1)
+        if max_tokens < longest:
+            raise ValueError(f"Token-Budget {max_tokens} ist kleiner als das längste Beispiel ({longest} Tokens).")
+        self.max_tokens, self.shuffle, self.seed, self.bucket, self.drop_last = max_tokens, shuffle, seed, bucket, drop_last
+        self.epoch = 0
+        self._len = len(self._batches())              # Länge der ersten Epoche (spätere können um wenige Batches abweichen)
+
+    def _batches(self) -> list[list[int]]:
+        n = len(self.lengths)
+        g = torch.Generator().manual_seed(self.seed + self.epoch)
+        order = torch.randperm(n, generator=g).tolist() if self.shuffle else list(range(n))
+        batches: list[list[int]] = []
+        for start in range(0, n, self.bucket):
+            chunk = sorted(order[start:start + self.bucket], key=lambda i: self.lengths[i])
+            cur: list[int] = []
+            cur_max = 0
+            for i in chunk:
+                new_max = max(cur_max, self.lengths[i])
+                if cur and new_max * (len(cur) + 1) > self.max_tokens:
+                    batches.append(cur)
+                    cur, cur_max, new_max = [], 0, self.lengths[i]
+                cur.append(i)
+                cur_max = new_max
+            if cur and not (self.drop_last and len(cur) * cur_max < self.max_tokens // 2):
+                batches.append(cur)
+        if self.shuffle:
+            perm = torch.randperm(len(batches), generator=g).tolist()
+            batches = [batches[i] for i in perm]
+        return batches
+
+    def __iter__(self) -> Iterator[list[int]]:
+        batches = self._batches()
+        self.epoch += 1
+        return iter(batches)
+
+    def __len__(self) -> int:
+        return self._len
+
+
+def sequence_lengths(ds: Any) -> list[int] | None:
+    """Länge (ohne Auffüllung) jedes Elements – aus ``attention_mask`` oder ``inputs ≠ 0`` – oder ``None``."""
+    source = _tensor_source(ds)
+    if source is None:
+        return None
+    data, mapping = source
+    if isinstance(data.get("attention_mask"), torch.Tensor):
+        lens = data["attention_mask"].flatten(1).sum(1)
+    elif isinstance(data.get("inputs"), torch.Tensor) and not data["inputs"].is_floating_point() and data["inputs"].dim() >= 2:
+        lens = (data["inputs"] != 0).flatten(1).sum(1)
+    elif isinstance(data.get("inputs"), torch.Tensor) and data["inputs"].dim() >= 2:
+        lens = torch.full((data["inputs"].shape[0],), data["inputs"].shape[1])
+    else:
+        return None
+    return (lens if mapping is None else lens[mapping]).tolist()
+
+
+def make_folds(n: int, k: int, strategy: str = "zufall", labels: torch.Tensor | None = None,
+               groups: torch.Tensor | None = None, seed: int = 0) -> list[tuple[torch.Tensor, torch.Tensor]]:
+    """``k`` Aufteilungen ``(Training, Validierung)`` für die Kreuzvalidierung.
+
+    * ``zufall``       – zufällige, gleich große Teile
+    * ``stratifiziert``– Klassenanteile in jedem Teil gleich (ohne ganzzahlige Ziele: zufällig)
+    * ``gruppe``       – jede Gruppe liegt ganz in genau einem Validierungsteil (Datenfeld ``groups``)
+    * ``zeitlich``     – **vorwärts gerichtet**: ``k + 1`` zusammenhängende Blöcke; Teil i trainiert auf den Blöcken
+      0…i und validiert auf Block i + 1 – nie Zukunft im Training
+    """
+    if k < 2 or k > n:
+        raise ValueError(f"k muss zwischen 2 und der Anzahl Beispiele ({n}) liegen.")
+    g = torch.Generator().manual_seed(seed)
+    everything = torch.arange(n)
+    if strategy == "zeitlich":
+        if n < k + 1:
+            raise ValueError(f"Zeitliche Aufteilung braucht mindestens k + 1 = {k + 1} Beispiele.")
+        bounds = [round(i * n / (k + 1)) for i in range(k + 2)]
+        return [(everything[:bounds[i + 1]], everything[bounds[i + 1]:bounds[i + 2]]) for i in range(k)]
+    if strategy == "gruppe":
+        if groups is None:
+            raise ValueError("Aufteilung 'gruppe' braucht ein Datenfeld 'groups' (eine Gruppen-Nummer je Beispiel).")
+        ids = groups.tolist()
+        members: dict[Any, list[int]] = {}
+        for i, gid in enumerate(ids):
+            members.setdefault(gid, []).append(i)
+        if len(members) < k:
+            raise ValueError(f"Nur {len(members)} Gruppen – für k={k} Teile braucht es mindestens {k}.")
+        order = torch.randperm(len(members), generator=g).tolist()
+        names = [list(members)[i] for i in order]
+        names.sort(key=lambda name: -len(members[name]))                     # große Gruppen zuerst, dann ausgleichen
+        parts: list[list[int]] = [[] for _ in range(k)]
+        for name in names:
+            min(parts, key=len).extend(members[name])
+        val = [torch.tensor(sorted(p)) for p in parts]
+    elif strategy == "stratifiziert" and labels is not None:
+        parts = [[] for _ in range(k)]
+        offset = 0
+        for cls in labels.unique().tolist():
+            idx = (labels == cls).nonzero().squeeze(1)
+            idx = idx[torch.randperm(len(idx), generator=g)].tolist()
+            for j, i in enumerate(idx):
+                parts[(offset + j) % k].append(i)
+            offset += len(idx)
+        val = [torch.tensor(sorted(p)) for p in parts]
+    else:
+        perm = torch.randperm(n, generator=g)
+        val = [perm[i::k] for i in range(k)]
+    out = []
+    for v in val:
+        keep = torch.ones(n, dtype=torch.bool)
+        keep[v] = False
+        out.append((everything[keep], v))
+    return out

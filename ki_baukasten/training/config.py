@@ -51,6 +51,11 @@ class RegularizationConfig(BaseConfig):
     input_noise_std = Param(0.0, min=0.0, tooltip=T(
         "Gauß-Rauschen auf Eingaben im Training.", "Robustheit gegen Messrauschen.", "Sensor-/Tabellendaten."),
         level=Level.ADVANCED)
+    neftune_alpha = Param(0.0, min=0.0, tooltip=T(
+        "NEFTune: gleichverteiltes Rauschen auf die Einbettungen im Training, Stärke α/√(Länge·Dimension) (0 = aus).",
+        "Beim Feintuning von Sprachmodellen verbessert das Rauschen die Antwortqualität deutlich, ohne etwas zu kosten "
+        "(Jain et al. 2023). Nur im Training; bei Auswertung und Generierung aus.", "Instruction-Tuning (SFT): 5."),
+        level=Level.ADVANCED, on=5.0)
     gradient_noise_std = Param(0.0, min=0.0, tooltip=T(
         "Rauschen auf Gradienten (σ_t = σ/(1+t)^γ).", "Hilft aus schlechten Minima (Neelakantan et al.).",
         "Sehr tiefe/schwer trainierbare Netze."), level=Level.EXPERIMENTAL)
@@ -210,6 +215,19 @@ class AugmentationConfig(BaseConfig):
     token_noise = Param(0.0, min=0.0, max=0.5, tooltip=T(
         "Anteil der Eingabe-Tokens, die durch zufällige Tokens ersetzt werden (nur überwachte Aufgaben).",
         "Robust gegen Tippfehler und Rauschen.", "0.05–0.1."), level=Level.ADVANCED, on=0.05)
+    spec_freq_masks = Param(0, min=0, tooltip=T(
+        "SpecAugment: so viele Frequenzbänder pro Spektrogramm auf 0 setzen (0 = aus).",
+        "Standard-Augmentierung für Audio: das Modell lernt, mit fehlenden Frequenzen umzugehen (Park et al. 2019).",
+        "Audio-Spektrogramme [Batch, (Kanal,) Frequenz, Zeit]: 1–2."), level=Level.ADVANCED, on=2)
+    spec_freq_width = Param(8, min=1, tooltip=T(
+        "SpecAugment: größte Breite eines Frequenzbands (in Bins).", "Stärke der Frequenz-Maskierung.", "ca. 10–15 % der Bins."),
+        level=Level.ADVANCED)
+    spec_time_masks = Param(0, min=0, tooltip=T(
+        "SpecAugment: so viele Zeitabschnitte pro Spektrogramm auf 0 setzen (0 = aus).",
+        "Das Modell lernt, mit Aussetzern zu arbeiten.", "Audio-Spektrogramme: 1–2."), level=Level.ADVANCED, on=2)
+    spec_time_width = Param(20, min=1, tooltip=T(
+        "SpecAugment: größte Breite eines Zeitabschnitts (in Schritten).", "Stärke der Zeit-Maskierung.", "ca. 10–20 % der Länge."),
+        level=Level.ADVANCED)
 
 
 class AdversarialConfig(BaseConfig):
@@ -401,7 +419,9 @@ class TrainingConfig(BaseConfig):
         "Misst Generalisierung während des Trainings.", "0.1–0.2."))
     validation_strategy = Param("zufall", group="Daten", choices={
         "zufall": "zufällige Auswahl", "stratifiziert": "Klassenanteile in Training und Validierung gleich",
-        "zeitlich": "die letzten Beispiele als Validierung (Zeitreihen: keine Zukunft im Training)"}, tooltip=T(
+        "zeitlich": "die letzten Beispiele als Validierung (Zeitreihen: keine Zukunft im Training)",
+        "gruppe": "ganze Gruppen (Datenfeld 'groups', z. B. Patient, Kunde, Dokument) entweder ins Training oder in die Validierung"},
+        tooltip=T(
         "Wie Validierungs- und Testdaten abgeteilt werden.",
         "Falsche Aufteilung führt zu geschönten Ergebnissen (z. B. Zukunftsdaten im Training bei Zeitreihen).",
         "Klassifikation: stratifiziert; Zeitreihen/Prognosen: zeitlich."))
@@ -410,6 +430,16 @@ class TrainingConfig(BaseConfig):
         "Validierung steuert das Training (Early Stopping, Suche) und ist dadurch leicht geschönt – nur eine nie "
         "benutzte Testmenge zeigt die echte Qualität (Project.test()).", "0.1–0.2 bei genug Daten."), on=0.15)
     shuffle = Param(True, group="Daten", tooltip=T("Daten jede Epoche mischen.", "Verhindert Reihenfolge-Effekte.", "an."))
+    steps_per_epoch = Param(None, type=int, min=1, nullable=True, group="Daten", level=Level.ADVANCED, tooltip=T(
+        "Optimierungsschritte je „Epoche“ (None = ein Durchlauf durch die Daten). Pflicht bei Datenströmen ohne Länge "
+        "(IterableDataset): der Strom läuft über Epochen hinweg weiter.",
+        "Sehr große oder endlose Datenquellen haben kein Ende, an dem eine Epoche enden könnte; kürzere Epochen "
+        "bewerten und sichern außerdem häufiger.", "Datenströme: 500–5000."), on=1000)
+    max_tokens_per_batch = Param(None, type=int, min=1, nullable=True, group="Daten", level=Level.ADVANCED, tooltip=T(
+        "Token-Budget je Batch statt fester Batchgröße (None = feste Größe): Beispiele ähnlicher Länge werden so "
+        "gruppiert, dass Länge × Anzahl das Budget nicht überschreitet.",
+        "Bei stark schwankenden Längen bleibt der Speicherbedarf je Schritt gleich und wenig Rechenzeit geht an "
+        "Auffüllung verloren.", "Sprachmodelle/Übersetzung mit unterschiedlich langen Texten: 4096–32768."), on=8192)
     drop_last = Param(False, group="Daten", level=Level.ADVANCED, tooltip=T(
         "Letzten unvollständigen Batch verwerfen.", "Gleich große Batches (wichtig für BatchNorm).", "BatchNorm: an."))
     num_workers = Param(0, min=0, group="Daten", level=Level.ADVANCED, tooltip=T(

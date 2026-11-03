@@ -527,6 +527,31 @@ CATALOG: list[Technique] = [
     _K("klassen_ausgleich", "Seltene Klassen ausgleichen", "daten", T(
         "Seltene Klassen häufiger ziehen.", "Unausgewogene Daten werden fair gelernt.", "Betrug, Diagnosen."),
         {"training.balance_classes": True}, "Standard bei unbalancierten Daten", applies=_classification),
+    _K("neftune", "NEFTune (Rauschen auf Einbettungen)", "generalisierung", T(
+        "Im Training gleichverteiltes Rauschen auf die Einbettungen (α/√(Länge·Dimension)).",
+        "Verbessert die Antwortqualität beim Feintuning von Sprachmodellen ohne Mehrkosten.", "Instruction-Tuning (SFT)."),
+        {"training.regularization.neftune_alpha": 5.0}, "Jain et al. (2023), TRL/Axolotl", also=("daten",),
+        level=Level.ADVANCED, applies=lambda c: _tokens(c) and c.get("training.paradigm").name in ("causal_lm", "supervised")),
+    _K("spec_augment", "SpecAugment (Audio-Augmentierung)", "daten", T(
+        "Zufällige Frequenzbänder und Zeitabschnitte im Spektrogramm auf 0 setzen.",
+        "Standard-Augmentierung für Audio: das Modell lernt, mit Lücken zu arbeiten.", "Audio-Klassifikation."),
+        {"training.augmentation.spec_freq_masks": 2, "training.augmentation.spec_time_masks": 2}, "Park et al. (2019), Whisper",
+        level=Level.ADVANCED, applies=lambda c: c.get("data").name == "audio"),
+    _K("token_budget", "Token-Budget statt fester Batchgröße", "tempo", T(
+        "Beispiele ähnlicher Länge gruppieren; Länge × Anzahl bleibt unter dem Budget.",
+        "Gleicher Speicherbedarf je Schritt, kaum Rechenzeit für Auffüllung.", "Texte mit stark schwankender Länge."),
+        {"training.max_tokens_per_batch": 8192}, "fairseq, Hugging Face (group_by_length)", level=Level.ADVANCED,
+        applies=lambda c: c.get("training.paradigm").name in ("causal_lm", "masked_lm", "seq2seq") or _tokens(c)),
+    _K("epochen_nach_schritten", "Epochen nach Schritten (Datenströme)", "daten", T(
+        "Eine „Epoche“ sind so viele Optimierungsschritte statt ein Durchlauf durch die Daten.",
+        "Nötig bei endlosen/sehr großen Datenströmen; sonst häufigeres Bewerten und Sichern.", "Große Korpora."),
+        {"training.steps_per_epoch": 1000}, "Megatron-LM, nanoGPT", level=Level.ADVANCED),
+    _K("gruppen_aufteilung", "Aufteilung nach Gruppen (kein Leck)", "daten", T(
+        "Jede Gruppe (Patient, Kunde, Dokument) liegt ganz im Training oder ganz in der Validierung.",
+        "Verhindert, dass das Modell Personen/Dokumente wiedererkennt und die Validierung geschönt ist.",
+        "Mehrere Beispiele je Person/Dokument; braucht das Datenfeld 'groups'."),
+        {"training.validation_strategy": "gruppe"}, "scikit-learn GroupKFold", level=Level.ADVANCED,
+        also=("generalisierung",), applies=lambda c: c.get("data").name in ("tensor_file", "csv")),
     _K("bpe_tokenizer", "BPE-Tokenizer", "daten", T(
         "Häufige Zeichenfolgen werden zu einem Token zusammengefasst (wie GPT/LLaMA).",
         "Kürzere Folgen als Zeichen-Tokens, keine unbekannten Wörter wie beim Wort-Tokenizer.",

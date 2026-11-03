@@ -1701,32 +1701,56 @@ class Project:
                 self.config.set("training.optimizer.lr", float(f"{lr * (new / old) ** 0.5:.3g}"))
             self._note(f"auto_batch_size: Batchgröße {old} → {new} (Lernrate √-skaliert)")
 
-    def cross_validate(self, k: int = 5, steps: int | None = None, seed: int = 0) -> dict[str, Any]:
-        """k-fache Kreuzvalidierung: k Modelle auf je k−1 Teilen trainieren, auf dem übrigen Teil messen.
+    def cross_validate(self, k: int = 5, steps: int | None = None, seed: int = 0, strategy: str = "auto") -> dict[str, Any]:
+        """k-fache Kreuzvalidierung: k Modelle trainieren, jeweils auf dem übrigen Teil messen.
+
+        ``strategy``: ``auto`` (folgt ``training.validation_strategy``) | ``zufall`` | ``stratifiziert`` (Klassenanteile
+        gleich) | ``gruppe`` (Datenfeld ``groups``: jede Gruppe ganz in einem Teil) | ``zeitlich`` (vorwärts gerichtet:
+        trainiert wird nur auf früheren Blöcken).
+
+        Bei **CSV-Daten** wird die Vorverarbeitung (Skalierung, Kategorien, Ergänzungswerte, Zielskalierung) in jedem
+        Teil **nur aus dessen Trainingszeilen** neu gelernt – sonst flössen Werte der Validierungszeilen ein.
 
         Returns:
             ``{"folds": [metriken je Teil], "mittel": {...}, "std": {...}}`` – zeigt, wie stabil das Ergebnis ist
             (kleine Datensätze, ehrliche Schätzung der Generalisierung).
         """
-        from .training.data_utils import as_tensor_dict
+        from .data.files import bundle_from_table
+        from .training.data_utils import as_tensor_dict, make_folds
+        from .training.metrics import target_inverse
 
         bundle = self.data()
         if bundle.test is not None:
             self.test_data = bundle.test
-        data = as_tensor_dict(self._hold_out_test(bundle.train))     # die Testmenge bleibt unberührt
+        rest = self._hold_out_test(bundle.train)                      # die Testmenge bleibt unberührt
+        data = as_tensor_dict(rest)
         if not isinstance(data, dict):
             raise ConfigError("cross_validate braucht Daten als dict von Tensoren (z. B. die eingebauten Datensätze).")
         n = next(iter(v for v in data.values() if isinstance(v, torch.Tensor))).shape[0]
         if k < 2 or k > n:
             raise ConfigError(f"k muss zwischen 2 und der Anzahl Beispiele ({n}) liegen.")
-        perm = torch.randperm(n, generator=torch.Generator().manual_seed(seed))
-        folds = [perm[i::k] for i in range(k)]
+        strategy = self.config.training.validation_strategy if strategy == "auto" else strategy
+        targets = data.get("targets")
+        labels = targets if isinstance(targets, torch.Tensor) and not targets.is_floating_point() and targets.dim() == 1 else None
+        try:
+            folds = make_folds(n, k, strategy, labels, data.get("groups"), seed)
+        except ValueError as exc:
+            raise ConfigError(str(exc), "training.validation_strategy") from exc
+        table = bundle.info.get("_tabelle") if self.config.data.name == "csv" else None
+        positions = list(rest.indices) if isinstance(rest, torch.utils.data.Subset) else list(range(n))
+        if self._verbose():
+            print(f"  Kreuzvalidierung: {k} Teile, Aufteilung '{strategy}'" + (", Vorverarbeitung je Teil neu gelernt" if table else ""))
         results = []
-        for i in range(k):
-            val_idx = folds[i]
-            train_idx = torch.cat([f for j, f in enumerate(folds) if j != i])
+        for i, (train_idx, val_idx) in enumerate(folds):
             pick = (lambda idx: {key: v[idx] if isinstance(v, torch.Tensor) and v.shape[:1] == (n,) else v
                                  for key, v in data.items()})
+            if table is not None:
+                tab, csv_cfg, csv_rows = table
+                rows = [csv_rows[p] for p in positions]
+                fold = bundle_from_table(tab, csv_cfg, [rows[j] for j in train_idx.tolist()], [rows[j] for j in val_idx.tolist()])
+                fold_train, fold_val, inverse = fold.train, fold.val, target_inverse(fold.info.get("target_transform"))
+            else:
+                fold_train, fold_val, inverse = pick(train_idx), pick(val_idx), self._target_inverse()
             cfg = self.config.copy()
             cfg.training.validation_split = 0.0
             cfg.deployment.show_after_training = False
@@ -1735,9 +1759,9 @@ class Project:
                 cfg.training.max_steps = steps
             q = Project(cfg)
             q._bundle = bundle
-            q.train(pick(train_idx), None, hold_out_test=False)
-            q.trainer.target_inverse = self._target_inverse()
-            metrics = q.evaluate(pick(val_idx))
+            q.train(fold_train, None, hold_out_test=False)
+            q.trainer.target_inverse = inverse
+            metrics = q.evaluate(fold_val)
             results.append(metrics)
             if self._verbose():
                 print(f"  Teil {i + 1}/{k}: " + "  ".join(f"{m}={v:.4g}" for m, v in metrics.items()))
@@ -1746,7 +1770,7 @@ class Project:
         std = {m: (sum((r[m] - mean[m]) ** 2 for r in results) / max(1, k - 1)) ** 0.5 for m in keys}
         if self._verbose():
             print("  Kreuzvalidierung: " + "  ".join(f"{m}={mean[m]:.4g}±{std[m]:.2g}" for m in keys))
-        return {"folds": results, "mittel": mean, "std": std}
+        return {"folds": results, "mittel": mean, "std": std, "aufteilung": strategy, "vorverarbeitung_je_teil": table is not None}
 
     def add_logger(self, logger: Any) -> "Project":
         """Eigenen Logger einbinden: ``logging.Logger``, ein ``LogBackend`` oder ein Objekt mit (einigen der)
