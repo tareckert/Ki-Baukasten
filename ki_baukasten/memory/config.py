@@ -176,6 +176,20 @@ class MemoryConfig(BaseConfig):
     ))
     quant_bits = Param(8, min=2, max=16, group="Quantisierung", level=Level.ADVANCED, tooltip=T(
         "Bitbreite für fake_quant.", "Weniger Bits = kleiner, ungenauer.", "8 (sicher), 4 (aggressiv)."))
+    quant_embeddings = Param(False, group="Quantisierung", level=Level.ADVANCED, tooltip=T(
+        "Auch Embedding-Tabellen als int8 speichern (eine Skala je Zeile).",
+        "Vokabular × Breite ist bei kleineren Modellen oft der größte Einzelposten; int8 spart ¾ davon. Mit dem Ausgabekopf "
+        "geteilte Embeddings (Weight Tying) bleiben unverändert.", "Inferenz/Edge mit großem Vokabular.",
+        "Wirkt nur zusammen mit einer Gewichts-Quantisierung (int8/int4/nf4/pal4)."))
+    master_weights = Param("auto", choices={
+        "auto": "an, wenn param_dtype 16 Bit ist (bf16/fp16), sonst aus",
+        "an": "float32-Hauptgewichte neben den 16-Bit-Gewichten (+4 Byte/Parameter, genaue Updates)",
+        "aus": "Optimierer rechnet direkt in den 16-Bit-Gewichten (kleine Updates gehen verloren)"},
+        group="Präzision", level=Level.ADVANCED, tooltip=T(
+        "Hält bei reinem 16-Bit-Training eine float32-Kopie der Gewichte, auf der der Optimierer rechnet.",
+        "bf16 hat nur ~3 Dezimalstellen: Updates, die kleiner als 1/256 des Gewichts sind, verschwinden sonst vollständig. "
+        "Mit Hauptgewichten lernt das Modell wie in float32 – bei halbem Speicher für Aktivierungen und Gewichte im Vorwärtslauf.",
+        "auto lassen; aus nur zum Speichersparen."))
     quant_group_size = Param(128, type=int, min=8, nullable=True, group="Quantisierung", level=Level.ADVANCED,
                              tooltip=T(
         "Gruppengröße: so viele Gewichte einer Zeile teilen sich eine Skala (None = eine Skala pro Ausgabekanal).",

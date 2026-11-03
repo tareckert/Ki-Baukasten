@@ -27,7 +27,7 @@ import torch
 from torch import nn
 
 from .hardware import HardwareInfo, detect
-from .quant import QuantLinear
+from .quant import QuantEmbedding, QuantLinear
 
 _GB = 2 ** 30
 _ELEM_BYTES = {"float32": 4, "float16": 2, "bfloat16": 2, "float64": 8, "fp32": 4, "fp16": 2, "bf16": 2}
@@ -54,6 +54,9 @@ def weights_bytes(model: nn.Module, quantization: str | None = None, group_size:
     total = 0.0
     seen: set[int] = set()                                  # geteilte (gebundene) Gewichte nur einmal zählen
     for name, mod in model.named_modules():
+        if isinstance(mod, QuantEmbedding):
+            total += mod.nbytes()
+            continue
         if isinstance(mod, QuantLinear):
             total += mod.nbytes() + (mod.bias.numel() * (elem or mod.bias.element_size()) if mod.bias is not None else 0)
             continue

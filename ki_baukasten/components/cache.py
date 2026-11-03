@@ -94,6 +94,39 @@ class KVCacheConfig(BaseConfig):
 _DTYPES = {"float32": torch.float32, "float16": torch.float16, "bfloat16": torch.bfloat16}
 
 
+#: Zeitachse der positionsweisen Cache-Einträge (Basisname ohne ``:q``/``:s``-Suffix der int8-Ablage).
+TIME_DIMS = {"k": 2, "v": 2, "k1": 2, "k2": 2, "latent": 1, "mask": 1, "positions": 0}
+
+
+class CacheError(RuntimeError):
+    """Eine Cache-Operation (Zurückrollen, Umordnen) ist für diesen Cache nicht möglich."""
+
+
+def _base(key: str) -> str:
+    return key.split(":", 1)[0]
+
+
+def _clone(value: Any) -> Any:
+    if isinstance(value, torch.Tensor):
+        return value.clone()
+    if isinstance(value, (tuple, list)):
+        return type(value)(_clone(v) for v in value)
+    return value
+
+
+def _reorder(value: Any, index: torch.Tensor, batch: int, name: str) -> Any:
+    if isinstance(value, (tuple, list)):
+        return type(value)(_reorder(v, index, batch, name) for v in value)
+    if not isinstance(value, torch.Tensor) or name == "positions":      # Positionen gelten für alle Zeilen gleich
+        return value
+    idx = index.to(value.device)
+    if value.dim() >= 1 and value.shape[0] == batch:
+        return value.index_select(0, idx)
+    if value.dim() >= 2 and value.shape[1] == batch:                    # z. B. GRU/LSTM-Zustand [Schichten, Batch, D]
+        return value.index_select(1, idx)
+    return value
+
+
 class LayerCache(dict):
     """Cache einer einzelnen Schicht (beliebige Einträge des jeweiligen Mixers).
 
@@ -160,6 +193,41 @@ class LayerCache(dict):
         tail = full.narrow(dim, full.shape[dim] - (limit - sinks), limit - sinks)
         return torch.cat([full.narrow(dim, 0, sinks), tail], dim) if sinks else tail
 
+    # ------------------------------------------------------------ Kopieren, Zurückrollen, Umordnen
+    def clone(self) -> "LayerCache":
+        """Tiefe Kopie (für Präfix-Cache und spekulatives Dekodieren)."""
+        out = LayerCache(self.cfg)
+        for k, v in self.items():
+            out[k] = _clone(v)
+        return out
+
+    def is_croppable(self) -> bool:
+        """Lassen sich die letzten Positionen wieder entfernen? Nur bei positionsweisen Caches (Keys/Values/Maske),
+        nicht bei rekurrenten Zuständen (SSM, RNN, Faltung, Retention), die nur den *aktuellen* Stand kennen."""
+        return all(_base(k) in TIME_DIMS for k in self)
+
+    def drop_last(self, n: int) -> None:
+        """Entfernt die letzten ``n`` Positionen aller Einträge (z. B. verworfene Entwurfs-Tokens)."""
+        if n <= 0:
+            return
+        if not self.is_croppable():
+            raise CacheError("Dieser Cache enthält einen rekurrenten Zustand (SSM/RNN/Faltung/Retention) und lässt sich "
+                             "nicht auf frühere Positionen zurückrollen.")
+        for k, v in list(self.items()):
+            dim = TIME_DIMS[_base(k)]
+            self[k] = v.narrow(dim, 0, max(0, v.shape[dim] - n)).contiguous()
+
+    def time_length(self) -> int | None:
+        for k, v in self.items():
+            if _base(k) in ("k", "v", "k1", "k2", "latent", "mask") and isinstance(v, torch.Tensor):
+                return v.shape[TIME_DIMS[_base(k)]]
+        return None
+
+    def reorder(self, index: torch.Tensor, batch: int) -> None:
+        """Ordnet die Zeilen um (Beam Search): neue Zeile ``i`` = alte Zeile ``index[i]``."""
+        for k, v in list(self.items()):
+            self[k] = _reorder(v, index, batch, _base(k))
+
     # ------------------------------------------------------------ Auskunft
     def nbytes(self) -> int:
         total = 0
@@ -194,6 +262,32 @@ class ModelCache:
     def nbytes(self) -> int:
         """Aktueller Speicherbedarf des Caches in Bytes."""
         return sum(layer.nbytes() for layer in self.layers)
+
+    def clone(self) -> "ModelCache":
+        out = ModelCache.__new__(ModelCache)
+        out.cfg = self.cfg
+        out.layers = [layer.clone() for layer in self.layers]
+        out.seen = self.seen
+        return out
+
+    def is_croppable(self) -> bool:
+        return all(layer.is_croppable() for layer in self.layers)
+
+    def drop_last(self, n: int) -> None:
+        """Die letzten ``n`` Positionen aller Schichten entfernen (``seen`` sinkt entsprechend)."""
+        if n <= 0:
+            return
+        if not self.is_croppable():
+            raise CacheError("Dieses Modell enthält Mixer mit rekurrentem Zustand (SSM/RNN/Faltung/Retention) – der Cache "
+                             "lässt sich nicht zurückrollen. Spekulatives Dekodieren und Präfix-Caching brauchen reine "
+                             "Attention-Caches.")
+        for layer in self.layers:
+            layer.drop_last(n)
+        self.seen = max(0, self.seen - n)
+
+    def reorder(self, index: torch.Tensor, batch: int) -> None:
+        for layer in self.layers:
+            layer.reorder(index, batch)
 
     def summary(self) -> dict[str, Any]:
         return {"schichten": len(self.layers), "positionen": self.seen, "bytes": self.nbytes(),

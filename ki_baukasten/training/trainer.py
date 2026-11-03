@@ -231,6 +231,10 @@ class Trainer:
         self._good_state: tuple | None = None    # Sicherungsstand für spike_action = rollback
         self._grok: dict[int, torch.Tensor] = {}
         self._slow: dict[int, torch.Tensor] = {}
+        mw = self.mem.cfg.master_weights
+        #: float32-Hauptgewichte für 16-Bit-Parameter (siehe memory.master_weights)
+        self._use_masters = mw == "an" or (mw == "auto" and self.mem.cfg.param_dtype in ("float16", "bfloat16"))
+        self._masters: dict[int, torch.Tensor] = {}
         self._la_count: dict[str, int] = defaultdict(int)
         self._dp_sum: dict[int, torch.Tensor] = {}
         self._collector: Any = None              # sammelt Vorhersagen während evaluate() (Metriken)
@@ -692,11 +696,16 @@ class Trainer:
             for p in params:
                 if id(p) not in self._slow:
                     self._slow[id(p)] = p.detach().clone()
-        if self.scaler is not None:
-            self.scaler.step(opt)
-            self.scaler.update()
-        else:
-            opt.step()
+        swapped = self._master_enter(params) if self._use_masters else None
+        try:
+            if self.scaler is not None:
+                self.scaler.step(opt)
+                self.scaler.update()
+            else:
+                opt.step()
+        finally:
+            if swapped:
+                self._master_exit(swapped)
         opt.zero_grad(set_to_none=True)
         self._pending.discard(key)
         if ox.lookahead_k:
@@ -725,6 +734,26 @@ class Trainer:
                 self._save_good_state()
             self.mem.after_step(self.global_step)
         return True
+
+    @torch.no_grad()
+    def _master_enter(self, params: list[nn.Parameter]) -> list[tuple[nn.Parameter, torch.Tensor, torch.Tensor]]:
+        """16-Bit-Parameter gegen ihre float32-Hauptgewichte tauschen: Der Optimierer rechnet (samt Zuständen) in float32."""
+        swapped = []
+        for p in params:
+            if p.dtype in (torch.float16, torch.bfloat16) and p.grad is not None:
+                master = self._masters.get(id(p))
+                if master is None:
+                    master = self._masters[id(p)] = p.detach().float().clone()
+                swapped.append((p, p.data, master))
+                p.data = master
+                p.grad = p.grad.float()
+        return swapped
+
+    @torch.no_grad()
+    def _master_exit(self, swapped: list[tuple[nn.Parameter, torch.Tensor, torch.Tensor]]) -> None:
+        for p, low, master in swapped:
+            low.copy_(master)                   # float32 → 16 Bit (Runden auf den nächsten Wert)
+            p.data = low
 
     @torch.no_grad()
     def _modify_gradients(self, params: list[nn.Parameter]) -> None:
@@ -830,10 +859,13 @@ class Trainer:
         return train_loader, val_loader
 
     # ===================================================================== Training
-    def fit(self, train_data: Any = None, val_data: Any = None) -> list[dict[str, Any]]:
+    def fit(self, train_data: Any = None, val_data: Any = None, extend: bool = False) -> list[dict[str, Any]]:
         """Trainiert gemäß Konfiguration; liefert die Historie (Liste von Metrik-dicts).
 
         Paradigmen mit eigener Schleife (z. B. ``reinforcement``) brauchen keine Daten.
+
+        ``extend=True``: **weitertrainieren** mit dem vorhandenen Zustand (Optimierer-Zustände, EMA, Schrittzähler,
+        Callbacks) – es folgen weitere ``training.epochs`` Epochen (bzw. ``max_steps`` Schritte) mit neuem Zeitplan.
         """
         if hasattr(self.paradigm, "run"):
             self.logger.start(self.run_name, self.run_config if self.run_config is not None else
@@ -847,9 +879,15 @@ class Trainer:
         c = self.cfg
         train_loader, val_loader = self._loaders(train_data, val_data)
         steps_per_epoch = max(1, math.ceil(len(train_loader) / c.gradient_accumulation_steps))
-        self.total_steps = c.max_steps or c.epochs * steps_per_epoch
-        if not self.schedulers:
-            self._build_schedulers(self.total_steps)
+        if extend:
+            self.should_stop = False
+            self.total_steps = self.global_step + (c.max_steps or c.epochs * steps_per_epoch)
+            self._build_schedulers(self.total_steps - self.global_step)         # neuer Zeitplan für den Abschnitt
+        else:
+            self.total_steps = c.max_steps or c.epochs * steps_per_epoch
+            if not self.schedulers:
+                self._build_schedulers(self.total_steps)
+        epoch_limit = self.epoch + c.epochs if extend else c.epochs
         if c.resume_from and not self._resumed:
             self._resumed = True
             self._resume(c.resume_from)
@@ -928,7 +966,7 @@ class Trainer:
                 epoch_metrics = self._run_eval(val_loader)
             for cb in self.callbacks:
                 cb.on_epoch_end(self, epoch - 1, epoch_metrics)
-            if c.max_steps is None and epoch >= c.epochs:
+            if c.max_steps is None and epoch >= epoch_limit:
                 break
         self._opt_eval()                           # Schedule-Free: die Endgewichte sind der Mittelwert x
         self.final_weights = self._resolve_final_weights()
@@ -1084,6 +1122,9 @@ class Trainer:
                 n = _batch_size(batch)
                 with self.autocast():
                     m = self.paradigm.validation_step(self, batch)
+                tokens = m.pop("_weight", None) if isinstance(m, dict) else None
+                if tokens is not None:                # tokengewichtet: lange Beispiele zählen so viel wie ihre Tokens
+                    n = tokens.float() if isinstance(tokens, torch.Tensor) else float(tokens)
                 for k, v in m.items():
                     if isinstance(v, torch.Tensor):
                         v = v.detach().float()
@@ -1268,7 +1309,8 @@ class Trainer:
             "rng": self._full_rng(),
             "data": {"epoch_rng": getattr(self, "_epoch_rng", None), "batch_in_epoch": getattr(self, "_batch_in_epoch", 0),
                      "split": self._split},
-            "extras": {"lookahead": {names[i]: t for i, t in self._slow.items() if i in names},
+            "extras": {"masters": {names[i]: t for i, t in self._masters.items() if i in names},
+                       "lookahead": {names[i]: t for i, t in self._slow.items() if i in names},
                        "grokfast": {names[i]: t for i, t in self._grok.items() if i in names},
                        "la_count": dict(self._la_count),
                        "counters": {"skipped_steps": self.skipped_steps, "loss_spikes": self.loss_spikes,
@@ -1357,6 +1399,7 @@ class Trainer:
         self.history = state.get("history", [])
         params = dict(self.model.named_parameters())
         extras = state.get("extras") or {}
+        self._masters = {id(params[n]): t.to(params[n].device) for n, t in extras.get("masters", {}).items() if n in params}
         self._slow = {id(params[n]): t.to(params[n].device) for n, t in extras.get("lookahead", {}).items() if n in params}
         self._grok = {id(params[n]): t.to(params[n].device) for n, t in extras.get("grokfast", {}).items() if n in params}
         self._la_count.update(extras.get("la_count", {}))

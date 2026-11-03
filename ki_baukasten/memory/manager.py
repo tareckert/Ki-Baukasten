@@ -192,6 +192,13 @@ class MemoryManager:
                 type(m).__name__ == "QuantLinear" for m in model.modules()):
             compute = None if c.quant_compute_dtype == "auto" else DTYPES[c.quant_compute_dtype]
             done = quantize_model(model, c.quantization, c.quant_group_size, c.quant_skip, c.quant_only, compute)
+            if c.quant_embeddings:
+                from .quant import quantize_embeddings
+
+                emb, tied = quantize_embeddings(model, c.quant_skip, c.quant_only, compute)
+                if tied and not emb:
+                    warnings.warn("quant_embeddings: Die Embeddings sind mit dem Ausgabekopf geteilt (Weight Tying) und "
+                                  "bleiben unverändert.")
             if not done:
                 warnings.warn("Quantisierung: keine passende lineare Schicht gefunden.")
             elif training and not c.lora.enabled:

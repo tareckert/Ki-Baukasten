@@ -18,6 +18,7 @@ katalog         lokale Modelle finden und prüfen (safetensors, GGUF, Hugging-Fa
 ressourcen      passt das Modell (Datei oder Projekt) mit welchem Kontext/Batch auf diesen Rechner?
 kompatibel      Einstellungen gegen die echte Hardware prüfen (emuliert, wirkungslos, widersprüchlich)
 rezepte         Präzisionsrezepte anzeigen und anwenden (bf16, fp16, QLoRA …)
+benchmark       Textgenerierung messen: erstes Token, Tokens/s, Cache – ohne/mit Cache, Lookup, Entwurf
 quantisieren     Gewichte quantisieren: rtn, clip, GPTQ, AWQ, ternär, gemischte Bitbreiten
 zusammenfuehren Modelle zusammenführen (linear, task_arithmetic, ties, dare, slerp)
 upcycling       dichtes Modell in Mixture-of-Experts verwandeln (Sparse Upcycling)
@@ -660,6 +661,13 @@ def cmd_rezepte(a: argparse.Namespace) -> None:
         print(f"  {ok} {key:<14} {r.title}" + (f"  [{r.needs}]" if r.needs else ""))
 
 
+def cmd_benchmark(a: argparse.Namespace) -> None:
+    p = _open(a.quelle, a.setze)
+    draft = _open(a.entwurf) if a.entwurf else None
+    report = p.benchmark_inference(a.prompt, a.neu, a.batch, a.laeufe, draft)
+    print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2) if a.json else report)
+
+
 def cmd_quantisieren(a: argparse.Namespace) -> None:
     p = _open(a.quelle, a.setze)
     if not p.history and a.quelle == "sprachmodell_mini" or (not p.history and not Path(a.quelle).exists()):
@@ -1170,6 +1178,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--streng", action="store_true", default=None, help="Fehler statt Ausweichen, wenn die Hardware es nicht kann")
     sp.add_argument("--speichern", help="Konfiguration speichern")
     sp.set_defaults(fn=cmd_rezepte)
+
+    sp = sub.add_parser("benchmark", help="Textgenerierung messen (erstes Token, Tokens/s, Cache)")
+    with_source(sp)
+    sp.add_argument("--prompt", type=int, default=32, help="Prompt-Länge in Tokens")
+    sp.add_argument("--neu", type=int, default=32, help="Anzahl neu erzeugter Tokens")
+    sp.add_argument("--batch", type=int, default=1)
+    sp.add_argument("--laeufe", type=int, default=3, help="Messläufe (Median)")
+    sp.add_argument("--entwurf", help="kleines Modell (Projekt/Preset) für spekulatives Dekodieren")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_benchmark)
 
     sp = sub.add_parser("quantisieren", help="Gewichte quantisieren (rtn, clip, gptq, awq, ternär, gemischt)")
     with_source(sp)

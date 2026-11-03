@@ -976,10 +976,15 @@ class Project:
             self.model = self.surgeon = self.trainer = None
 
     # ================================================================ Training
-    def train(self, train_data: Any = None, val_data: Any = None, hold_out_test: bool = True) -> list[dict]:
+    def train(self, train_data: Any = None, val_data: Any = None, hold_out_test: bool = True,
+              keep_trainer: bool = False) -> list[dict]:
         """Trainiert (baut vorher, falls nötig). Ohne Daten wird der konfigurierte Datensatz genutzt.
 
         ``hold_out_test=False``: keine Testmenge abteilen (z. B. wenn ``train_data`` schon ohne sie ist).
+
+        ``keep_trainer=True``: den **vorhandenen Trainer weiterverwenden** (Optimierer-Zustände, EMA, Schrittzähler,
+        Callbacks bleiben) und weitere ``training.epochs`` Epochen mit neuem Zeitplan trainieren – ideal in Notebooks
+        und Suchen. Standard ist ein frischer Trainer je Aufruf (reproduzierbar, ohne versteckten Zustand).
         """
         self._rebuild_if_changed()
         fresh = self.model is None or self.trainer is None
@@ -1013,14 +1018,16 @@ class Project:
         self._fit_warning()
         for item in self.inactive_settings():          # geändert, aber wirkungslos → nie stillschweigend
             self._note(f"⚠ {item}")
-        self.trainer = Trainer(self.model, self.config.training, self.config.memory, self.surgeon,
-                               teacher=self._teacher, log_backends=self._loggers, run_name=self.config.name,
-                               run_config=self.config.to_dict())
-        from .training.metrics import target_inverse
+        reuse = keep_trainer and not fresh and self.trainer is not None
+        if not reuse:
+            self.trainer = Trainer(self.model, self.config.training, self.config.memory, self.surgeon,
+                                   teacher=self._teacher, log_backends=self._loggers, run_name=self.config.name,
+                                   run_config=self.config.to_dict())
+            from .training.metrics import target_inverse
 
-        self.trainer.target_inverse = target_inverse(info.get("target_transform"))
-        self.model = self.trainer.module
-        self.history = self.trainer.fit(train_data, val_data)
+            self.trainer.target_inverse = target_inverse(info.get("target_transform"))
+            self.model = self.trainer.module
+        self.history = self.trainer.fit(train_data, val_data, extend=reuse)
         if self.config.inference.auto_calibrate and self.trainer.val_data is not None:
             try:
                 self.calibrate()
@@ -2223,6 +2230,28 @@ class Project:
         out = model.generate(ids, **generation)[0, n:].tolist()
         text = tok.decode(out)
         return text.split(info.get("eos_text", "\x00"), 1)[0].strip()
+
+    def benchmark_inference(self, prompt_len: int = 32, new_tokens: int = 32, batch: int = 1, runs: int = 3,
+                            draft: Any = None) -> Any:
+        """Misst die Textgenerierung: Zeit bis zum ersten Token und Tokens pro Sekunde – ohne/mit Cache, mit
+        Prompt-Lookup und (bei ``draft`` = kleines Modell/Projekt) mit Entwurfsmodell."""
+        from .inference.bench import benchmark_generation
+
+        model = self._ensure_model()
+        if hasattr(draft, "_ensure_model"):
+            draft = draft._ensure_model()
+        return benchmark_generation(model, prompt_len, new_tokens, batch, runs, draft)
+
+    def engine(self, max_queue: int = 16, prefix_cache_mb: int = 128, draft: Any = None, speculative_k: int = 4) -> Any:
+        """Inferenz-Engine für dieses Sprachmodell: Warteschlange, Streaming, Abbruch, Präfix-Cache und optional
+        spekulatives Dekodieren (siehe ``ki_baukasten.inference``)."""
+        from .inference import InferenceEngine, PrefixCache
+
+        model = self._ensure_model()
+        if hasattr(draft, "_ensure_model"):
+            draft = draft._ensure_model()
+        cache = PrefixCache(prefix_cache_mb * 2 ** 20) if model.supports_cache() else None
+        return InferenceEngine(model, max_queue, cache, draft, speculative_k)
 
     def sample(self, n: int = 16, **kwargs: Any) -> torch.Tensor:
         """Neue Daten erzeugen (GAN, Diffusion, VAE/VQ-VAE)."""

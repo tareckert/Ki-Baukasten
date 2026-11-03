@@ -34,6 +34,7 @@ erhalten; neu hinzu kommen ``lora_A``, ``lora_B`` (und ``lora_magnitude``).
 from __future__ import annotations
 
 import contextlib
+import warnings
 from typing import Iterator
 
 import math
@@ -76,9 +77,11 @@ class LoRAConfig(BaseConfig):
         level=Level.ADVANCED)
     freeze_base = Param(True, tooltip=T(
         "Alle Nicht-Adapter-Parameter einfrieren.", "Der eigentliche Speichervorteil von LoRA.", "an."))
-    train_also = Param(None, type=str, nullable=True, tooltip=T(
-        "Regex: diese Parameter trotz freeze_base trainieren (z. B. Normen, Ausgabekopf).",
-        "Kleine Zusatzteile trainieren oft spürbar besser mit.", "'norm', 'lm_head|head'."), level=Level.ADVANCED)
+    train_also = Param("auto", type=str, nullable=True, tooltip=T(
+        "Regex: diese Parameter trotz freeze_base trainieren (z. B. Normen, Ausgabekopf). 'auto' = neu angelegte "
+        "Köpfe (Klassifikations-/Regressionskopf, importierte Köpfe ohne Gewichte). None/'' = nur Adapter.",
+        "Ein frisch initialisierter Kopf bliebe sonst auf seinen Zufallswerten eingefroren und würde nur über "
+        "Adapter angepasst.", "'auto'; zusätzlich z. B. 'norm' oder 'norm|lm_head'."), level=Level.ADVANCED)
     init = Param("kaiming", choices={
         "kaiming": "A ~ Kaiming-uniform, B = 0 (Original-LoRA; Start = Basismodell)",
         "gaussian": "A ~ N(0, 1/r), B = 0",
@@ -110,21 +113,54 @@ def _lora_class(cls: type) -> type:
     def forward(self, x):
         if not self.lora_active:                      # Adapter aus: reines Basismodell (z. B. Referenz bei DPO)
             return super(new_cls, self).forward(x)
+        h = F.dropout(x, self.lora_dropout, self.training) if self.lora_dropout else x
         if self.lora_magnitude is None:
-            h = F.dropout(x, self.lora_dropout, self.training)
             return _lora_out(super(new_cls, self).forward(x), h, self.lora_A, self.lora_B, self.lora_scaling)
-        # DoRA: W' = m · (W + s·B·A) / ‖W + s·B·A‖  (Zeilennorm = Betrag pro Ausgabekanal)
+        # DoRA (Liu et al. 2024): W' = m · (W + s·B·A) / ‖W + s·B·A‖_Zeile. Wie im Original wird die Norm vom Graphen
+        # gelöst (spart Speicher) und der Low-Rank-Pfad bekommt Dropout; die volle Matrix entsteht nur für die Norm
+        # (ohne Gradienten) – nicht für die Matrixmultiplikation.
         A, B = self.lora_A, self.lora_B
-        w = _base_weight(self, A.dtype) + self.lora_scaling * (B @ A)
-        w = w * (self.lora_magnitude / w.norm(dim=1).clamp_min(1e-8)).unsqueeze(1)
-        return F.linear(x, w, self.bias)
+        with torch.no_grad():
+            w = _base_weight(self, A.dtype) + self.lora_scaling * (B.detach() @ A.detach())
+            norm = w.norm(dim=1).clamp_min(1e-8)
+        scale = (self.lora_magnitude / norm).to(x.dtype)
+        out = super(new_cls, self).forward(x)
+        bias = getattr(self, "bias", None)
+        if bias is not None:
+            out = out - bias.to(out.dtype)
+        out = scale * _lora_out(out, h, A, B, self.lora_scaling)
+        return out + bias.to(out.dtype) if bias is not None else out
 
     def extra_repr(self):
         parent = super(new_cls, self).extra_repr()
         return f"{parent}, lora_rank={self.lora_A.shape[0]}, dora={self.lora_magnitude is not None}"
 
+    def __deepcopy__(self, memo):                        # In-Prozess-Kopien (deepcopy) bleiben möglich – nur Pickle nicht
+        import copy
+
+        clone = self.__class__.__new__(self.__class__)
+        memo[id(self)] = clone
+        for key, value in self.__dict__.items():
+            clone.__dict__[key] = copy.deepcopy(value, memo)
+        return clone
+
+    def __copy__(self):
+        clone = self.__class__.__new__(self.__class__)
+        clone.__dict__.update(self.__dict__)
+        return clone
+
+    def __reduce_ex__(self, protocol):
+        import pickle
+
+        raise pickle.PicklingError(
+            "Module mit LoRA-Adaptern lassen sich nicht als Ganzes pickeln/mit torch.save(model) speichern (die Klasse "
+            "wird zur Laufzeit ersetzt). Stattdessen den state_dict speichern (Project.save / Trainer.save_checkpoint) "
+            "oder zuvor merge_lora(model) aufrufen.")
+
     new_cls = type(cls.__name__, (cls,), {"forward": forward, "extra_repr": extra_repr, "_ki_lora": True,
-                                          "_ki_lora_base": cls, "lora_active": True, "__module__": cls.__module__})
+                                          "_ki_lora_base": cls, "lora_active": True, "__reduce_ex__": __reduce_ex__,
+                                          "__deepcopy__": __deepcopy__, "__copy__": __copy__,
+                                          "__module__": cls.__module__})
     _LORA_CLASSES[cls] = new_cls
     return new_cls
 
@@ -201,11 +237,41 @@ def apply_lora(model: nn.Module, cfg: LoRAConfig) -> list[str]:
         if not getattr(modules[n], "_ki_lora", False):
             _attach(modules[n], cfg)
     if cfg.freeze_base:
-        also = re.compile(cfg.train_also) if cfg.train_also else None
+        pattern = _auto_train_also(model) if cfg.train_also == "auto" else cfg.train_also
+        also = re.compile(pattern) if pattern else None
+        kept = []
         for pname, p in model.named_parameters():
             is_adapter = ".lora_" in pname or pname.startswith("lora_")
-            p.requires_grad_(is_adapter or bool(also and also.search(pname)))
+            keep = is_adapter or bool(also and also.search(pname)) or (cfg.train_also == "auto" and getattr(p, "_ki_new", False))
+            p.requires_grad_(keep)
+            if keep and not is_adapter:
+                kept.append(pname)
+        if kept:
+            warnings.warn(f"LoRA: {len(kept)} Nicht-Adapter-Parameter bleiben trainierbar (z. B. '{kept[0]}') – neue Köpfe "
+                          "sollen nicht auf Zufallswerten eingefroren bleiben (lora.train_also).", stacklevel=2)
+        _warn_frozen_heads(model, cfg)
     return names
+
+
+_HEAD_NAMES = re.compile(r"(^|\.)(classifier|score|cls_head|pooler)(\.|$)")
+
+
+def _auto_train_also(model: nn.Module) -> str | None:
+    """Regex der neu angelegten Köpfe: Klassifikations-/Regressionskopf des Modells (nicht der Sprachmodell-Kopf)."""
+    parts = [_HEAD_NAMES.pattern]
+    cfg = getattr(model, "config", None)
+    pooling = getattr(cfg, "pooling", "none") if cfg is not None else "none"
+    if cfg is not None and pooling not in ("none", None) and hasattr(model, "lm_head"):
+        parts.append(r"^(lm_head|head_mlp)(\.|$)")                    # bei Pooling ist lm_head der neue Aufgabenkopf
+    return "|".join(parts)
+
+
+def _warn_frozen_heads(model: nn.Module, cfg: LoRAConfig) -> None:
+    frozen = [n for n, m in model.named_modules() if isinstance(m, (nn.Linear, QuantLinear)) and _HEAD_NAMES.search(n)
+              and not any(p.requires_grad for p in m.parameters(recurse=False)) and not getattr(m, "_ki_lora", False)]
+    if frozen:
+        warnings.warn(f"LoRA: Kopf '{frozen[0]}' ist eingefroren – falls er neu initialisiert wurde, "
+                      "lora.train_also = 'classifier|score' (oder passender Regex) setzen.", stacklevel=2)
 
 
 #: Was ``merge_lora`` mit Adaptern auf **quantisierten** Basisschichten (QLoRA) macht.
@@ -249,6 +315,7 @@ def merge_lora(model: nn.Module, quantized: str = "neu_quantisieren") -> int:
             continue
         base_cls = type(module)._ki_lora_base
         if is_quant:
+            module.input_scale = None                      # w ist die wirksame Matrix – eine AWQ-Vorskalierung entfällt
             data = quantize_weight(w, module.fmt, module.group_size)
             module.qweight.copy_(data["qweight"])
             module.scales.copy_(data["scales"])

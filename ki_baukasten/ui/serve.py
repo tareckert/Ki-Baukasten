@@ -34,6 +34,7 @@ from __future__ import annotations
 import base64
 import collections
 import hmac
+import itertools
 import html
 import json
 import logging
@@ -87,6 +88,12 @@ def _decode_items(items: list[Any], kind: str) -> list[Any]:
         else:
             out.append(it)
     return out
+
+
+def _oa_error(exc: Exception) -> dict[str, Any]:
+    from .openai_api import error_body
+
+    return error_body(str(exc), getattr(exc, "kind", "invalid_request_error"))
 
 
 class Busy(RuntimeError):
@@ -223,6 +230,15 @@ def make_handler(service: Service, api_key: str | None = None, max_body: int = 1
               "generieren": service.generate, "generate": service.generate}
     limiter = limiter or RateLimiter(None)
     key_bytes = api_key.encode() if api_key is not None else None
+    adapters: dict[str, Any] = {}                             # OpenAI-Adapter wird erst bei der ersten /v1-Anfrage gebaut
+
+    def openai() -> Any:
+        if "a" not in adapters:
+            from .openai_api import OpenAIAdapter
+
+            sc = service.project.config.deployment.server
+            adapters["a"] = OpenAIAdapter(service.project, max_queue=sc.max_connections, max_new_tokens=sc.max_new_tokens)
+        return adapters["a"]
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "KI-Baukasten"
@@ -254,14 +270,17 @@ def make_handler(service: Service, api_key: str | None = None, max_body: int = 1
         def _authorized(self) -> bool:
             if key_bytes is None:
                 return True
-            given = self.headers.get("X-API-Key", "").encode()
-            return hmac.compare_digest(given, key_bytes)     # konstante Zeit: kein Erraten Zeichen für Zeichen
+            given = self.headers.get("X-API-Key") or ""
+            if not given:                                    # OpenAI-Clients senden „Authorization: Bearer <Schlüssel>“
+                auth = self.headers.get("Authorization", "")
+                given = auth[7:] if auth.lower().startswith("bearer ") else ""
+            return hmac.compare_digest(given.encode(), key_bytes)   # konstante Zeit: kein Erraten Zeichen für Zeichen
 
         def _allowed(self) -> bool:
             if not self._authorized():
                 self._send(401, {"fehler": "API-Schlüssel fehlt oder ist falsch (Kopfzeile X-API-Key)."})
                 return False
-            sender = self.headers.get("X-API-Key") or self.client_address[0]
+            sender = self.headers.get("X-API-Key") or self.headers.get("Authorization") or self.client_address[0]
             if not limiter.allow(str(sender)):
                 self._send(429, {"fehler": "Zu viele Anfragen – bitte kurz warten."})
                 return False
@@ -285,14 +304,75 @@ def make_handler(service: Service, api_key: str | None = None, max_body: int = 1
                 return None
             if path == "info":
                 return self._send(200, service.describe())
+            if path == "v1/models":
+                try:
+                    return self._send(200, openai().models())
+                except ValueError as exc:
+                    return self._send(getattr(exc, "status", 400), _oa_error(exc))
             return self._send(404, {"fehler": f"Unbekannter Pfad '/{html.escape(path)}'."})
+
+        def _read_json(self, max_body: int) -> dict[str, Any]:
+            raw = self.headers.get("Content-Length")
+            try:
+                length = int(raw) if raw is not None else 0
+            except ValueError:
+                raise ValueError("Ungültige Kopfzeile Content-Length.") from None
+            if length < 0:
+                raise ValueError("Ungültige Kopfzeile Content-Length.")
+            if length > max_body:
+                raise OverflowError("Anfrage zu groß.")
+            body = json.loads((self.rfile.read(length) if length else b"") or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError("Erwartet wird ein JSON-Objekt.")
+            return body
+
+        def _openai_post(self, chat: bool, max_body: int) -> None:
+            """OpenAI-kompatible Endpunkte (Fehler im OpenAI-Format, optional Streaming per Server-Sent-Events)."""
+            from .openai_api import error_body
+
+            try:
+                body = self._read_json(max_body)
+                adapter = openai()
+                if not body.get("stream"):
+                    return self._send(200, adapter.complete(body, chat))
+                events = adapter.stream(body, chat)
+                first = next(events, None)                         # Fehler vor dem ersten Byte noch als Status melden
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Accel-Buffering", "no")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                try:
+                    for line in itertools.chain([first] if first else [], events):
+                        self.wfile.write(line.encode())
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, socket.timeout):
+                    events.close()
+                return None
+            except OverflowError as exc:
+                return self._send(413, error_body(str(exc)))
+            except json.JSONDecodeError as exc:
+                return self._send(400, error_body(f"Ungültiges JSON: {exc}"))
+            except (ValueError, KeyError, TypeError) as exc:
+                return self._send(getattr(exc, "status", 400), _oa_error(exc))
+            except (TimeoutError, socket.timeout):
+                return self._send(408, error_body("Zeitüberschreitung beim Lesen der Anfrage."))
+            except Exception:  # noqa: BLE001 - Server bleibt am Leben; Interna nur ins Protokoll
+                error_id = uuid.uuid4().hex[:12]
+                LOG.exception("Fehler %s bei %s", error_id, self.path)
+                return self._send(500, error_body(f"Interner Fehler (Kennung {error_id}).", "server_error"))
 
         def do_POST(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0].strip("/")
             if not self._allowed():
                 return None
+            if path in ("v1/completions", "v1/chat/completions"):
+                return self._openai_post(path.endswith("chat/completions"), max_body)
             if path not in routes:
-                return self._send(404, {"fehler": f"Unbekannter Pfad. Erlaubt: {', '.join(routes)}."})
+                return self._send(404, {"fehler": f"Unbekannter Pfad. Erlaubt: {', '.join(routes)}, v1/completions, "
+                                                  "v1/chat/completions."})
             raw = self.headers.get("Content-Length")
             try:
                 length = int(raw) if raw is not None else 0

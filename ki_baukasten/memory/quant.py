@@ -62,7 +62,7 @@ FORMATS = {
 
 def _kmeans_1d(values: torch.Tensor, k: int, iters: int = 12) -> torch.Tensor:
     """Eindimensionales k-means (Lloyd) – Zuordnung per Sortierung/Bucketize, sehr schnell."""
-    sample = values if values.numel() <= 2 ** 20 else values[torch.randperm(values.numel())[: 2 ** 20]]
+    sample = values if values.numel() <= 2 ** 20 else values[:: values.numel() // 2 ** 20 + 1]   # deterministisch, kein globaler RNG
     cent = torch.quantile(sample, torch.linspace(0, 1, k, device=sample.device))
     for _ in range(iters):
         cent = cent.sort().values
@@ -221,6 +221,45 @@ class QuantLinear(nn.Module):
                 f"format={self.fmt}, group_size={self.group_size}")
 
 
+class QuantEmbedding(nn.Module):
+    """Embedding mit int8-Zeilen und einer Skala je Zeile: ¼ des Speichers; beim Nachschlagen werden nur die gebrauchten
+    Zeilen entpackt. Vokabular × Breite ist bei kleineren Modellen oft der größte Einzelposten."""
+
+    def __init__(self, num_embeddings: int, embedding_dim: int, padding_idx: int | None = None,
+                 compute_dtype: torch.dtype | None = None):
+        super().__init__()
+        self.num_embeddings, self.embedding_dim, self.padding_idx = num_embeddings, embedding_dim, padding_idx
+        self.compute_dtype = compute_dtype
+        self.register_buffer("qweight", torch.zeros(num_embeddings, embedding_dim, dtype=torch.int8))
+        self.register_buffer("scales", torch.ones(num_embeddings, dtype=torch.float16))
+
+    @classmethod
+    def from_embedding(cls, emb: nn.Embedding, compute_dtype: torch.dtype | None = None) -> "QuantEmbedding":
+        q = cls(emb.num_embeddings, emb.embedding_dim, emb.padding_idx, compute_dtype)
+        w = emb.weight.detach().float()
+        scale = w.abs().amax(1).clamp_min(1e-12) / 127.0
+        q.qweight = (w / scale[:, None]).round().clamp(-127, 127).to(torch.int8).to(emb.weight.device)
+        q.scales = scale.to(torch.float16).to(emb.weight.device)
+        return q
+
+    def dequantize(self, dtype: torch.dtype = torch.float32) -> torch.Tensor:
+        return self.qweight.to(dtype) * self.scales.to(dtype)[:, None]
+
+    @property
+    def weight(self) -> torch.Tensor:
+        return self.dequantize(self.compute_dtype or torch.float32)
+
+    def forward(self, ids: torch.Tensor) -> torch.Tensor:
+        dtype = self.compute_dtype or torch.float32
+        return self.qweight[ids].to(dtype) * self.scales[ids].to(dtype).unsqueeze(-1)
+
+    def nbytes(self) -> int:
+        return self.qweight.numel() + self.scales.numel() * self.scales.element_size()
+
+    def extra_repr(self) -> str:
+        return f"{self.num_embeddings}, {self.embedding_dim}, int8"
+
+
 def autocast_dtype(x: torch.Tensor) -> torch.dtype:
     """Rechen-Datentyp: aktiver autocast-Typ des Geräts, sonst der Typ von ``x``."""
     kind = x.device.type
@@ -238,6 +277,31 @@ def autocast_dtype(x: torch.Tensor) -> torch.dtype:
 def _set(root: nn.Module, name: str, module: nn.Module) -> None:
     parent, _, attr = name.rpartition(".")
     setattr(root.get_submodule(parent) if parent else root, attr, module)
+
+
+def quantize_embeddings(model: nn.Module, skip: str | None = None, only: str | None = None,
+                        compute_dtype: torch.dtype | None = None) -> tuple[list[str], list[str]]:
+    """Ersetzt ``nn.Embedding`` durch ``QuantEmbedding`` (int8, Skala je Zeile).
+
+    Eingabe-Embeddings, die mit dem Ausgabekopf **geteilt** sind (Weight Tying), bleiben unverändert – sonst bliebe die
+    volle Matrix über den Kopf im Speicher und beide Seiten würden auseinanderlaufen.
+    Rückgabe: (quantisierte Namen, wegen Weight Tying übersprungene Namen).
+    """
+    rx_skip = re.compile(skip) if skip else None
+    rx_only = re.compile(only) if only else None
+    shared = {id(m.weight) for n, m in model.named_modules() if isinstance(m, nn.Linear)}
+    done, tied = [], []
+    for name, module in list(model.named_modules()):
+        if type(module) is not nn.Embedding:
+            continue
+        if (rx_skip and rx_skip.search(name)) or (rx_only and not rx_only.search(name)):
+            continue
+        if id(module.weight) in shared:
+            tied.append(name)
+            continue
+        _set(model, name, QuantEmbedding.from_embedding(module, compute_dtype))
+        done.append(name)
+    return done, tied
 
 
 def quantize_model(model: nn.Module, fmt: str = "int8", group_size: int | None = 128, skip: str | None = "lm_head",
@@ -292,4 +356,7 @@ def quantized_bytes(model: nn.Module) -> tuple[int, int]:
         if isinstance(m, QuantLinear):
             q += m.nbytes()
             full += m.in_features * m.out_features * 4
+        elif isinstance(m, QuantEmbedding):
+            q += m.nbytes()
+            full += m.num_embeddings * m.embedding_dim * 4
     return q, full

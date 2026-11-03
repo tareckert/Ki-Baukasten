@@ -220,13 +220,37 @@ class GenerationConfig(BaseConfig):
     repetition_penalty = Param(1.0, min=0.0, tooltip=T(
         "Strafe für bereits vorgekommene Tokens (> 1 = weniger Wiederholungen).",
         "Verhindert Endlosschleifen.", "1.1–1.3 bei Wiederholungsproblemen."), level=Level.ADVANCED)
+    typical_p = Param(None, type=float, min=0.0, max=1.0, tooltip=T(
+        "Locally Typical Sampling: nur Tokens, deren Informationsgehalt nahe der erwarteten Entropie liegt (kumulierte "
+        "Masse p).", "Vermeidet sowohl banale als auch absurde Fortsetzungen – oft natürlicherer Text als top_p.",
+        "0.9–0.95."), level=Level.ADVANCED)
+    presence_penalty = Param(0.0, tooltip=T(
+        "Zieht einmalig einen Betrag von den Logits jedes schon vorgekommenen Tokens ab (OpenAI-Semantik).",
+        "Ermutigt neue Themen, ohne häufige Wörter pauschal zu bestrafen.", "0–1."), level=Level.ADVANCED)
+    frequency_penalty = Param(0.0, tooltip=T(
+        "Zieht Betrag × Häufigkeit von den Logits bereits vorgekommener Tokens ab (OpenAI-Semantik).",
+        "Je öfter ein Wort schon vorkam, desto unwahrscheinlicher.", "0–1."), level=Level.ADVANCED)
+    logit_bias = Param({}, tooltip=T(
+        "Feste Aufschläge auf Logits einzelner Tokens {Token-ID: Bias}; −100 sperrt ein Token praktisch, +100 erzwingt es.",
+        "Gezieltes Steuern einzelner Wörter/Formate.", "{\"13\": -100}."), level=Level.ADVANCED)
+    min_new_tokens = Param(0, min=0, tooltip=T(
+        "Mindestanzahl neuer Tokens, bevor das Ende-Token (eos) erlaubt ist.", "Verhindert zu kurze Antworten.", "0–20."),
+        level=Level.ADVANCED)
+    stop_token_ids = Param([], item_type=int, tooltip=T(
+        "Weitere Token-IDs, die die Generierung beenden (zusätzlich zu eos_token_id).", "Mehrere Ende-Marken.",
+        "z. B. Zeilenumbruch bei Einzeilern."), level=Level.ADVANCED)
+    seed = Param(None, type=int, tooltip=T(
+        "Zufalls-Seed nur für das Sampling dieser Generierung (None = globaler Zufall).",
+        "Gleicher Prompt + gleicher Seed = gleicher Text; ändert den Zufall des restlichen Programms nicht.",
+        "Reproduzierbare Ausgaben, Tests."), level=Level.ADVANCED)
     eos_token_id = Param(None, type=int, tooltip=T(
         "Token, das die Generierung beendet.", "Stoppt, sobald alle Sequenzen es erzeugt haben.", "Wenn vorhanden."))
     num_beams = Param(1, min=1, tooltip=T(
         "Beam Search: so viele Kandidaten-Fortsetzungen parallel verfolgen (1 = aus).",
         "Findet wahrscheinlichere Gesamtfolgen als Token-für-Token-Auswahl – besser für Übersetzung, "
         "Zusammenfassung, Antworten mit fester Lösung.", "3–8; für kreative Texte lieber Sampling.",
-        "Rechnet ohne Cache (langsamer); temperature/top_k/top_p werden ignoriert."), on=4)
+        "Mit Cache (Prompt nur einmal, ein Token je Strahl und Schritt); Temperatur, Strafen, logit_bias und die "
+        "Filter top_k/top_p wirken auf die Strahlen."), on=4)
     length_penalty = Param(1.0, tooltip=T(
         "Beam Search: Bewertung = log-Wahrscheinlichkeit / Länge^length_penalty.",
         "> 1 bevorzugt längere, < 1 kürzere Ausgaben.", "1.0."), level=Level.ADVANCED)
@@ -257,6 +281,56 @@ def _ban_repeats(logits: torch.Tensor, ids: torch.Tensor, n: int) -> torch.Tenso
         if banned:
             logits[row, list(banned)] = float("-inf")
     return logits
+
+
+def _typical_filter(logits: torch.Tensor, mass: float) -> torch.Tensor:
+    """Locally Typical Sampling (Meister et al. 2022): Tokens nach |−log p − H| ordnen, bis ``mass`` erreicht ist."""
+    logp = logits.log_softmax(-1)
+    probs = logp.exp()
+    entropy = -(probs * logp.clamp_min(-1e4)).sum(-1, keepdim=True)
+    shifted = (-logp - entropy).abs()
+    sorted_shift, idx = torch.sort(shifted, dim=-1)
+    cum = probs.gather(-1, idx).cumsum(-1)
+    remove = cum - probs.gather(-1, idx) >= mass                    # das Token, das die Masse überschreitet, bleibt
+    remove[..., 0] = False
+    drop = torch.zeros_like(remove).scatter(-1, idx, remove)
+    return logits.masked_fill(drop, float("-inf"))
+
+
+def adjust_logits(logits: torch.Tensor, ids: torch.Tensor, g: GenerationConfig, n_new: int,
+                  eos_ids: tuple[int, ...] = ()) -> torch.Tensor:
+    """Wendet alle Steuerungen **vor** der Auswahl an: Wiederholungs-/Präsenz-/Häufigkeitsstrafe, ``logit_bias``,
+    n-Gramm-Sperre und ``min_new_tokens`` (Ende-Tokens gesperrt, bis genug Tokens erzeugt wurden). ``ids`` = bisherige
+    Folge ``[B, T]`` (Prompt + Erzeugtes)."""
+    if g.repetition_penalty != 1.0:
+        prev = torch.gather(logits, 1, ids)
+        prev = torch.where(prev > 0, prev / g.repetition_penalty, prev * g.repetition_penalty)
+        logits = logits.scatter(1, ids, prev)
+    if g.presence_penalty or g.frequency_penalty:
+        counts = torch.zeros_like(logits).scatter_add_(1, ids, torch.ones_like(ids, dtype=logits.dtype))
+        logits = logits - g.frequency_penalty * counts - g.presence_penalty * (counts > 0).to(logits.dtype)
+    if g.logit_bias:
+        logits = logits.clone()
+        for token, bias in g.logit_bias.items():
+            t = int(token)
+            if 0 <= t < logits.shape[-1]:
+                logits[:, t] += float(bias)
+    logits = _ban_repeats(logits, ids, g.no_repeat_ngram_size)
+    if g.min_new_tokens and n_new < g.min_new_tokens and eos_ids:
+        logits = logits.clone()
+        logits[:, list(eos_ids)] = float("-inf")
+    return logits
+
+
+def pick_token(logits: torch.Tensor, g: GenerationConfig, generator: torch.Generator | None = None) -> torch.Tensor:
+    """Wählt aus (bereits angepassten) Logits das nächste Token ``[B, 1]``: argmax bei Temperatur 0, sonst Sampling mit
+    top_k / min_p / top_p / typical_p."""
+    if g.temperature == 0:
+        return logits.argmax(-1, keepdim=True)
+    filtered = _filter_logits(logits / g.temperature, g)
+    if g.typical_p is not None:
+        filtered = _typical_filter(filtered, g.typical_p)
+    return torch.multinomial(filtered.softmax(-1), 1, generator=generator)
 
 
 def _filter_logits(logits: torch.Tensor, g: GenerationConfig) -> torch.Tensor:
@@ -577,6 +651,11 @@ class Transformer(BaseModel):
         """``True``, wenn alle Mixer des (Decoder-)Stapels einen Generierungs-Cache unterstützen."""
         return self.config.architecture == "decoder_only" and all(module_supports_cache(b.mixer) for b in self.blocks)
 
+    def supports_rollback(self) -> bool:
+        """Lässt sich der Cache auf frühere Positionen zurückrollen (Voraussetzung für spekulatives Dekodieren und
+        teilweise Wiederverwendung im Präfix-Cache)? Nur bei reinen Attention-Caches."""
+        return self.supports_cache() and all(getattr(b.mixer, "croppable_cache", False) for b in self.blocks)
+
     def new_cache(self, cfg: KVCacheConfig | dict | None = None) -> ModelCache:
         """Leerer Cache für ``forward(..., cache=...)`` bzw. eigene Generierungsschleifen."""
         if not self.supports_cache():
@@ -642,20 +721,41 @@ class Transformer(BaseModel):
         ("Prefill"), danach pro Schritt nur das neue Token. Ohne Cache wird
         jedes Mal die ganze (auf ``max_seq_len`` gekürzte) Sequenz neu berechnet.
         """
+        g = (generation or GenerationConfig()).replace(**overrides)
+        if g.num_beams > 1:
+            return self._beam_search(input_ids, g, attention_mask)
+        ids = input_ids
+        for nxt in self.generate_stream(input_ids, g, attention_mask):
+            ids = torch.cat([ids, nxt], dim=1)
+        return ids
+
+    @torch.no_grad()
+    def generate_stream(self, input_ids: torch.Tensor, generation: GenerationConfig | None = None,
+                        attention_mask: torch.Tensor | None = None, prefilled: tuple[ModelCache, torch.Tensor] | None = None,
+                        **overrides: Any):
+        """Wie :meth:`generate`, liefert aber **Token für Token** (Generator): jedes Element ist das nächste Token je
+        Sequenz ``[B, 1]`` – für Streaming-Ausgabe, Abbruch und Dienste. Beendete Sequenzen werden mit ``eos`` aufgefüllt.
+
+        ``prefilled=(cache, logits)``: Der Prompt ist schon verarbeitet (z. B. aus dem Präfix-Cache): ``cache`` enthält
+        alle Prompt-Tokens, ``logits`` ``[B, V]`` gehören zur letzten Prompt-Position."""
         c = self.config
         if c.architecture != "decoder_only" or c.input_type != "tokens" or c.pooling != "none":
             raise ValueError("generate() erfordert decoder_only, input_type='tokens' und pooling='none'.")
         g = (generation or GenerationConfig()).replace(**overrides)
         if g.num_beams > 1:
-            return self._beam_search(input_ids, g, attention_mask)
+            raise ValueError("generate_stream unterstützt keine Beam Search – generate() verwenden.")
         was_training = self.training
         self.eval()
         ids = input_ids
+        stops = tuple(dict.fromkeys(([g.eos_token_id] if g.eos_token_id is not None else []) + list(g.stop_token_ids)))
         finished = torch.zeros(ids.shape[0], dtype=torch.bool, device=ids.device)
         use_cache = g.use_cache and self.supports_cache()
         cache: ModelCache | None = None
         limit = c.max_seq_len
         mask = attention_mask
+        generator = None
+        if g.seed is not None:
+            generator = torch.Generator(device=ids.device).manual_seed(int(g.seed))
 
         def prefill(tokens: torch.Tensor, m: torch.Tensor | None) -> torch.Tensor:
             nonlocal cache
@@ -667,44 +767,46 @@ class Transformer(BaseModel):
                 return out[:, -1, :].float()
             return self(tokens, attention_mask=m, cache=cache)[:, -1, :].float()
 
-        if use_cache:
-            logits = prefill(ids[:, -limit:], mask[:, -limit:] if mask is not None else None)
-        for step in range(g.max_new_tokens):
-            if not use_cache:
-                m = mask[:, -limit:] if mask is not None else None
-                logits = self(ids[:, -limit:], attention_mask=m)[:, -1, :].float()
-            if g.repetition_penalty != 1.0:
-                prev = torch.gather(logits, 1, ids)
-                prev = torch.where(prev > 0, prev / g.repetition_penalty, prev * g.repetition_penalty)
-                logits = logits.scatter(1, ids, prev)
-            logits = _ban_repeats(logits, ids, g.no_repeat_ngram_size)
-            if g.temperature == 0:
-                nxt = logits.argmax(-1, keepdim=True)
-            else:
-                probs = _filter_logits(logits / g.temperature, g).softmax(-1)
-                nxt = torch.multinomial(probs, 1)
-            if g.eos_token_id is not None:
-                nxt = torch.where(finished.unsqueeze(1), torch.full_like(nxt, g.eos_token_id), nxt)
-                finished |= nxt.squeeze(1) == g.eos_token_id
-            ids = torch.cat([ids, nxt], dim=1)
-            if mask is not None:
-                mask = torch.cat([mask, torch.ones_like(mask[:, :1])], 1)
-            if g.eos_token_id is not None and bool(finished.all()):
-                break
-            if use_cache and step + 1 < g.max_new_tokens:
-                if cache.seen + 1 > limit + self.n_prefix:
-                    # Kontext voll: Cache aus den letzten Tokens neu aufbauen (overflow_keep).
-                    keep = max(1, int(round(limit * g.cache.overflow_keep)))
-                    logits = prefill(ids[:, -keep:], mask[:, -keep:] if mask is not None else None)
-                else:
-                    logits = self(nxt, cache=cache)[:, -1, :].float()
-        self.train(was_training)
-        return ids
+        try:
+            if use_cache and prefilled is not None:
+                cache, logits = prefilled[0], prefilled[1].float()
+            elif use_cache:
+                logits = prefill(ids[:, -limit:], mask[:, -limit:] if mask is not None else None)
+            for step in range(g.max_new_tokens):
+                if not use_cache:
+                    m = mask[:, -limit:] if mask is not None else None
+                    logits = self(ids[:, -limit:], attention_mask=m)[:, -1, :].float()
+                logits = adjust_logits(logits, ids, g, step, stops)
+                nxt = pick_token(logits, g, generator)
+                if stops:
+                    pad = stops[0]
+                    nxt = torch.where(finished.unsqueeze(1), torch.full_like(nxt, pad), nxt)
+                    finished |= torch.isin(nxt.squeeze(1), torch.tensor(stops, device=nxt.device))
+                ids = torch.cat([ids, nxt], dim=1)
+                if mask is not None:
+                    mask = torch.cat([mask, torch.ones_like(mask[:, :1])], 1)
+                yield nxt
+                if stops and bool(finished.all()):
+                    break
+                if use_cache and step + 1 < g.max_new_tokens:
+                    if cache.seen + 1 > limit + self.n_prefix:
+                        # Kontext voll: Cache aus den letzten Tokens neu aufbauen (overflow_keep).
+                        keep = max(1, int(round(limit * g.cache.overflow_keep)))
+                        logits = prefill(ids[:, -keep:], mask[:, -keep:] if mask is not None else None)
+                    else:
+                        logits = self(nxt, cache=cache)[:, -1, :].float()
+        finally:
+            self.train(was_training)
 
     @torch.no_grad()
     def _beam_search(self, input_ids: torch.Tensor, g: GenerationConfig,
                      attention_mask: torch.Tensor | None = None) -> torch.Tensor:
-        """Beam Search: je Eingabe ``num_beams`` Fortsetzungen, am Ende die beste (längennormiert)."""
+        """Beam Search: je Eingabe ``num_beams`` Fortsetzungen, am Ende die beste (längennormiert).
+
+        Mit Cache (Standard, wenn der Cache zurückgeordnet werden kann): Der Prompt wird **einmal** verarbeitet, die
+        Strahlen teilen sich den Anfang; pro Schritt nur ein neues Token je Strahl. Temperatur, Wiederholungs-/Präsenz-/
+        Häufigkeitsstrafen, ``logit_bias``, ``min_new_tokens`` und die Filter top_k/top_p/min_p wirken auf die Strahlen
+        wie beim Sampling."""
         was_training = self.training
         self.eval()
         b, k, limit = input_ids.shape[0], g.num_beams, self.config.max_seq_len
@@ -715,13 +817,26 @@ class Transformer(BaseModel):
         scores[:, 0] = 0.0
         done = torch.zeros(b * k, dtype=torch.bool, device=seqs.device)
         eos = g.eos_token_id
-        for _ in range(g.max_new_tokens):
-            m = mask[:, -limit:] if mask is not None else None
-            logp = self(seqs[:, -limit:], attention_mask=m)[:, -1, :].float().log_softmax(-1)
-            logp = _ban_repeats(logp, seqs, g.no_repeat_ngram_size)
-            if eos is not None and done.any():           # fertige Strahlen: nur noch EOS, Bewertung bleibt
+        stops = tuple(dict.fromkeys(([eos] if eos is not None else []) + list(g.stop_token_ids)))
+        use_cache = g.use_cache and self.supports_cache() and mask is None
+        cache = None
+        logits = None
+        if use_cache:
+            cache = self.new_cache(g.cache)
+            logits = self(input_ids[:, -limit:], cache=cache)[:, -1, :].float()           # Prompt nur einmal
+            cache.reorder(torch.arange(b, device=seqs.device).repeat_interleave(k), b)      # …und auf alle Strahlen verteilen
+            logits = logits.repeat_interleave(k, 0)
+        for step in range(g.max_new_tokens):
+            if logits is None:
+                m = mask[:, -limit:] if mask is not None else None
+                logits = self(seqs[:, -limit:], attention_mask=m)[:, -1, :].float()
+            logits = adjust_logits(logits, seqs, g, step, stops)
+            if g.temperature not in (0, 1.0):
+                logits = logits / g.temperature
+            logp = _filter_logits(logits, g).log_softmax(-1)
+            if stops and done.any():           # fertige Strahlen: nur noch das Ende-Token, Bewertung bleibt
                 logp[done] = float("-inf")
-                logp[done, eos] = 0.0
+                logp[done, stops[0]] = 0.0
             vocab = logp.shape[-1]
             total = (scores.reshape(-1, 1) + logp).reshape(b, k * vocab)
             best, flat = total.topk(k, -1)
@@ -731,15 +846,22 @@ class Transformer(BaseModel):
             if mask is not None:
                 mask = torch.cat([mask[rows], torch.ones_like(mask[:, :1])], 1)
             scores = best
-            if eos is not None:
-                done = done[rows] | (token.reshape(-1) == eos)
+            if stops:
+                done = done[rows] | torch.isin(token.reshape(-1), torch.tensor(stops, device=token.device))
                 if bool(done.all()):
                     break
+            if step + 1 == g.max_new_tokens:
+                break
+            if use_cache and cache.seen + 1 <= limit + self.n_prefix:
+                cache.reorder(rows, b * k)
+                logits = self(token.reshape(-1, 1), cache=cache)[:, -1, :].float()
+            else:
+                use_cache, logits = False, None           # Kontext voll → ab hier ohne Cache weiterrechnen
         lengths = torch.full((b * k,), seqs.shape[1] - start, device=seqs.device, dtype=torch.float)
-        if eos is not None:
+        if stops:
             gen = seqs[:, start:]
-            first = torch.where((gen == eos).any(1), (gen == eos).float().argmax(1) + 1, torch.full_like(lengths, 0)
-                                .long() + gen.shape[1])
+            hit = torch.isin(gen, torch.tensor(stops, device=gen.device))
+            first = torch.where(hit.any(1), hit.float().argmax(1) + 1, torch.full_like(lengths, gen.shape[1]).long())
             lengths = first.float()
         norm = scores.reshape(-1) / lengths.clamp_min(1) ** g.length_penalty
         pick = norm.reshape(b, k).argmax(-1) + torch.arange(b, device=seqs.device) * k

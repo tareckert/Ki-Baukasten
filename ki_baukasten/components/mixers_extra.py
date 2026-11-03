@@ -63,6 +63,7 @@ class DiffAttentionConfig(BaseConfig):
 
 class DiffAttentionMixer(nn.Module):
     supports_cache = True
+    croppable_cache = True
 
     def __init__(self, d_model: int, cfg: DiffAttentionConfig):
         super().__init__()

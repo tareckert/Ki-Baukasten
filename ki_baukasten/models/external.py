@@ -242,6 +242,10 @@ class ExternalModel(BaseModel):
                 state = _remap(_load_state(path, fmt, c.allow_pickle), c.key_map)
                 missing, unexpected = self.inner.load_state_dict(state, strict=False)
                 self.import_report.update(missing=list(missing), unexpected=list(unexpected), loaded=len(state))
+                params = dict(self.inner.named_parameters())
+                for key in missing:                      # nicht aus der Datei geladen = neu initialisiert (z. B. neuer Kopf)
+                    if key in params:
+                        params[key]._ki_new = True
                 if c.strict and (missing or unexpected):
                     raise ConfigError(f"Gewichte passen nicht: fehlend {list(missing)[:5]}, überzählig "
                                       f"{list(unexpected)[:5]} – key_map anpassen oder strict = false.")
