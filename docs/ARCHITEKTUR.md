@@ -212,6 +212,80 @@ Gewichte – so bleibt jede Kombination aus Umbau, Kompression und Training repr
    anwendbar und aus) oder Einstellungen. `improve()` sichert vor jeder Runde Konfiguration, Modell, Trainer und
    Verlauf und stellt sie wieder her, wenn die Validierung nicht besser wird.
 
+## 5e. Offline, Katalog, Ressourcenplan und Kompatibilität
+
+1. **`runtime`** (`core/offline.py`): `Project.__init__` ruft `apply_runtime` – Offline-Schalter (Bibliotheken per
+   Umgebungsvariablen auf Offline, Online-Logger gesperrt) und optional eine **Socket-Sperre** (`lan`/`lokal`), die
+   jede Verbindung außerhalb des erlaubten Bereichs mit `OfflineError` abbricht. Die ganze Testsuite läuft unter `lan`.
+2. **Modellkatalog** (`core/catalog.py`, `core/tensorfile.py`): ein eigener safetensors-Leser (Kopf, ohne Tensoren zu
+   laden) und GGUF-Kopf-Parser liefern Größe, Datentypen, Architektur-Felder; Vollständigkeit (Teile `…-of-…`,
+   Konfiguration, Tokenizer) und Prüfsumme (`.sha256`/`SHA256SUMS`) werden gegengeprüft.
+3. **Ressourcenplan** (`memory/resources.py`): Gewichte (nach Datentyp/Quantisierung) + **gemessener KV-Bedarf je Token**
+   (aus der echten Cache-Struktur) + Aktivierungen gegen das **Hardware-Profil** (`memory/hardware.py`: physische Kerne,
+   Befehlssätze, cgroup-bewusster RAM, freier Platz) → größte passende Kontextlänge/Batchgröße.
+4. **Kompatibilitäts-Engine** (`analysis/compat.py`): eine Regeltabelle *Bedingung → Befund → Korrektur* (z. B.
+   bf16 auf Turing-GPU → fp16 mit Loss-Scaling); eindeutige Korrekturen lassen sich automatisch anwenden.
+5. **Präzision** (`memory/precision.py`): Rezepte setzen Autocast/Parameter-Datentyp/fp32-Inseln/Hauptgewichte
+   zusammen; `engaged_report` zeigt **Soll gegen Ist** (was wirklich greift).
+
+## 5f. Suche, Experimente, Ereignisse, Ablauf-Journal
+
+1. **Suche** (`workflow/search.py`, `search_extra.py`): jede Einstellung wird auf `[0, 1]` abgebildet (`Dim`); ein Verfahren
+   bekommt nur `evaluate(einheitspunkt, generation, steps=None, seed=None) → Trial`. Dahinter liegt **ein** Weg für alle
+   Verfahren: Journal-Zugriff (Schlüssel = Parameter + Schritte + Seed) → sonst Training einer Projektkopie
+   (`training.max_minutes` als Zeitlimit) → Bewertung (`_score_note`: fehlende Metrik wird gemeldet, nie ersetzt).
+   Deshalb funktioniert die **Wiederaufnahme** für jedes Verfahren: Seed und Reihenfolge sind deterministisch, also
+   holt ein erneuter Start die fertigen Versuche aus dem Journal und rechnet erst ab dem Abbruch.
+2. **Finalisten** werden mit `repeats` weiteren Seeds bewertet; `SearchResult.best` wählt nach dem **Mittelwert**.
+   Bei Successive Halving/Hyperband zählen nur Versuche mit vollem Budget (`full_steps`).
+3. **PBT** behält je Mitglied den Trainer (`train(keep_trainer=True)`); Exploit überträgt Gewichte, Optimierer-Zustand
+   **je Parameter** (Gruppen dürfen abweichen) und EMA; neue Optimierer-Einstellungen werden in die laufenden
+   `param_groups` geschrieben (sonst wirkten sie erst bei einem neuen Optimierer).
+4. **Experiment-Datenbank** (`workflow/experiments.py`): SQLite (`runs`, `metrics`, `artifacts`, `meta.schema_version`
+   mit Migrationshaken, WAL, ein Schloss je Verbindung). Das Logger-Ziel `sqlite` bekommt über
+   `Trainer.fit → RunLogger.close(status)` den Ausgang (`fertig`/`fehler`/`abgebrochen`).
+5. **Ereignisbus** (`core/events.py`): Themen mit Punkten, `*`-Muster, Hörer laufen im Thread des Absenders und können
+   das Training nie stören; `runtime.events_file` hängt höchstens einen JSONL-Hörer je Datei an.
+6. **Stufen-Journal** (`workflow/journal.py`): `Project.run()` schreibt je fertiger Stufe eine Zeile (Konfigurations-Hash
+   ohne Journal-Einstellungen). Suche + Training werden als **eine** Stufe „modell“ mit Zwischenstand (`Project.save`)
+   gesichert; bei Wiederaufnahme lädt `_restore_stand` Modell/Verlauf und stellt die Testmenge her (festes Seed).
+
+## 5g. Daten für Sprachmodelle: Tokenizer, Packing, Dokument-Masken, Ströme
+
+1. **Tokenizer** (`data/tokenizers.py`): `_Base` mit `to_dict`/`tokenizer_from_dict`; `ByteBPETokenizer` hat die 256 Bytes
+   als Alphabet (GPT-2-Abbildung Byte→Zeichen), Spezial-Tokens werden vor der Zerlegung herausgeschnitten, Chat-Vorlagen
+   fügen ihre Spezial-Tokens bei Bedarf an (das Vokabular wächst – das Modell braucht die passende Größe).
+2. **Packing** (`data/packing.py`): Best-Fit-Decreasing oder ein Strom; Ergebnis `inputs`, `doc_ids` (je Zeile ab 0,
+   Auffüllung −1) und `attention_mask`. `CausalLM.compute` blendet den Verlust dort aus, wo `doc_ids[t+1] ≠ doc_ids[t]`
+   (das erste Token eines Dokuments wird nicht aus dem Ende des vorigen vorhergesagt).
+3. **Dokument-Masken**: `document_attention(doc_ids)` setzt eine `ContextVar`; `MultiHeadAttention.forward` übernimmt sie
+   in `MaskInfo.doc_ids` (nur Selbst-Attention über die ganze Folge, nie mit Cache) – `combined()` fügt
+   `doc_i == doc_j` hinzu. So braucht keine Block-/Mixer-Signatur einen neuen Parameter. `shared_masks()` lässt die
+   Schichten eines Vorwärtslaufs dieselbe Maske teilen (Schlüssel: Form, Fenster, `id` von Auffüllung/Dokumenten).
+4. **Ströme**: `Trainer._loaders` erkennt `IterableDataset`; `_fit` hält den Iterator über Epochen (`_stream_iter`) und
+   beendet eine „Epoche“ nach `training.steps_per_epoch` Schritten. `MemmapWindows` liest Fenster aus einer
+   per `mmap` eingebundenen Token-Datei (kopierend-beim-Schreiben, Datei bleibt unverändert).
+5. **Aufteilung & Kreuzvalidierung**: `make_folds` (zufall/stratifiziert/gruppe/vorwärts-zeitlich) und
+   `bundle_from_table` – bei CSV wird die Vorverarbeitung je Fold nur aus dessen Trainingszeilen neu gelernt.
+
+## 5h. Inferenz-Stack
+
+`generate_stream` (Generator) ist die Grundlage von `generate`, der `InferenceEngine` (ein Arbeiter-Thread, begrenzte
+Warteschlange, Streaming, Abbruch, Stopp-Folgen, Zeitlimit) und der OpenAI-kompatiblen Schnittstelle (`ui/openai_api.py`,
+SSE). Caches lassen sich klonen, auf eine Länge zurückschneiden (nur reine Attention-Caches: `supports_rollback`) und für
+Beam Search umsortieren. `PrefixCache` (LRU) hält fertig berechnete Prompt-Teile; **spekulatives Dekodieren**
+(`inference/speculative.py`) prüft die Vorschläge eines Entwurfsmodells oder eines Prompt-Lookups mit **Rejection
+Sampling** (verteilungstreu; bei Temperatur 0 identisch zum normalen Dekodieren).
+
+## 5i. KI-Editor (Browser)
+
+`ui/editor/service.py` (**ohne HTTP**, direkt testbar): Schema-getriebene Einstellungen (`Param`-Metadaten, Schalterzustand,
+Stufe), Graph-Dokument ↔ Modell „graph“ (Prüfung durch schrittweises Bauen, Formen je Knoten), Aufträge als `Job` mit
+nummerierter Ereignisliste (Long-Poll mit `seit`/`warten`), Upload mit Typ-/Größenprüfung. `server.py`: `ThreadingHTTPServer`
+mit Token-Cookie, Host-/Origin-/`X-Requested-With`-Prüfung und strenger CSP; statische Dateien nur aus `static/`.
+`static/*.js` sind ES-Module ohne Bauschritt (DOM-Aufbau mit `h()`, nie `innerHTML` mit Daten): `graph.js` (Fläche, Ports,
+Inspektor), `settings.js` (Eingabeelemente je `Param`), `pages.js`, `app.js` (Router per `#/…`).
+
 ## 6. Eigene Bausteine integrieren
 
 1. **Komponente registrieren** (Aktivierung, Mixer, FFN, Verlust, Metrik, Belohnung, Modul-Operation …):

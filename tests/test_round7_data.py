@@ -532,3 +532,15 @@ def test_expanded_mla_cache_gives_identical_output_with_the_normal_kv_footprint(
         o2 = torch.cat([expanded(ids[:, :12], cache=c2)] + [expanded(ids[:, t:t + 1], cache=c2) for t in range(12, 20)], 1)
     assert torch.allclose(o1, o2, atol=1e-5)
     assert c2.nbytes() > c1.nbytes() * 2                                         # Preis: der volle KV-Speicher
+
+
+def test_shared_masks_keep_exports_dynamic():
+    """Regression: mit dem Masken-Teilen verlor ``torch.export`` die dynamische Batchgröße (Guard „size[0] == 1“)."""
+    torch.manual_seed(0)
+    model = build_model({"name": "transformer", "args": {"vocab_size": 40, "d_model": 32, "n_layers": 2, "max_seq_len": 64}}).eval()
+    x = torch.randint(0, 40, (2, 10))
+    batch, length = torch.export.Dim("batch", min=1, max=16), torch.export.Dim("length", min=2, max=64)
+    program = torch.export.export(model, (x,), dynamic_shapes={"inputs": {0: batch, 1: length}})
+    y = torch.randint(0, 40, (5, 21))
+    with torch.no_grad():
+        assert torch.allclose(program.module()(y), model(y), atol=1e-5)

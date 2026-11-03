@@ -86,6 +86,7 @@ Es gibt keine „verbotenen“ Einstellungen: auch experimentelle, exotische ode
 
 1. [Installation](#installation)
 2. [Schnellstart](#schnellstart) – Python, Kommandozeile, GUI, [Browser-Editor](#ki-editor-im-browser--modern-mit-drag-and-drop)
+   · [Neu in Version 1.7](#neu-in-version-17)
 3. [Ziele, Techniken, Schalter – die drei Ebenen](#ziele-techniken-schalter--die-drei-ebenen)
 4. [Perfektions-Check: was braucht meine KI?](#perfektions-check-was-braucht-meine-ki)
 5. [Daten, Metriken & Bewertung](#daten-metriken--bewertung)
@@ -111,6 +112,24 @@ Es gibt keine „verbotenen“ Einstellungen: auch experimentelle, exotische ode
 25. [Ehrliche Grenzen](#ehrliche-grenzen)
 
 Ausführliche Erklärung des inneren Aufbaus und aller Eingriffspunkte: [`docs/ARCHITEKTUR.md`](docs/ARCHITEKTUR.md).
+
+## Neu in Version 1.7
+
+Alles unten ist einzeln einstellbar, mit Erklärung im Editor/in der GUI und per `Project.set(...)`; nichts davon ist
+Pflicht – die Vorlagen verhalten sich wie zuvor.
+
+| Bereich | Neu |
+|---|---|
+| **Sicherheit & Betrieb** | **Offline-Modus** (`runtime.offline`, Standard an) + harte **Netzwerksperre** (`runtime.network_guard`); Registries melden Fehler mit Vorschlag statt still zu überschreiben; Schema-Versionen mit kontrollierter Migration alter Dateien; **atomare Checkpoints** mit Manifest und Prüfsumme, sichere Ladepfade (`safe_load`), gehärteter HTTP-Dienst (Token/Bearer, Größenlimits); `python -m ki_baukasten doctor` prüft Installation, Hardware, Ordner und führt ein kleines Probe-Training aus |
+| **Hardware & Modelle vor Ort** | `katalog`: lokale Modelle (safetensors/GGUF/PyTorch) **lesen ohne zu laden** (Größe, Architektur, Genauigkeit, Vollständigkeit, Prüfsumme); `ressourcen`: passt Modell × Kontext × Batch auf diesen Rechner (gemessener KV-Bedarf, echte Kerne/RAM/Befehlssätze)?; `kompatibel`: Einstellungen gegen die echte Hardware prüfen und eindeutige Fehler korrigieren; `rezepte`: Präzisionsrezepte (bf16/fp16 mit Loss-Scaling, fp32-Inseln, `strict_precision`) |
+| **Optimierer, Verluste, Mixer** | Prodigy, **Schedule-Free**, LAMB, LARS, Adan, AdaBelief, AdEMAMix, Signum, GaLore; neue Verluste und Metriken (mit Bootstrap-Konfidenzintervallen); **Differential Attention**, **Retention (RetNet)**, **Hyena**; fp32-**Hauptgewichte** für reines bf16/fp16; fusionierter, blockweiser Ausgabekopf + Verlust |
+| **Präferenzen & Feintuning** | DPO (Referenz per LoRA-Abschalten, vorberechnet oder blockweise), **ORPO, SimPO, KTO**; **LoRA+**, **rsLoRA**, **VeRA**, DoRA, QLoRA; **Adapter-Verwaltung** (`AdapterManager`: mehrere benannte Adapter, wechseln, speichern/laden, gewichtet mischen, verschmelzen) |
+| **Zusammenführen & Quantisieren** | `zusammenfuehren`: linear, Task-Arithmetik, TIES, DARE, SLERP; `upcycling`: dichtes Modell → Mixture-of-Experts; `quantisieren`: **GPTQ, AWQ**, Clip-Suche, ternär (BitNet-Art), **gemischte Bitbreiten** nach Empfindlichkeit, Embedding-Quantisierung |
+| **Inferenz** | Sampling-Steuerung (top-k/p, min-p, typical, Strafen, Seed), `generate_stream`, **Cache-Rollback**, **Präfix-Cache**, **spekulatives Dekodieren** (Entwurfsmodell oder Prompt-Lookup, verteilungstreu), `InferenceEngine` (Warteschlange, Streaming, Abbruch), **OpenAI-kompatible `/v1`-Schnittstelle** (SSE), `benchmark`, Beam Search mit Cache; Masken je Vorwärtslauf nur einmal gebaut, MLA mit erweitertem Cache |
+| **Suche** | **TPE, CMA-ES, ASHA/Successive Halving, Hyperband, NSGA-II (Pareto-Front), Inselmodell, MAP-Elites**; **Journal** (JSONL) mit Wiederaufnahme, Zeitlimit je Versuch, **Finalisten mit mehreren Seeds** (Mittelwert, 95-%-Intervall), keine stillschweigend ersetzte Metrik, PBT mit erhaltenem Optimierer-/EMA-Zustand |
+| **Experimente & Ablauf** | **Experiment-Datenbank** (SQLite; Logger-Ziel `sqlite`): Läufe vergleichen, das Beste finden, Konfigurationsunterschiede sehen, Artefakte mit Prüfsumme; **Ereignisbus** (`projekt.events`) + JSONL-Protokoll; `Project.run()` mit **Stufen-Journal** (Wiederaufnahme nach Abbruch); **Fingerabdruck der Daten** je Lauf |
+| **Daten** | Tokenizer **Byte-BPE** (jeder Text darstellbar, Spezial-Tokens, Chat-Vorlagen, Import von `vocab.json` + `merges.txt`); **Dubletten** (exakt + MinHash), Token-Zwischenspeicher; **Sequenz-Packing** mit Dokument-Masken (Verlust und Attention bleiben im Dokument), Datensätze `packed_text` und `memmap_tokens` (Token-Datei per Memory-Map), **Datenströme** (`steps_per_epoch`), **Token-Budget** je Batch, **NEFTune**, **SpecAugment**, Aufteilung nach **Gruppen**, Kreuzvalidierung mit Vorverarbeitung je Fold |
+| **Oberfläche** | **KI-Editor im Browser** (`python -m ki_baukasten editor`, siehe oben) |
 
 ---
 
@@ -1146,8 +1165,9 @@ Zusammenführung, Metrik, Callback im echten Training).
   passen sich automatisch an) und Umfang/Lernrate anpassen.
 - **Nicht enthalten** (der Perfektions-Check sagt es ehrlich): Objekterkennung mit Bounding Boxes (YOLO/DETR) und
   Empfehlungssysteme (Matrixfaktorisierung/Two-Tower); ebenso Spracherkennung (CTC), Video und Retrieval/RAG.
-- **Tokenizer** sind eigene, einfache Implementierungen (BPE auf Zeichenebene, nicht byte-basiert; unbekannte
-  Zeichen werden `<unk>`); zu Hugging-Face-Tokenizern sind sie nicht kompatibel.
+- **Tokenizer** sind eigene Implementierungen ohne Zusatzpaket: `zeichen`, `wort`, `bpe` (Zeichenebene, unbekannte Zeichen
+  werden `<unk>`) und `bytebpe` (Byte-Ebene, kein `<unk>`, liest `vocab.json` + `merges.txt` im GPT-2-Format). Die
+  Vorzerlegung ist eine Näherung der GPT-2-Regel ohne `\p{L}`; tiktoken/SentencePiece-Dateien werden nicht gelesen.
 - **Conformal Prediction** garantiert die Abdeckung nur, wenn neue Daten wie die Kalibrierungsdaten verteilt sind
   (Austauschbarkeit) – bei Drift nicht. **MC-Dropout** braucht Dropout im Modell; **Erklärungen** (Gradienten,
   Occlusion, Permutation) sind Näherungen, keine kausalen Aussagen; der **Fairness-Bericht** beschreibt Unterschiede,
@@ -1167,3 +1187,20 @@ Zusammenführung, Metrik, Callback im echten Training).
   Version; für exakt eingefrorene Konfigurationen `compact_config=False`.
 - Ändert man eine Einstellung unter `training.*`, `model.*`, `memory.*` oder `data.*`, wird beim nächsten `train()`
   neu gebaut und von vorn trainiert (reproduzierbar); Weitertrainieren: `continue_training(...)`.
+- **Dokument-Masken** (Packing) wirken in allen Softmax-Attention-Kernen. Linear-Attention und rekurrente Mixer (SSM,
+  RetNet, Hyena) tragen ihren Zustand über Dokumentgrenzen; dort wird nur der Verlust an den Grenzen ausgeblendet.
+  Positionen gelten je Batch, nicht je Zeile (bei linksgepolsterten Batches und **absoluten** Positionen verschoben;
+  RoPE/ALiBi sind relativ und davon nicht betroffen).
+- **Streaming mit CPU-Optimierer** (`offload.mode = "stream"`) kopiert Gradienten synchron zurück; auf einem
+  Vierkerner bleibt der CPU-Optimierer die Bremse (asynchrone Kopien mit gepinntem Speicher sind nicht eingebaut).
+- **Suche**: ASHA/Hyperband trainieren je Stufe von vorn (kein Fortsetzen des Zwischenstands); das Zeitlimit je Versuch
+  wirkt kooperativ (`training.max_minutes`), ein im Treiber hängender Schritt wird nicht von außen abgebrochen. PBT-Mitglieder
+  liegen im Speicher (nicht auf der Platte) und werden nicht journalisiert wiederaufgenommen.
+- **Experiment-Datenbank & Ereignisbus** sind für einen Rechner gedacht (SQLite-Datei, ein Prozess-Bus) – keine
+  Mehrbenutzer-Server. Das **Stufen-Journal** von `Project.run()` stellt Modell und Suche aus einem Zwischenstand
+  wieder her; Test, Basis, Robustheit, Kompression und Export werden bei jedem Aufruf neu gerechnet.
+- **KI-Editor**: nur ein aktives Projekt je Editor-Prozess, Änderungen sind während eines Trainings gesperrt; die
+  Netz-Ansicht kann nur das Modell „graph“ (freies Netz) bearbeiten – andere Modelle werden als Baum gezeigt und lassen sich
+  in ein freies Netz umwandeln (Gewichte gehen dabei verloren). Der Browser-Test läuft nur, wenn `node` und das
+  Node-Paket `playwright` samt Chromium vorhanden sind (sonst wird er übersprungen).
+- **`Project` bleibt groß** (eine Fassade über viele Fachbereiche); die Aufteilung in Teilmodule ist nicht erfolgt.

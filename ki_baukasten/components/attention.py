@@ -124,12 +124,25 @@ _DOC_IDS: contextvars.ContextVar[torch.Tensor | None] = contextvars.ContextVar("
 _MASK_SHARE: contextvars.ContextVar[dict | None] = contextvars.ContextVar("ki_mask_share", default=None)
 
 
+def _tracing() -> bool:
+    """Läuft gerade ein Export/Trace/``torch.compile``? Dort wäre ein Python-Wörterbuch mit symbolischen Formen als Schlüssel
+    fatal (die Formen würden auf feste Werte festgelegt – der Export verlöre seine dynamischen Größen)."""
+    try:
+        if torch.jit.is_tracing() or torch.compiler.is_compiling():
+            return True
+        exporting = getattr(torch.compiler, "is_exporting", None)
+        return bool(exporting and exporting())
+    except Exception:  # noqa: BLE001 - ältere PyTorch-Versionen
+        return False
+
+
 @contextlib.contextmanager
 def shared_masks():
     """Innerhalb des Blocks bauen alle Attention-Schichten mit gleicher Form/Fenster/Auffüllung/Dokumenten-Zuordnung die
     boolesche Maske **nur einmal** (statt je Schicht neu: bei 24 Schichten und Länge 2048 sind das sonst 24 Maskentensoren
-    ``[Batch, 1, T, T]`` je Vorwärtslauf). Verschachtelte Aufrufe nutzen den äußeren Bereich."""
-    if _MASK_SHARE.get() is not None:
+    ``[Batch, 1, T, T]`` je Vorwärtslauf). Verschachtelte Aufrufe nutzen den äußeren Bereich; beim Export/Tracing
+    bleibt das Teilen aus (dynamische Formen)."""
+    if _MASK_SHARE.get() is not None or _tracing():
         yield
         return
     token = _MASK_SHARE.set({})
@@ -657,8 +670,11 @@ class MultiHeadAttention(nn.Module):
         masks = MaskInfo(Tq, S, use_causal, window, key_padding_mask, x.device, doc)
         share = _MASK_SHARE.get()
         if share is not None:                                       # gleiche Maske wie die Schicht davor (einmal gebaut)
-            key = (Tq, S, use_causal, window, id(key_padding_mask), id(doc), x.device)
-            masks = share.setdefault(key, (masks, key_padding_mask, doc))[0]      # Tensoren mitführen: ids bleiben gültig
+            try:
+                key = (Tq, S, use_causal, window, id(key_padding_mask), id(doc), x.device)
+                masks = share.setdefault(key, (masks, key_padding_mask, doc))[0]  # Tensoren mitführen: ids bleiben gültig
+            except TypeError:                                       # symbolische Formen (Tracing) sind nicht hashbar → nicht teilen
+                pass
         bias = positional.bias(Tq, S, H, x.device, use_causal) if (positional is not None and is_self) else None
         dropout_p = self.cfg.dropout if self.training else 0.0
 
