@@ -354,6 +354,9 @@ def run_search(project: Any, cfg: Any = None, progress: bool = True) -> SearchRe
         t = run_one(params, steps, seed)
         t.generation = generation
         result.trials.append(t)
+        if hasattr(project, "events"):
+            project.events.publish("suche.versuch", nr=len(result.trials), verfahren=method, generation=generation, params=params,
+                                   score=t.score if math.isfinite(t.score) else None, schritte=steps, aus_journal=t.cached)
         val = -t.score if s.mode == "max" else t.score
         flag = " ⚠" if (t.error or t.note) else ""
         say(f"  Versuch {len(result.trials):>3} (Gen. {generation}{', ' + str(steps) + ' Schritte' if steps != s.steps_per_trial else ''}):"

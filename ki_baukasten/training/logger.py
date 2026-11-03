@@ -71,6 +71,7 @@ class LogBackend:
     """Basisklasse eines Logger-Ziels (alle Methoden optional)."""
 
     level: str | None = None          # eigene Stufe (None = Stufe des Loggers)
+    wants_status: bool = False        # True: close(status) – „fertig“, „fehler“ oder „abgebrochen“ (sonst close())
 
     def start(self, run: "RunInfo", config: dict) -> None: ...
     def message(self, kind: str, text: str) -> None: ...
@@ -364,6 +365,76 @@ class MLflowConfig(BackendConfig):
         "MLflow-Server bzw. Ordner (None = ./mlruns oder MLFLOW_TRACKING_URI).", "Zentrale Ablage im Team.", ""))
 
 
+class SqliteConfig(BackendConfig):
+    path = Param("experimente.db", tooltip=T(
+        "SQLite-Datei der Experiment-Verwaltung (jeder Lauf: Konfiguration, Kennzahlen, Ergebnis).",
+        "Läufe lassen sich später abfragen, vergleichen und nach dem Besten durchsuchen – ohne Zusatzpaket.",
+        "experimente.db – ein Ordner für alle Projekte."))
+    tags = Param([], item_type=str, tooltip=T(
+        "Kennzeichen, die jedem Lauf mitgegeben werden.", "Läufe gruppieren und wiederfinden.", "['tabelle', 'baseline']."))
+    note = Param(None, type=str, nullable=True, tooltip=T(
+        "Freie Notiz zum Lauf.", "Wofür der Lauf gedacht war.", "None."))
+
+
+class SqliteBackend(LogBackend):
+    """Schreibt jeden Lauf in eine ``ExperimentStore``-Datenbank (Konfiguration, Kennzahlen, Status, Daten-Fingerabdruck)."""
+
+    wants_status = True
+
+    def __init__(self, a: SqliteConfig):
+        self.a, self.level = a, a.level
+        self.store: Any = None
+        self.run_id: str | None = None
+        self.last: dict[str, float] = {}
+
+    def start(self, run, config):
+        from ..workflow.experiments import ExperimentStore
+
+        self.store = ExperimentStore(self.a.path)
+        clean = {k: v for k, v in config.items() if not k.startswith("_")}
+        self.run_id = self.store.start_run(run.name, clean, list(self.a.tags), config.get("_fingerprint"), self.a.note)
+        self.last = {}
+
+    def metrics(self, step, values, phase):
+        if self.store is not None and self.run_id:
+            self.store.log_metrics(self.run_id, step, values, phase)
+            self.last.update(values)
+
+    def close(self, status: str = "fertig"):
+        if self.store is None:
+            return
+        try:
+            if self.run_id:
+                self.store.finish_run(self.run_id, status, self.last)
+        finally:
+            self.store.close()
+            self.store, self.run_id = None, None
+
+
+class EventBackend(LogBackend):
+    """Gibt Meldungen und Kennzahlen als Ereignisse an den Ereignisbus weiter (``training.meldung``, ``training.metriken``)."""
+
+    wants_status = True
+
+    def __init__(self, a: BackendConfig | None = None):
+        self.level = a.level if a is not None else None
+
+    def message(self, kind, text):
+        from ..core.events import events
+
+        events.publish("training.meldung", art=kind, text=text.strip())
+
+    def metrics(self, step, values, phase):
+        from ..core.events import events
+
+        events.publish("training.metriken", schritt=step, phase=phase, werte=values)
+
+    def close(self, status: str = "fertig"):
+        from ..core.events import events
+
+        events.publish("training.protokoll_ende", status=status)
+
+
 class MLflowBackend(LogBackend):
     def __init__(self, a: MLflowConfig):
         self.a, self.level, self.mlflow = a, a.level, None
@@ -417,6 +488,13 @@ R("tensorboard", lambda a: TensorBoardBackend(a), config=BackendConfig, level=Le
     "Experimente vergleichen ('tensorboard --logdir logs')."))
 R("wandb", lambda a: WandbBackend(a), config=WandbConfig, level=Level.ADVANCED, tooltip=T(
     "Weights & Biases (benötigt 'wandb').", "Team-Dashboards, Vergleich vieler Läufe.", "Teams, Hyperparameter-Suche."))
+R("sqlite", lambda a: SqliteBackend(a), config=SqliteConfig, aliases=("experimente",), level=Level.ADVANCED, tooltip=T(
+    "Experiment-Datenbank (SQLite-Datei): jeder Lauf mit Konfiguration, Kennzahlen, Status und Daten-Fingerabdruck.",
+    "Läufe vergleichen, das Beste finden, Unterschiede der Konfiguration sehen – ohne Zusatzpaket und ohne Konto.",
+    "Viele Läufe, Suchen, Teamarbeit auf einem Rechner."))
+R("events", lambda a: EventBackend(a), config=BackendConfig, aliases=("ereignisse",), level=Level.ADVANCED, tooltip=T(
+    "Meldungen und Kennzahlen als Ereignisse auf dem Ereignisbus (core.events).",
+    "Eigene Oberflächen und Auswertungen hören live mit, ohne den Baukasten zu ändern.", "Dashboards, Integrationen."))
 R("mlflow", lambda a: MLflowBackend(a), config=MLflowConfig, level=Level.ADVANCED, tooltip=T(
     "MLflow-Tracking (benötigt 'mlflow').", "Experimente und Modelle zentral verwalten.", "Unternehmen, MLOps."))
 
@@ -459,6 +537,7 @@ class RunLogger:
         if main:
             self.backends = [spec.build() for spec in self.cfg.backends] + [as_backend(o) for o in (extra or [])]
         self.run: RunInfo | None = None
+        self._started = False
 
     def _lvl(self, backend: LogBackend) -> int:
         own = getattr(backend, "level", None)
@@ -480,6 +559,7 @@ class RunLogger:
         payload = dict(config) if self.cfg.log_config else {}
         payload["_logging"] = {"max_file_mb": self.cfg.max_file_mb, "keep_files": self.cfg.keep_files,
                                "flush_every": self.cfg.flush_every}
+        self._started = True
         for b in self.backends:
             try:
                 b.start(self.run, payload)
@@ -503,10 +583,18 @@ class RunLogger:
         for b in self.backends:
             b.histogram(step, name, tensor)
 
-    def close(self) -> None:
+    def close(self, status: str = "fertig") -> None:
+        """Ziele schließen (einmal je Lauf). ``status``: ``fertig`` | ``fehler`` | ``abgebrochen`` – Ziele mit
+        ``wants_status`` erfahren, wie der Lauf geendet hat."""
+        if not self._started:
+            return
+        self._started = False
         for b in self.backends:
             try:
-                b.close()
+                if getattr(b, "wants_status", False):
+                    b.close(status)
+                else:
+                    b.close()
             except Exception:  # noqa: BLE001
                 pass
 

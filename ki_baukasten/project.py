@@ -173,6 +173,8 @@ class Project:
         self.last_export: Any = None                 # Bericht des letzten Exports (was entfernt/eingerechnet wurde)
         self._artifacts: dict[str, Any] | None = None  # gespeicherte Vorverarbeitung (Project.load)
         apply_runtime(self.config.runtime)              # Offline-Modus, Umgebungsvariablen, Netzwerksperre
+        self._event_sink: str | None = None             # Pfad der angehängten Ereignis-Datei (runtime.events_file)
+        self._attach_events()
         self._built_from: str | None = None          # Aufbau-Einstellungen, aus denen self.model gebaut wurde
         self._reference: dict | None = None          # Ausgangsvorlage (Wirkungsprüfung meldet nur eigene Änderungen)
         self._auto_done: dict[str, Any] = {}         # von auto_lr/auto_batch_size gesetzte Werte (Nutzer gewinnt)
@@ -982,6 +984,44 @@ class Project:
             self.model = self.surgeon = self.trainer = None
 
     # ================================================================ Training
+    # ================================================================ Ereignisse, Experimente, Daten-Fingerabdruck
+    @property
+    def events(self) -> Any:
+        """Ereignisbus des Prozesses (``core.events``): ``projekt.events.subscribe("training.*", funktion)``."""
+        from .core.events import events
+
+        return events
+
+    def _attach_events(self) -> None:
+        path = self.config.runtime.events_file
+        if path and path != self._event_sink:
+            from .core.events import events
+
+            events.attach_file(path)
+            self._event_sink = path
+
+    def experiments(self, path: str | Path | None = None) -> Any:
+        """Experiment-Datenbank (SQLite): ``projekt.experiments().runs()``, ``.best("val_loss")``, ``.compare(läufe)``.
+        Standard-Ablage: ``<output_dir>/experimente.db`` – dieselbe Datei, in die das Logger-Ziel ``sqlite`` schreibt."""
+        from .workflow.experiments import ExperimentStore
+
+        return ExperimentStore(path or Path(self.config.output_dir) / "experimente.db")
+
+    def data_fingerprint(self) -> str:
+        """Kurzer Hash der Daten (Form, Typ, Inhalt) – damit ein Lauf, ein Experiment oder ein Zwischenstand sagen
+        kann, mit welchen Daten er entstand. Wird je Datensatz einmal berechnet."""
+        from .data.fingerprint import data_fingerprint
+
+        bundle = self.data()
+        cached = getattr(bundle, "_ki_fingerprint", None)
+        if cached is None:
+            cached = data_fingerprint({"train": bundle.train, "val": bundle.val, "test": getattr(bundle, "test", None)})
+            try:
+                bundle._ki_fingerprint = cached
+            except AttributeError:
+                pass
+        return cached
+
     def train(self, train_data: Any = None, val_data: Any = None, hold_out_test: bool = True,
               keep_trainer: bool = False) -> list[dict]:
         """Trainiert (baut vorher, falls nötig). Ohne Daten wird der konfigurierte Datensatz genutzt.
@@ -1025,15 +1065,27 @@ class Project:
         for item in self.inactive_settings():          # geändert, aber wirkungslos → nie stillschweigend
             self._note(f"⚠ {item}")
         reuse = keep_trainer and not fresh and self.trainer is not None
+        self._attach_events()
+        run_config = self.config.to_dict()
+        if self.config.data.name != "none" and self.config.training.paradigm.name != "reinforcement":
+            try:
+                run_config["_fingerprint"] = self.data_fingerprint()        # welche Daten gehören zu diesem Lauf?
+            except Exception:  # noqa: BLE001 - ein Fingerabdruck ist nie wichtiger als das Training
+                pass
         if not reuse:
             self.trainer = Trainer(self.model, self.config.training, self.config.memory, self.surgeon,
                                    teacher=self._teacher, log_backends=self._loggers, run_name=self.config.name,
-                                   run_config=self.config.to_dict())
+                                   run_config=run_config)
             from .training.metrics import target_inverse
 
             self.trainer.target_inverse = target_inverse(info.get("target_transform"))
             self.model = self.trainer.module
+        self.events.publish("training.start", projekt=self.config.name, modell=self.config.model.name,
+                            paradigma=self.config.training.paradigm.name, fortgesetzt=reuse)
         self.history = self.trainer.fit(train_data, val_data, extend=reuse)
+        self.events.publish("training.ende", projekt=self.config.name, schritte=self.trainer.global_step,
+                            werte={k: v for k, v in (self.history[-1] if self.history else {}).items()
+                                   if isinstance(v, (int, float)) and not isinstance(v, bool)})
         if self.config.inference.auto_calibrate and self.trainer.val_data is not None:
             try:
                 self.calibrate()
@@ -1486,24 +1538,56 @@ class Project:
     def run(self) -> dict[str, Any]:
         """Führt den ganzen **Ablauf** aus (``workflow``): Datenprüfung → Suche → Training (normal / föderiert /
         Model Soup) → Test → Kalibrierung → Robustheit/Fairness → Kreuzvalidierung → Kompression → Export →
-        Speichern. Jede Stufe ist einzeln schaltbar."""
+        Speichern. Jede Stufe ist einzeln schaltbar.
+
+        Mit ``workflow.journal`` wird mitprotokolliert: nach einem Abbruch rechnet ein erneuter Aufruf nur den Rest
+        (das trainierte Modell kommt aus einem Zwischenstand), solange die Konfiguration unverändert ist."""
+        import time as _time
+
+        from .workflow.journal import StageJournal, config_hash
+
         w = self.config.workflow
+        self._attach_events()
+        journal = StageJournal(w.journal, w.resume, config_hash(self.config.to_dict())) if w.journal else None
         report: dict[str, Any] = {}
+        resumed: list[str] = []
         supervised = self.config.training.paradigm.name != "reinforcement" and self.config.data.name != "none"
+
+        def stage(name: str, fn: Any) -> Any:
+            self.events.publish("ablauf.stufe", stufe=name, status="start")
+            t0 = _time.time()
+            out = fn()
+            self.events.publish("ablauf.stufe", stufe=name, status="fertig", sekunden=round(_time.time() - t0, 3))
+            return out
+
         if w.check_data and supervised:
-            report["datenpruefung"] = self.data_check()
+            report["datenpruefung"] = stage("datenpruefung", self.data_check)
             if self._verbose():
                 print(report["datenpruefung"])
             if w.apply_data_fixes and not report["datenpruefung"].ok:
                 report["datenkorrekturen"] = self.apply_data_fixes()
-        if w.search.method != "none":
-            report["suche"] = self.tune()
-        if w.federated.enabled:
-            report["foederiert"] = self.federated_train()
-        elif w.soup_runs > 1:
-            report["model_soup"] = self.model_soup()
-        elif self.config.workflow.search.method != "pbt":       # PBT hat bereits trainiert
-            report["training"] = self.train()
+
+        # ---- Modell: Suche + Training (der teure Teil) – mit Zwischenstand, wenn ein Journal geführt wird
+        stand = Path(str(w.journal) + ".stand") if w.journal else None
+        if journal is not None and journal.has("modell") and stand is not None and (stand / "projekt.json").exists():
+            self._restore_stand(stand)
+            resumed.append("modell")
+            report["modell"] = "aus Zwischenstand wiederaufgenommen"
+            if self._verbose():
+                print(f"↻ Ablauf: Suche und Training aus dem Zwischenstand '{stand}' übernommen (workflow.journal)")
+        else:
+            t0 = _time.time()
+            if w.search.method != "none":
+                report["suche"] = stage("suche", self.tune)
+            if w.federated.enabled:
+                report["foederiert"] = stage("foederiert", self.federated_train)
+            elif w.soup_runs > 1:
+                report["model_soup"] = stage("model_soup", self.model_soup)
+            elif self.config.workflow.search.method != "pbt":       # PBT hat bereits trainiert
+                report["training"] = stage("training", self.train)
+            if journal is not None and self.model is not None:
+                self.save(stand)
+                journal.record("modell", _time.time() - t0, checkpoint=str(stand))
         if w.run_test and self.test_data is not None and self.model is not None:
             report["test"] = self.test()
         if w.compare_baseline and supervised and self.model is not None \
@@ -1522,20 +1606,41 @@ class Project:
         if w.fairness_column and self.model is not None:
             report["fairness"] = self.fairness_report(w.fairness_column)
         if w.cross_validation >= 2:
-            report["kreuzvalidierung"] = self.cross_validate(w.cross_validation)
+            if journal is not None and journal.has("kreuzvalidierung") and journal.result("kreuzvalidierung") is not None:
+                report["kreuzvalidierung"] = journal.result("kreuzvalidierung")
+                resumed.append("kreuzvalidierung")
+            else:
+                t0 = _time.time()
+                report["kreuzvalidierung"] = stage("kreuzvalidierung", lambda: self.cross_validate(w.cross_validation))
+                if journal is not None:
+                    journal.record("kreuzvalidierung", _time.time() - t0, result=report["kreuzvalidierung"])
         if w.compress_after_training:
             steps = list(self.config.compression.steps)
             if not steps:
                 target = self.config.deployment.main_target or "smartphone"
                 steps = [dict(s) for s in self.recommend_for(target).steps if s["name"] != "heal"]
             if steps:
-                report["kompression"] = self.compress(steps)
+                report["kompression"] = stage("kompression", lambda: self.compress(steps))
         if w.export_format != "none":
             path = w.export_path or str(Path(self.config.output_dir) / self.config.name / "modell")
-            report["export"] = self.export(path, w.export_format)
+            report["export"] = stage("export", lambda: self.export(path, w.export_format))
         if w.save_project:
             report["gespeichert"] = self.save()
+        if resumed:
+            report["wiederaufgenommen"] = resumed
         return report
+
+    def _restore_stand(self, directory: Path) -> None:
+        """Modell, Verlauf und Ergebnisse aus einem mit ``save`` angelegten Zwischenstand übernehmen (Ablauf-Wiederaufnahme)."""
+        loaded = Project.load(directory)
+        self.model, self.history, self.trainer = loaded.model, loaded.history, loaded.trainer
+        for key in _RESULTS:
+            if getattr(loaded, key, None):
+                setattr(self, key, getattr(loaded, key))
+        self._built_from = self._structure_signature()
+        if self.config.data.name != "none" and self.config.training.paradigm.name != "reinforcement":
+            bundle = self.data()
+            self._hold_out_test(bundle.train)          # gleiche Testmenge wie im ersten Lauf (festes Seed)
 
     def find_lr(self, min_lr: float = 1e-7, max_lr: float = 1.0, steps: int = 100, apply: bool = False) -> Any:
         """Lernraten-Finder (LR-Range-Test) auf einer Kopie des Modells; ``apply=True`` übernimmt die Empfehlung."""

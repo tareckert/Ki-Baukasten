@@ -65,6 +65,10 @@ class RuntimeConfig(BaseConfig):
     models_dir = Param("modelle", level=Level.ADVANCED, tooltip=T(
         "Lokaler Modellordner (Modellkatalog): Gewichte, Tokenizer, Konfigurationen.",
         "Eine lokale Bibliothek ohne Konto und ohne Modell-Hub.", "Ein Ordner pro Rechner oder Projekt."))
+    events_file = Param(None, type=str, nullable=True, level=Level.ADVANCED, tooltip=T(
+        "JSONL-Datei, in die alle Ereignisse des Ereignisbusses (Training, Suche, Ablauf) geschrieben werden.",
+        "Ein lückenloses, maschinenlesbares Protokoll dessen, was der Baukasten getan hat – ohne Logger-Einstellungen.",
+        "Nachvollziehbarkeit, eigene Auswertungen.", ), on="ereignisse.jsonl")
     trust_remote_code = Param(False, level=Level.EXPERT, tooltip=T(
         "Python-Code aus importierten Modellordnern ausführen lassen (Hugging Face 'trust_remote_code').",
         "Standardmäßig wird nie fremder Code ausgeführt – nur Gewichte werden gelesen.",

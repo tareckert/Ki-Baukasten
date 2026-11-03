@@ -352,6 +352,22 @@ CATALOG: list[Technique] = [
         "Basis einfrieren, kleine Zusatzmatrizen trainieren.", "Gradienten/Optimierer nur für ~1 % der Parameter.",
         "Feintuning großer Modelle."), {"memory.lora.enabled": True}, "Microsoft LoRA, Hugging Face PEFT",
         applies=_linear_blocks),
+    _K("lora_plus", "LoRA+ (B lernt 16× schneller)", "grosse_modelle", T(
+        "Schaltet LoRA ein und gibt der Matrix B die 16-fache Lernrate von A.",
+        "Schnellere Konvergenz bei gleichem Speicher.", "Feintuning, wenn LoRA zu langsam lernt."),
+        {"memory.lora.enabled": True, "memory.lora.plus_ratio": 16.0}, "Hayou et al. (2024)", level=Level.ADVANCED,
+        applies=_linear_blocks),
+    _K("rslora", "rsLoRA (stabile Skalierung bei hohem Rang)", "grosse_modelle", T(
+        "Schaltet LoRA ein und skaliert mit α/√r statt α/r.",
+        "Hoher Rang lernt sonst zu langsam; die Lernrate muss nicht mit dem Rang neu abgestimmt werden.",
+        "LoRA mit Rang ≥ 16."), {"memory.lora.enabled": True, "memory.lora.rslora": True},
+        "Kalajdzievski (2023)", level=Level.ADVANCED, applies=_linear_blocks),
+    _K("vera", "VeRA (gemeinsame Zufallsmatrizen, nur Vektoren trainieren)", "grosse_modelle", T(
+        "Gemeinsame, eingefrorene Zufallsmatrizen; je Schicht nur zwei kleine Vektoren werden gelernt.",
+        "Oft 10× weniger trainierbare Parameter als LoRA; A/B stammen aus dem Seed und werden nicht gespeichert.",
+        "Sehr wenig Speicher oder sehr viele Adapter."), {"memory.lora.enabled": True, "memory.lora.vera": True,
+                                                         "memory.lora.rank": 64}, "Kopiczko et al. (2024)",
+        level=Level.EXPERIMENTAL, applies=_linear_blocks),
     _K("qlora", "QLoRA (4-Bit-Basis + LoRA)", "grosse_modelle", T(
         "Basis in 4 Bit (nf4), Adapter in voller Präzision.", "Feintuning von Modellen, die sonst nie passen würden.",
         "Große Sprachmodelle auf einer GPU."), {"memory.quantization": "nf4", "memory.lora.enabled": True},
@@ -551,6 +567,19 @@ CATALOG: list[Technique] = [
     _K("wandb", "Weights & Biases", "ueberwachung", T(
         "Läufe im Team-Dashboard.", "Vergleich vieler Läufe, Teilen von Ergebnissen.", "Teams."),
         {"+training.logging.backends": "wandb"}, "OpenAI, viele Forschungsteams", "Paket 'wandb'", level=Level.ADVANCED),
+    _K("experiment_datenbank", "Experiment-Datenbank (SQLite)", "ueberwachung", T(
+        "Jeder Lauf mit Konfiguration, Kennzahlen, Status und Daten-Fingerabdruck in einer SQLite-Datei.",
+        "Läufe vergleichen, das Beste finden, Konfigurationsunterschiede sehen – ohne Zusatzpaket und ohne Konto.",
+        "Viele Läufe, Suchen, Berichte."), {"+training.logging.backends": "sqlite"}, "MLflow/W&B-Ersatz, lokal"),
+    _K("ereignis_protokoll", "Ereignis-Protokoll (JSONL)", "ueberwachung", T(
+        "Alle Ereignisse (Training, Suche, Ablauf) lückenlos in eine JSONL-Datei.",
+        "Nachvollziehbarkeit und eigene Auswertungen ohne Logger-Einstellungen.", "Audit, Dashboards."),
+        {"runtime.events_file": "ereignisse.jsonl", "+training.logging.backends": "events"}, "Event-Sourcing",
+        level=Level.ADVANCED),
+    _K("ablauf_journal", "Ablauf mit Wiederaufnahme", "ueberwachung", T(
+        "Project.run() führt ein Stufen-Journal: nach einem Abbruch wird nur der Rest gerechnet.",
+        "Lange Abläufe überstehen Abstürze, ohne das Training zu wiederholen.", "Nächtliche Läufe, Cluster-Zeitslots."),
+        {"workflow.journal": "ablauf.jsonl"}, "Workflow-Engines (Airflow, Prefect)", level=Level.ADVANCED),
     _K("mlflow", "MLflow-Tracking", "ueberwachung", T(
         "Experimente und Modelle zentral verwalten.", "Nachvollziehbarkeit im Unternehmen.", "MLOps."),
         {"+training.logging.backends": "mlflow"}, "Databricks, Unternehmen", "Paket 'mlflow'", level=Level.ADVANCED),

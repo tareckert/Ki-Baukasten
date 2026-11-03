@@ -24,6 +24,16 @@ DoRA (Liu et al. 2024): zerlegt W in Richtung und Betrag; LoRA passt die
 Richtung an, ein lernbarer Vektor ``m`` den Betrag pro Ausgabekanal – oft
 näher am vollen Feintuning.
 
+Varianten
+---------
+* **rsLoRA** (``rslora``, Kalajdzievski 2023): Skalierung α/√r statt α/r – bleibt bei großem Rang stabil, die
+  Lernrate muss nicht mit dem Rang neu abgestimmt werden.
+* **LoRA+** (``plus_ratio``, Hayou et al. 2024): B lernt mit der ``plus_ratio``-fachen Lernrate von A – schnellere
+  Konvergenz bei gleichem Speicher (Faktor ≈ 16 ist üblich).
+* **VeRA** (``vera``, Kopiczko et al. 2024): A und B sind *gemeinsame, eingefrorene Zufallsmatrizen* (aus einem Seed
+  rekonstruierbar, nicht gespeichert); trainiert werden nur zwei Vektoren je Schicht (``d`` der Länge r und ``b`` der Länge
+  d_out) – oft 10× weniger Parameter als LoRA.
+
 Umsetzung
 ---------
 Wie beim Checkpointing wird die **Klasse** der Ziel-Schicht ausgetauscht
@@ -91,6 +101,25 @@ class LoRAConfig(BaseConfig):
     use_dora = Param(False, tooltip=T(
         "DoRA: zusätzlicher lernbarer Betrag pro Ausgabekanal.",
         "Oft näher an vollem Feintuning, etwas teurer.", "Wenn LoRA zu schwach ist."), level=Level.EXPERIMENTAL)
+    rslora = Param(False, tooltip=T(
+        "rsLoRA: Skalierung α/√r statt α/r.",
+        "Bei hohem Rang (≥ 32) lernt klassisches LoRA zu langsam, weil α/r mit dem Rang schrumpft; rsLoRA bleibt stabil.",
+        "an bei rank ≥ 16."), level=Level.ADVANCED, on=True)
+    plus_ratio = Param(None, type=float, min=1.0, nullable=True, tooltip=T(
+        "LoRA+: Lernrate von B = plus_ratio × Lernrate von A (None = gleiche).",
+        "A und B profitieren von verschiedenen Lernraten; 16 beschleunigt die Konvergenz deutlich – ohne Mehrspeicher.",
+        "16 (Hayou et al. 2024)."), level=Level.ADVANCED, on=16.0)
+    vera = Param(False, tooltip=T(
+        "VeRA: A und B sind gemeinsame, eingefrorene Zufallsmatrizen; trainiert werden nur zwei kleine Vektoren je Schicht.",
+        "Deutlich weniger trainierbare Parameter (oft 10×) bei ähnlicher Qualität; A/B werden nicht gespeichert, "
+        "sondern aus dem Seed neu erzeugt.", "Sehr viele Adapter oder sehr wenig Speicher; rank 64–256."),
+        level=Level.EXPERIMENTAL)
+    vera_seed = Param(0, type=int, min=0, tooltip=T(
+        "Seed der gemeinsamen Zufallsmatrizen (VeRA). Muss beim Laden gleich sein.",
+        "Aus Seed und Form entstehen A und B jedes Mal identisch.", "0."), level=Level.EXPERIMENTAL)
+    vera_d_init = Param(0.1, min=0.0, tooltip=T(
+        "Startwert des Vektors d (VeRA).", "Klein halten – b startet bei 0, der Start entspricht dem Basismodell.", "0.1."),
+        level=Level.EXPERIMENTAL)
 
 
 # ===========================================================================
@@ -114,6 +143,12 @@ def _lora_class(cls: type) -> type:
         if not self.lora_active:                      # Adapter aus: reines Basismodell (z. B. Referenz bei DPO)
             return super(new_cls, self).forward(x)
         h = F.dropout(x, self.lora_dropout, self.training) if self.lora_dropout else x
+        vera_d = getattr(self, "lora_vera_d", None)
+        if vera_d is not None:                        # VeRA: Δ = s · diag(b) · B · diag(d) · A (A, B gemeinsam und fest)
+            out = super(new_cls, self).forward(x)
+            dt = out.dtype
+            mid = F.linear(h.to(dt), self.lora_A.to(dt)) * vera_d.to(dt)
+            return out + F.linear(mid, self.lora_B.to(dt)) * self.lora_vera_b.to(dt) * self.lora_scaling
         if self.lora_magnitude is None:
             return _lora_out(super(new_cls, self).forward(x), h, self.lora_A, self.lora_B, self.lora_scaling)
         # DoRA (Liu et al. 2024): W' = m · (W + s·B·A) / ‖W + s·B·A‖_Zeile. Wie im Original wird die Norm vom Graphen
@@ -133,7 +168,8 @@ def _lora_class(cls: type) -> type:
 
     def extra_repr(self):
         parent = super(new_cls, self).extra_repr()
-        return f"{parent}, lora_rank={self.lora_A.shape[0]}, dora={self.lora_magnitude is not None}"
+        kind = "vera" if getattr(self, "lora_vera_d", None) is not None else ("dora" if self.lora_magnitude is not None else "lora")
+        return f"{parent}, lora_rank={self.lora_A.shape[0]}, variant={kind}"
 
     def __deepcopy__(self, memo):                        # In-Prozess-Kopien (deepcopy) bleiben möglich – nur Pickle nicht
         import copy
@@ -171,10 +207,37 @@ def _lora_out(base_out: torch.Tensor, h: torch.Tensor, A: torch.Tensor, B: torch
     return base_out + F.linear(F.linear(h.to(dt), A.to(dt)), B.to(dt)) * scaling
 
 
-def _attach(module: nn.Module, cfg: LoRAConfig) -> None:
+def _vera_matrices(out_f: int, in_f: int, r: int, seed: int, dev: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
+    """Gemeinsame Zufallsmatrizen (VeRA) – nur von Seed und Form abhängig, also jederzeit identisch rekonstruierbar."""
+    g = torch.Generator().manual_seed(seed + 7919 * out_f + 104729 * in_f + 13 * r)
+    A, B = torch.empty(r, in_f), torch.empty(out_f, r)
+    nn.init.kaiming_uniform_(A, a=math.sqrt(5), generator=g)
+    nn.init.kaiming_uniform_(B, a=math.sqrt(5), generator=g)
+    return A.to(dev), B.to(dev)
+
+
+def _attach(module: nn.Module, cfg: LoRAConfig, shared: dict | None = None) -> None:
     out_f, in_f = module.out_features, module.in_features
     r = cfg.rank
     dev = module.qweight.device if isinstance(module, QuantLinear) else module.weight.device
+    scaling = cfg.alpha / (math.sqrt(r) if cfg.rslora else r)
+    if cfg.vera:
+        if cfg.use_dora or cfg.init != "kaiming":
+            raise ValueError("VeRA lässt sich nicht mit DoRA oder einer anderen Initialisierung als 'kaiming' kombinieren.")
+        key = (out_f, in_f, r, str(dev))
+        if shared is not None and key in shared:
+            A, B = shared[key]
+        else:
+            A, B = _vera_matrices(out_f, in_f, r, cfg.vera_seed, dev)
+            if shared is not None:
+                shared[key] = (A, B)
+        module.register_buffer("lora_A", A, persistent=False)             # nicht im Checkpoint: aus dem Seed rekonstruierbar
+        module.register_buffer("lora_B", B, persistent=False)
+        module.lora_vera_d = nn.Parameter(torch.full((r,), float(cfg.vera_d_init), device=dev))
+        module.lora_vera_b = nn.Parameter(torch.zeros(out_f, device=dev))
+        module.lora_scaling, module.lora_dropout, module.lora_magnitude = scaling, cfg.dropout, None
+        module.__class__ = _lora_class(type(module))
+        return
     A = torch.empty(r, in_f, device=dev)
     B = torch.zeros(out_f, r, device=dev)
     if cfg.init == "gaussian":
@@ -183,7 +246,6 @@ def _attach(module: nn.Module, cfg: LoRAConfig) -> None:
         w = _base_weight(module, torch.float32)
         U, S, Vh = torch.linalg.svd(w, full_matrices=False)
         sq = S[:r].sqrt()
-        scaling = cfg.alpha / r
         B.copy_(U[:, :r] * sq / math.sqrt(scaling))
         A.copy_(sq.unsqueeze(1) * Vh[:r] / math.sqrt(scaling))
         rest = w - scaling * (B @ A)
@@ -198,7 +260,7 @@ def _attach(module: nn.Module, cfg: LoRAConfig) -> None:
         nn.init.kaiming_uniform_(A, a=math.sqrt(5))
     module.lora_A = nn.Parameter(A)
     module.lora_B = nn.Parameter(B)
-    module.lora_scaling = cfg.alpha / r
+    module.lora_scaling = scaling
     module.lora_dropout = cfg.dropout
     if cfg.use_dora:
         w = _base_weight(module, torch.float32) + module.lora_scaling * (B @ A)
@@ -233,9 +295,10 @@ def apply_lora(model: nn.Module, cfg: LoRAConfig) -> list[str]:
     if not names:
         raise ValueError(f"LoRA: keine lineare Schicht passt auf targets='{cfg.targets}'.")
     modules = dict(model.named_modules())
+    shared: dict = {}
     for n in names:
         if not getattr(modules[n], "_ki_lora", False):
-            _attach(modules[n], cfg)
+            _attach(modules[n], cfg, shared)
     if cfg.freeze_base:
         pattern = _auto_train_also(model) if cfg.train_also == "auto" else cfg.train_also
         also = re.compile(pattern) if pattern else None
@@ -300,7 +363,12 @@ def merge_lora(model: nn.Module, quantized: str = "neu_quantisieren") -> int:
         if is_quant and quantized == "behalten":
             continue
         A, B, s = module.lora_A, module.lora_B, module.lora_scaling
-        w = _base_weight(module, torch.float32) + s * (B.float() @ A.float())
+        vera = getattr(module, "lora_vera_d", None) is not None
+        if vera:                                           # Δ = s · diag(b) · B · diag(d) · A
+            delta = module.lora_vera_b.float().unsqueeze(1) * (B.float() @ (module.lora_vera_d.float().unsqueeze(1) * A.float()))
+            w = _base_weight(module, torch.float32) + s * delta
+        else:
+            w = _base_weight(module, torch.float32) + s * (B.float() @ A.float())
         if module.lora_magnitude is not None:
             w = w * (module.lora_magnitude / w.norm(dim=1).clamp_min(1e-8)).unsqueeze(1)
         if is_quant and quantized == "entquantisieren":
@@ -322,6 +390,8 @@ def merge_lora(model: nn.Module, quantized: str = "neu_quantisieren") -> int:
         else:
             module.weight.copy_(w.to(module.weight.dtype))
         del module.lora_A, module.lora_B, module.lora_magnitude
+        if vera:
+            del module.lora_vera_d, module.lora_vera_b
         for attr in ("lora_scaling", "lora_dropout"):
             module.__dict__.pop(attr, None)
         module.__class__ = base_cls

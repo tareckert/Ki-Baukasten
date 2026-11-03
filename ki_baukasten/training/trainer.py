@@ -296,6 +296,8 @@ class Trainer:
         patterns = [p.lower() for p in self.cfg.no_decay_patterns]
         indices = [int(m.group(1)) for n, _ in named if (m := _LAYER_RX.search(n))]
         n_layers = (max(indices) + 1) if indices else 0
+        lora_cfg = getattr(self.mem.cfg, "lora", None)
+        plus_ratio = float(lora_cfg.plus_ratio) if lora_cfg is not None and lora_cfg.enabled and lora_cfg.plus_ratio else 0.0
         groups: dict[tuple[float, float], dict] = {}
         seen: set[int] = set()
         for name, p in named:
@@ -304,6 +306,8 @@ class Trainer:
             seen.add(id(p))
             wd = 0.0 if (p.dim() < 2 or any(k in name.lower() for k in patterns)) else base_wd
             scale = self._layer_scale(name, n_layers)
+            if plus_ratio and name.endswith("lora_B"):
+                scale *= plus_ratio                                  # LoRA+: B lernt schneller als A
             if self.surgeon is not None:
                 o = self.surgeon.overrides_for(p)
                 scale *= o.get("lr_scale", 1.0)
@@ -866,14 +870,23 @@ class Trainer:
 
         ``extend=True``: **weitertrainieren** mit dem vorhandenen Zustand (Optimierer-Zustände, EMA, Schrittzähler,
         Callbacks) – es folgen weitere ``training.epochs`` Epochen (bzw. ``max_steps`` Schritte) mit neuem Zeitplan.
+
+        Endet das Training mit einem Fehler oder per Strg+C, erfahren die Logger-Ziele den Status
+        (``fehler``/``abgebrochen``) – z. B. die Experiment-Datenbank markiert den Lauf entsprechend.
         """
+        try:
+            return self._fit(train_data, val_data, extend)
+        except BaseException as exc:
+            self.logger.close("abgebrochen" if isinstance(exc, (KeyboardInterrupt, SystemExit)) else "fehler")
+            raise
+
+    def _fit(self, train_data: Any, val_data: Any, extend: bool) -> list[dict[str, Any]]:
         if hasattr(self.paradigm, "run"):
             self.logger.start(self.run_name, self.run_config if self.run_config is not None else
                               {"training": self.cfg.to_dict(), "memory": self.mem.cfg.to_dict()})
-            try:
-                return self.paradigm.run(self)
-            finally:
-                self.logger.close()
+            history = self.paradigm.run(self)
+            self.logger.close()
+            return history
         if train_data is None:
             raise TrainingError(f"Paradigma '{self.cfg.paradigm.name}' braucht Trainingsdaten.")
         c = self.cfg

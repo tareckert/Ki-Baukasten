@@ -159,6 +159,13 @@ class WorkflowConfig(BaseConfig):
     fairness_column = Param(None, type=str, nullable=True, group="Prüfung", level=Level.ADVANCED, tooltip=T(
         "Merkmalsspalte für einen Fairness-Bericht nach dem Training (z. B. 'geschlecht'; None = keiner).",
         "Prüft, ob Gruppen gleich behandelt werden.", "Entscheidungen über Menschen."))
+    journal = Param(None, type=str, nullable=True, group="Zuverlässigkeit", level=Level.ADVANCED, tooltip=T(
+        "Stufen-Journal (JSONL): Nach einem Abbruch rechnet ein erneuter Aufruf nur den Rest – das trainierte Modell wird "
+        "aus einem Zwischenstand geladen (gilt nur bei unveränderter Konfiguration).",
+        "Lange Abläufe überstehen Abstürze und Zeitlimits, ohne das Training zu wiederholen.", "ablauf.jsonl."), on="ablauf.jsonl")
+    resume = Param(True, group="Zuverlässigkeit", level=Level.ADVANCED, tooltip=T(
+        "Vorhandenes Journal nutzen (aus = altes Journal als .alt beiseitelegen, alles neu rechnen).",
+        "Nichts wird stillschweigend überschrieben.", "an."))
     save_project = Param(False, group="Abschluss", tooltip=T(
         "Am Ende speichern (Konfiguration, Gewichte, Vorverarbeitung, Modellkarte).", "Fertig zum Einsatz.", "an."))
     search = NestedParam(SearchConfig, group="Suche")
