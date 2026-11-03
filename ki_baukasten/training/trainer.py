@@ -863,6 +863,7 @@ class Trainer:
                                                for b in self.logger.backends):
             self.log(f"  Protokolle: {self.logger.run.directory}", "detail")
         self._announce_final_weights()
+        self._opt_restore([o for o in self._averaging_optimizers() if not o.param_groups[0].get("train_mode", True)])
         for cb in self.callbacks:
             cb.on_train_start(self)
         start = time.time()
@@ -920,6 +921,8 @@ class Trainer:
                 self._after_step(running, start, val_loader)
             epoch += 1
             self.epoch = epoch
+            self._batch_in_epoch = 0                  # Epochengrenze: ein hier gespeicherter Stand beginnt die nächste
+            self._epoch_rng = None                    # Epoche von vorn (sonst würde das Fortsetzen sie überspringen)
             epoch_metrics: dict[str, Any] = {}
             if val_loader is not None and c.eval_every_steps is None:
                 epoch_metrics = self._run_eval(val_loader)
@@ -927,6 +930,7 @@ class Trainer:
                 cb.on_epoch_end(self, epoch - 1, epoch_metrics)
             if c.max_steps is None and epoch >= c.epochs:
                 break
+        self._opt_eval()                           # Schedule-Free: die Endgewichte sind der Mittelwert x
         self.final_weights = self._resolve_final_weights()
         if self.final_weights == "ema":
             self.ema.copy_to(self.model)          # das Modell ist danach genau das bewertete (EMA-)Modell
@@ -1027,6 +1031,13 @@ class Trainer:
             self._run_eval(val_loader)
 
     def _run_eval(self, loader: Any) -> dict[str, Any]:
+        swapped = self._opt_eval()               # Callbacks (bestes Modell, Checkpoints) sehen die ausgewerteten Gewichte
+        try:
+            return self._run_eval_inner(loader)
+        finally:
+            self._opt_restore(swapped)
+
+    def _run_eval_inner(self, loader: Any) -> dict[str, Any]:
         metrics = self.evaluate(loader)
         self.log("  Validierung: " + "  ".join(f"{k}={v:.4g}" for k, v in metrics.items()), "eval")
         self.logger.metrics(self.global_step, metrics, "eval", kind="eval")
@@ -1058,6 +1069,7 @@ class Trainer:
         loader = data if isinstance(data, torch.utils.data.DataLoader) else make_loader(data, bs, False)
         was = self.model.training
         self.model.eval()
+        swapped = self._opt_eval()               # Schedule-Free: mit den gemittelten Gewichten auswerten
         ctx = self.ema.applied(self.model) if (self.ema is not None and c.ema.use_for_eval) else contextlib.nullcontext()
         sums: dict[str, Any] = defaultdict(float)
         weights: dict[str, Any] = defaultdict(float)
@@ -1083,6 +1095,7 @@ class Trainer:
                 count += n
         if was:
             self._train_mode()
+            self._opt_restore(swapped)
         out = {}
         for k, total in sums.items():                       # wenige Synchronisationen am Ende statt je Batch
             w = float(weights[k])
@@ -1119,6 +1132,23 @@ class Trainer:
         if limit is not None and not self.should_stop and (time.time() - start) / 60 > limit:
             self.log(f"Zeitlimit von {limit:g} Minuten erreicht – Training wird beendet (training.max_minutes).")
             self.should_stop = True
+
+    # ---- Optimierer mit Mittelung (Schedule-Free): Training läuft auf y, Auswertung/Export auf dem Mittelwert x
+    def _averaging_optimizers(self) -> list[Any]:
+        return [o for o in self.optimizers.values()
+                if hasattr(o, "param_groups") and callable(getattr(o, "eval", None)) and callable(getattr(o, "train", None))]
+
+    def _opt_eval(self) -> list[Any]:
+        """Setzt die gemittelten Gewichte ein → die Optimierer, die dabei tatsächlich umgeschaltet wurden."""
+        changed = [o for o in self._averaging_optimizers() if o.param_groups[0].get("train_mode", False)]
+        for o in changed:
+            o.eval()
+        return changed
+
+    @staticmethod
+    def _opt_restore(changed: list[Any]) -> None:
+        for o in changed:
+            o.train()
 
     def _train_mode(self) -> None:
         """Trainingsmodus – BatchNorm mit eingefrorenen Gewichten bleibt im Auswertungsmodus (``frozen_norms_eval``)."""

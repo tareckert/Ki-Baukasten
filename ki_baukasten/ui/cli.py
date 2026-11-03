@@ -18,6 +18,9 @@ katalog         lokale Modelle finden und prüfen (safetensors, GGUF, Hugging-Fa
 ressourcen      passt das Modell (Datei oder Projekt) mit welchem Kontext/Batch auf diesen Rechner?
 kompatibel      Einstellungen gegen die echte Hardware prüfen (emuliert, wirkungslos, widersprüchlich)
 rezepte         Präzisionsrezepte anzeigen und anwenden (bf16, fp16, QLoRA …)
+quantisieren     Gewichte quantisieren: rtn, clip, GPTQ, AWQ, ternär, gemischte Bitbreiten
+zusammenfuehren Modelle zusammenführen (linear, task_arithmetic, ties, dare, slerp)
+upcycling       dichtes Modell in Mixture-of-Experts verwandeln (Sparse Upcycling)
 presets         Vorlagen nach Anwendungsgebiet auflisten
 modelle         alle Modelle mit Kurzbeschreibung
 komponenten     alle Registries bzw. Einträge einer Registry (``komponenten activation``)
@@ -657,6 +660,40 @@ def cmd_rezepte(a: argparse.Namespace) -> None:
         print(f"  {ok} {key:<14} {r.title}" + (f"  [{r.needs}]" if r.needs else ""))
 
 
+def cmd_quantisieren(a: argparse.Namespace) -> None:
+    p = _open(a.quelle, a.setze)
+    if not p.history and a.quelle == "sprachmodell_mini" or (not p.history and not Path(a.quelle).exists()):
+        p.train()
+    report = p.quantize(a.methode, a.format, a.gruppe, a.gemischt, a.auslassen, a.kalibrierung)
+    print(report)
+    if a.speichern:
+        print(f"Gespeichert in: {p.save(a.speichern)}")
+
+
+def cmd_zusammenfuehren(a: argparse.Namespace) -> None:
+    from ..tensor.merge import merge_projects
+
+    options: dict[str, Any] = {}
+    if a.gewichte:
+        options["weights"] = [float(x) for x in a.gewichte.split(",")]
+    for key, value in (("density", a.dichte), ("scale", a.skala), ("t", a.t), ("drop_rate", a.verwerfen), ("seed", a.seed)):
+        if value is not None:
+            options[key] = value
+    project = merge_projects(a.methode, a.quellen, base=a.basis, output=a.ausgabe, **options)
+    print(f"Zusammengeführt ({a.methode}, {len(a.quellen)} Modelle)" + (f" → {a.ausgabe}" if a.ausgabe else "")
+          + f": {sum(p.numel() for p in project._ensure_model().parameters()):,} Parameter")
+
+
+def cmd_upcycling(a: argparse.Namespace) -> None:
+    p = _open(a.quelle, a.setze)
+    info = p.upcycle(a.experten, a.top_k, a.schichten, noise_std=a.rauschen)
+    print(f"Schichten {info['schichten']} → {info['experten']} Experten (top-{info['top_k']}): "
+          f"{info['parameter_vorher']:,} → {info['parameter_nachher']:,} Parameter; "
+          f"Ausgabe-Abweichung zum dichten Modell {info['max_abweichung']:.2e}")
+    if a.speichern:
+        print(f"Gespeichert in: {p.save(a.speichern)}")
+
+
 def cmd_diagnose(a: argparse.Namespace) -> None:
     p = _open(a.quelle, a.setze)
     if not p.history:
@@ -1133,6 +1170,39 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--streng", action="store_true", default=None, help="Fehler statt Ausweichen, wenn die Hardware es nicht kann")
     sp.add_argument("--speichern", help="Konfiguration speichern")
     sp.set_defaults(fn=cmd_rezepte)
+
+    sp = sub.add_parser("quantisieren", help="Gewichte quantisieren (rtn, clip, gptq, awq, ternär, gemischt)")
+    with_source(sp)
+    sp.add_argument("--methode", default="gptq", choices=["rtn", "clip", "gptq", "awq"])
+    sp.add_argument("--format", default="int4", choices=["int8", "int4", "nf4", "pal4", "ternary"])
+    sp.add_argument("--gruppe", type=int, default=64, help="Gruppengröße der Skalen")
+    sp.add_argument("--gemischt", type=float, help="gemischte Bitbreiten: mittlere Bits pro Gewicht (z. B. 5.0)")
+    sp.add_argument("--auslassen", default="lm_head", help="Regex der Module, die unverändert bleiben")
+    sp.add_argument("--kalibrierung", type=int, help="Anzahl Kalibrierungs-Batches")
+    sp.add_argument("--speichern", help="Ergebnis als Projekt speichern")
+    sp.set_defaults(fn=cmd_quantisieren)
+
+    sp = sub.add_parser("zusammenfuehren", help="Modelle gleicher Architektur zusammenführen")
+    sp.add_argument("quellen", nargs="+", help="Projektordner / Gewichtsdateien der zusammenzuführenden Modelle")
+    sp.add_argument("--methode", default="ties", choices=["linear", "task_arithmetic", "ties", "dare", "slerp"])
+    sp.add_argument("--basis", help="Ausgangsmodell der feingetunten Modelle (task_arithmetic/ties/dare)")
+    sp.add_argument("--gewichte", help="Gewichte je Modell, kommagetrennt (z. B. 0.7,0.3)")
+    sp.add_argument("--dichte", type=float, help="TIES: Anteil behaltener Änderungen (0.2)")
+    sp.add_argument("--skala", type=float, help="Faktor auf die zusammengeführten Änderungen (1.0)")
+    sp.add_argument("--t", type=float, help="SLERP: Mischung 0 (erstes) … 1 (zweites Modell)")
+    sp.add_argument("--verwerfen", type=float, help="DARE: Anteil verworfener Änderungen (0.9)")
+    sp.add_argument("--seed", type=int)
+    sp.add_argument("-o", "--ausgabe", help="Ergebnis als Projekt speichern")
+    sp.set_defaults(fn=cmd_zusammenfuehren)
+
+    sp = sub.add_parser("upcycling", help="dichtes Modell in Mixture-of-Experts verwandeln")
+    with_source(sp)
+    sp.add_argument("--experten", type=int, default=4)
+    sp.add_argument("--top-k", type=int, default=2)
+    sp.add_argument("--schichten", default="*", help="Selektor, z. B. '1::2' (jede zweite Schicht)")
+    sp.add_argument("--rauschen", type=float, default=0.0, help="Rauschen auf die Experten-Kopien (relativ)")
+    sp.add_argument("--speichern", help="Ergebnis als Projekt speichern")
+    sp.set_defaults(fn=cmd_upcycling)
 
     sp = sub.add_parser("doku", help="Parameter-Referenz exportieren")
     sp.add_argument("-o", "--ausgabe", default="docs/PARAMETER_REFERENZ.md")

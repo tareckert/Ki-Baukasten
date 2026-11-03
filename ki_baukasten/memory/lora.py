@@ -33,6 +33,9 @@ erhalten; neu hinzu kommen ``lora_A``, ``lora_B`` (und ``lora_magnitude``).
 
 from __future__ import annotations
 
+import contextlib
+from typing import Iterator
+
 import math
 import re
 
@@ -105,6 +108,8 @@ def _lora_class(cls: type) -> type:
         return _LORA_CLASSES[cls]
 
     def forward(self, x):
+        if not self.lora_active:                      # Adapter aus: reines Basismodell (z. B. Referenz bei DPO)
+            return super(new_cls, self).forward(x)
         if self.lora_magnitude is None:
             h = F.dropout(x, self.lora_dropout, self.training)
             return _lora_out(super(new_cls, self).forward(x), h, self.lora_A, self.lora_B, self.lora_scaling)
@@ -119,7 +124,7 @@ def _lora_class(cls: type) -> type:
         return f"{parent}, lora_rank={self.lora_A.shape[0]}, dora={self.lora_magnitude is not None}"
 
     new_cls = type(cls.__name__, (cls,), {"forward": forward, "extra_repr": extra_repr, "_ki_lora": True,
-                                          "_ki_lora_base": cls, "__module__": cls.__module__})
+                                          "_ki_lora_base": cls, "lora_active": True, "__module__": cls.__module__})
     _LORA_CLASSES[cls] = new_cls
     return new_cls
 
@@ -263,3 +268,20 @@ def lora_parameter_count(model: nn.Module) -> tuple[int, int]:
     total += sum(m.in_features * m.out_features for m in model.modules() if isinstance(m, QuantLinear))
     lora = sum(p.numel() for n, p in model.named_parameters() if ".lora_" in n)
     return lora, total
+
+
+@contextlib.contextmanager
+def lora_disabled(model: nn.Module) -> Iterator[None]:
+    """Schaltet alle LoRA-Adapter innerhalb des Blocks ab → das Modell verhält sich wie das Basismodell.
+
+    So braucht z. B. DPO keine zweite Modellkopie als Referenz: ``with lora_disabled(model): …`` liefert die
+    Referenz-Vorhersagen aus denselben Gewichten (halber Gewichtsspeicher)."""
+    mods = [m for m in model.modules() if getattr(m, "_ki_lora", False)]
+    previous = [m.lora_active for m in mods]
+    for m in mods:
+        m.lora_active = False
+    try:
+        yield
+    finally:
+        for m, was in zip(mods, previous):
+            m.lora_active = was

@@ -56,6 +56,7 @@ FORMATS = {
     "int4": "4 Bit symmetrisch (½ Byte/Gewicht)",
     "nf4": "4 Bit NormalFloat (½ Byte/Gewicht, QLoRA)",
     "pal4": "4-Bit-Palette: 16 per k-means gelernte Werte je Matrix (½ Byte/Gewicht, Apple-'Palettization')",
+    "ternary": "ternär {−1, 0, +1}·Skala (BitNet b1.58; ¼ Byte/Gewicht gespeichert, ≈ 1,58 Bit Information)",
 }
 
 
@@ -95,6 +96,19 @@ def _unpack4(p: torch.Tensor, n: int) -> torch.Tensor:
     return out[..., :n]
 
 
+def _pack2(q: torch.Tensor) -> torch.Tensor:
+    """Vier 2-Bit-Werte (0…2) pro Byte."""
+    q = q.to(torch.uint8)
+    if q.shape[-1] % 4:
+        q = F.pad(q, (0, 4 - q.shape[-1] % 4))
+    return q[..., 0::4] | (q[..., 1::4] << 2) | (q[..., 2::4] << 4) | (q[..., 3::4] << 6)
+
+
+def _unpack2(p: torch.Tensor, n: int) -> torch.Tensor:
+    out = torch.stack([p & 3, (p >> 2) & 3, (p >> 4) & 3, p >> 6], -1).flatten(-2)
+    return out[..., :n]
+
+
 def quantize_weight(w: torch.Tensor, fmt: str, group_size: int | None) -> dict[str, torch.Tensor]:
     """Quantisiert eine Gewichtsmatrix ``[out, in]``; liefert die zu speichernden Tensoren."""
     w = w.detach().float()
@@ -110,6 +124,9 @@ def quantize_weight(w: torch.Tensor, fmt: str, group_size: int | None) -> dict[s
     elif fmt == "int4":
         scale = absmax / 7.0
         q = _pack4((grouped / scale).round().clamp(-8, 7) + 8)
+    elif fmt == "ternary":
+        scale = grouped.abs().mean(-1, keepdim=True).clamp_min(1e-8)           # BitNet b1.58: Skala = Mittel |w|
+        q = _pack2((grouped / scale).round().clamp(-1, 1) + 1)
     elif fmt == "nf4":
         scale = absmax
         code = NF4_CODE.to(w.device)
@@ -129,6 +146,8 @@ def dequantize_weight(qweight: torch.Tensor, scales: torch.Tensor, fmt: str, sha
     s = scales.to(dtype).unsqueeze(-1)
     if fmt == "int8":
         w = qweight.to(dtype) * s
+    elif fmt == "ternary":
+        w = (_unpack2(qweight, g).to(dtype) - 1) * s
     else:
         idx = _unpack4(qweight, g)
         w = (idx.to(dtype) - 8) * s if fmt == "int4" else NF4_CODE.to(qweight.device, dtype)[idx.long()] * s
@@ -153,6 +172,14 @@ class QuantLinear(nn.Module):
         self.register_buffer("scales", empty["scales"])
         self.pad = int(empty["pad"])
         self.bias = nn.Parameter(torch.zeros(out_features)) if bias else None
+        #: optionale Kanalskalierung der Eingänge (AWQ): y = (x / s) · Ŵᵀ – die Gewichte wurden mit s vorskaliert
+        self.register_buffer("input_scale", None)
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        key = prefix + "input_scale"
+        if key in state_dict and self.input_scale is None:           # Modell mit AWQ-Skalierung wieder aufbauen
+            self.input_scale = state_dict[key].clone()
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     @classmethod
     def from_linear(cls, linear: nn.Linear, fmt: str = "int8", group_size: int | None = 128,
@@ -164,10 +191,14 @@ class QuantLinear(nn.Module):
             q.bias = nn.Parameter(linear.bias.detach().clone(), requires_grad=linear.bias.requires_grad)
         return q
 
-    def dequantize(self, dtype: torch.dtype = torch.float32) -> torch.Tensor:
-        """Entpackte Gewichtsmatrix ``[out, in]``."""
+    def _raw(self, dtype: torch.dtype) -> torch.Tensor:
         return dequantize_weight(self.qweight, self.scales, self.fmt, (self.out_features, self.in_features),
                                  self.pad, dtype)
+
+    def dequantize(self, dtype: torch.dtype = torch.float32) -> torch.Tensor:
+        """Entpackte **wirksame** Gewichtsmatrix ``[out, in]`` (``F.linear(x, W)`` entspricht dem Forward)."""
+        w = self._raw(dtype)
+        return w if self.input_scale is None else w / self.input_scale.to(dtype)
 
     @property
     def weight(self) -> torch.Tensor:  # Kompatibilität (z. B. für Analyse-Werkzeuge, DoRA)
@@ -176,10 +207,14 @@ class QuantLinear(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         dtype = self.compute_dtype or autocast_dtype(x)
         bias = self.bias.to(dtype) if self.bias is not None else None
-        return F.linear(x.to(dtype), self.dequantize(dtype), bias)
+        x = x.to(dtype)
+        if self.input_scale is not None:
+            x = x / self.input_scale.to(dtype)
+        return F.linear(x, self._raw(dtype), bias)
 
     def nbytes(self) -> int:
-        return self.qweight.numel() * self.qweight.element_size() + self.scales.numel() * self.scales.element_size()
+        extra = self.input_scale.numel() * self.input_scale.element_size() if self.input_scale is not None else 0
+        return self.qweight.numel() * self.qweight.element_size() + self.scales.numel() * self.scales.element_size() + extra
 
     def extra_repr(self) -> str:
         return (f"in_features={self.in_features}, out_features={self.out_features}, bias={self.bias is not None}, "

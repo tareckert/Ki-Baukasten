@@ -1313,6 +1313,20 @@ class Project:
             print(report)
         return report
 
+    def quantize(self, method: str = "gptq", format: str = "int4", group_size: int | None = 64,
+                 mixed_bits: float | None = None, skip: str | None = "lm_head",
+                 calibration_batches: int | None = None) -> Any:
+        """Gewichte quantisieren – wahlweise kalibriert (``gptq``/``awq``), datenfrei (``rtn``/``clip``) oder mit
+        **gemischten Bitbreiten** (``mixed_bits`` = mittlere Bits pro Gewicht, z. B. 5.0: empfindliche Schichten 8 Bit,
+        robuste 4 Bit). Ergebnis und Qualitätsvergleich stehen im Bericht; ``save()``/``load()`` stellen das
+        quantisierte Modell wieder her."""
+        args: dict[str, Any] = {"method": method, "group_size": group_size, "skip": skip}
+        if mixed_bits:
+            step = {"name": "quantize_mixed", "args": {**args, "target_bits": mixed_bits}}
+        else:
+            step = {"name": "quantize", "args": {**args, "format": format}}
+        return self.compress([step], calibration_batches=calibration_batches)
+
     def distill(self, student: Any = None, width: float = 0.5, depth: float = 0.5, steps: int | None = None,
                 temperature: float = 2.0, alpha: float = 0.7, kd_loss: str = "kl", feature_weight: float = 0.0,
                 name: str | None = None) -> "Project":
@@ -1419,6 +1433,35 @@ class Project:
         for key, value in settings.items():
             f.set(key, value)
         return federated_training(self, f)
+
+    def merge_with(self, others: list[Any], method: str = "linear", base: Any = None, **options: Any) -> "Project":
+        """Führt die Gewichte weiterer Modelle (Projekte, Ordner, Gewichtsdateien) in **dieses** Modell ein.
+
+        ``method``: linear · task_arithmetic · ties · dare · slerp (siehe ``tensor.merge``); ``base`` = Ausgangsmodell
+        der feingetunten Modelle (nötig für task_arithmetic/ties/dare). Mit ``slerp`` und ohne ``base`` wird dieses
+        Modell mit dem ersten aus ``others`` verbunden."""
+        from .tensor.merge import load_project_state, merge_states
+
+        mine = {k: v.detach().clone() for k, v in self._ensure_model().state_dict().items()}
+        models = [load_project_state(o) for o in others]
+        if method == "slerp" and base is None:
+            merged = merge_states("slerp", [mine, models[0]], None, **options)
+        else:
+            merged = merge_states(method, [mine, *models] if method in ("linear",) or base is None else models,
+                                  load_project_state(base) if base is not None else None, **options)
+        self._ensure_model().load_state_dict(merged)
+        self._note(f"Modelle zusammengeführt ({method}, {len(others) + 1} Modelle).")
+        return self
+
+    def upcycle(self, num_experts: int = 4, top_k: int = 2, layers: str = "*", **options: Any) -> dict[str, Any]:
+        """Wandelt Feed-Forward-Schichten dieses Transformers in Mixture-of-Experts um (Sparse Upcycling): das neue
+        Modell berechnet anfangs dasselbe wie das alte und wird durch Weitertraining spezialisiert."""
+        from .tensor.upcycle import upcycle_to_moe
+
+        info = upcycle_to_moe(self, num_experts, top_k, layers, **options)
+        self._note(f"Upcycling: Schichten {info['schichten']} → {num_experts} Experten "
+                   f"({info['parameter_vorher']:,} → {info['parameter_nachher']:,} Parameter).")
+        return info
 
     def model_soup(self, runs: int | None = None, mode: str | None = None) -> dict[str, Any]:
         """Model Soup: mehrere Läufe vom selben Startpunkt trainieren und die Gewichte mitteln."""

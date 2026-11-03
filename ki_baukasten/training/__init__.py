@@ -16,6 +16,7 @@ Alles rund ums Lernen:
 """
 
 from . import callbacks, losses, metrics, optimizers, paradigms, schedulers  # noqa: F401
+from . import losses_extra, metrics_extra, optim_extra, preference_extra  # noqa: F401  (weitere Optimierer, Verluste, Metriken)
 from .callbacks import CALLBACKS, Callback
 from .config import (CurriculumConfig, EMAConfig, GradientClippingConfig, RegularizationConfig, TrainingConfig)
 from .losses import LOSSES

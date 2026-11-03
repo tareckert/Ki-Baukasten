@@ -48,7 +48,7 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
-from ..core import BaseConfig, ComponentParam, Level, Param, T, TrainingError, create_registry
+from ..core import BaseConfig, ComponentParam, ConfigError, Level, Param, T, TrainingError, create_registry
 
 PARADIGMS = create_registry(
     "paradigm",
@@ -982,6 +982,18 @@ class DPOConfig(BaseConfig):
     label_smoothing = Param(0.0, min=0.0, max=0.5, tooltip=T(
         "Annahme verrauschter Präferenzen (cDPO).", "Robust gegen falsch gelabelte Paare.", "0–0.1."),
         level=Level.ADVANCED)
+    reference = Param("auto", choices={
+        "auto": "LoRA aktiv → Adapter abschalten (keine Kopie), sonst eingefrorene Kopie",
+        "copy": "eingefrorene Kopie des Start-Modells (doppelter Gewichtsspeicher)",
+        "adapter_off": "Referenz = Modell mit abgeschalteten LoRA-Adaptern (kein zusätzlicher Speicher)",
+        "precomputed": "Referenz-Log-Wahrscheinlichkeiten stehen im Batch (ref_chosen_logp / ref_rejected_logp)",
+    }, level=Level.ADVANCED, tooltip=T(
+        "Woher die Referenz-Richtlinie kommt.", "Mit LoRA ist die Referenz einfach das Modell ohne Adapter – "
+        "das spart eine komplette Modellkopie im Speicher.", "auto."))
+    logprob_chunk = Param(0, min=0, level=Level.EXPERT, tooltip=T(
+        "Positionen pro Block bei der Berechnung der Log-Wahrscheinlichkeiten (0 = alles auf einmal).",
+        "Bei großem Vokabular entsteht sonst ein riesiger float32-Tensor [Batch, Länge, Vokabular]; blockweise "
+        "(mit Neuberechnung im Backward) bleibt der Spitzenbedarf klein.", "256–1024 bei Vokabular > 30 000."))
     reference_checkpoint = Param(None, type=str, tooltip=T(
         "Gewichte des Referenzmodells (None = Kopie des Start-Modells).", "Ankerpunkt der Optimierung.", "Meist None."),
         level=Level.ADVANCED)
@@ -991,25 +1003,87 @@ class DPOConfig(BaseConfig):
         "Nur bei Dateien aus vertrauenswürdiger Quelle."))
 
 
+def token_logprobs(logits: torch.Tensor, targets: torch.Tensor, chunk: int = 0) -> torch.Tensor:
+    """Log-Wahrscheinlichkeit jedes Ziel-Tokens: ``logits`` ``[B, T, V]``, ``targets`` ``[B, T]`` → ``[B, T]``.
+
+    ``chunk > 0`` rechnet blockweise **mit Neuberechnung im Backward** (Checkpointing): statt eines float32-Tensors
+    der Größe B·T·V steht immer nur ein Block im Speicher.
+    """
+    def part(lg: torch.Tensor, tg: torch.Tensor) -> torch.Tensor:
+        lg = lg.float()
+        return lg.gather(-1, tg.unsqueeze(-1)).squeeze(-1) - torch.logsumexp(lg, dim=-1)
+
+    if not chunk or logits.shape[1] <= chunk:
+        return part(logits, targets)
+    from torch.utils.checkpoint import checkpoint
+
+    pieces = []
+    for i in range(0, logits.shape[1], chunk):
+        lg, tg = logits[:, i:i + chunk], targets[:, i:i + chunk]
+        pieces.append(checkpoint(part, lg, tg, use_reentrant=False) if torch.is_grad_enabled() and logits.requires_grad
+                      else part(lg, tg))
+    return torch.cat(pieces, dim=1)
+
+
+def sequence_logprob(model: nn.Module, seq: torch.Tensor, mask: torch.Tensor | None, chunk: int = 0
+                     ) -> tuple[torch.Tensor, torch.Tensor]:
+    """(Summe der Log-Wahrscheinlichkeiten, Anzahl gezählter Tokens) je Folge; ``mask`` markiert Antwort-Tokens."""
+    logits = main_output(model(seq[:, :-1]))
+    lp = token_logprobs(logits, seq[:, 1:], chunk)
+    m = mask[:, 1:].float() if mask is not None else torch.ones_like(lp)
+    return (lp * m).sum(-1), m.sum(-1).clamp_min(1.0)
+
+
+def make_reference(model: nn.Module, mode: str, checkpoint: str | None, allow_pickle: bool) -> nn.Module | None:
+    """Referenz-Richtlinie für DPO & Co.: ``None`` = „LoRA-Adapter abschalten“ bzw. „vorab berechnet“, sonst eine
+    eingefrorene Kopie (optional mit Gewichten aus ``checkpoint``)."""
+    has_lora = any(getattr(m, "_ki_lora", False) for m in model.modules())
+    if mode == "auto":
+        mode = "adapter_off" if has_lora and not checkpoint else "copy"
+    if mode == "adapter_off" and not has_lora:
+        raise ConfigError("reference = 'adapter_off' braucht aktives LoRA (memory.lora.enabled = true).", "training.paradigm")
+    if mode in ("adapter_off", "precomputed"):
+        return None
+    ref = copy.deepcopy(model)
+    if checkpoint:
+        from ..core.safeio import safe_load
+
+        state = safe_load(checkpoint, "cpu", allow_pickle, "Referenz-Checkpoint")
+        ref.load_state_dict(state.get("model", state))
+    ref.requires_grad_(False)
+    return ref.eval()
+
+
 class DPO(Paradigm):
     """DPO: Batch mit ``chosen``/``rejected`` Token-Folgen ``[B, T]`` (+ optional ``*_mask`` für Antwort-Tokens)."""
 
+    reference: nn.Module | None = None
+
     def setup(self, trainer):
-        ref = copy.deepcopy(trainer.model)
-        if self.cfg.reference_checkpoint:
-            from ..core.safeio import safe_load
+        c = self.cfg
+        self.mode = c.reference
+        self.reference = make_reference(trainer.model, c.reference, c.reference_checkpoint, c.allow_pickle)
 
-            state = safe_load(self.cfg.reference_checkpoint, "cpu", self.cfg.allow_pickle, "Referenz-Checkpoint")
-            ref.load_state_dict(state.get("model", state))
-        ref.requires_grad_(False)
-        self.reference = ref.eval()
+    def _logp(self, model, seq, mask):
+        return sequence_logprob(model, seq, mask, getattr(self.cfg, "logprob_chunk", 0))[0]
 
-    @staticmethod
-    def _logp(model, seq, mask):
-        logits = main_output(model(seq[:, :-1])).float()
-        lp = torch.gather(F.log_softmax(logits, -1), 2, seq[:, 1:].unsqueeze(-1)).squeeze(-1)
-        m = mask[:, 1:].float() if mask is not None else torch.ones_like(lp)
-        return (lp * m).sum(-1)
+    def _ref_logp(self, trainer, seq, mask, precomputed=None):
+        """Log-Wahrscheinlichkeit unter der Referenz-Richtlinie (ohne Gradient, ohne Dropout)."""
+        if precomputed is not None:
+            return precomputed.to(trainer.device).float()
+        with torch.no_grad():
+            if self.reference is not None:
+                return self._logp(self.reference, seq, mask)
+            from ..memory.lora import lora_disabled
+
+            model, was = trainer.model, trainer.model.training
+            model.eval()
+            try:
+                with lora_disabled(model):
+                    return self._logp(model, seq, mask)
+            finally:
+                if was:
+                    trainer._train_mode()
 
     def compute(self, trainer, batch, train):
         c = self.cfg
@@ -1017,8 +1091,8 @@ class DPO(Paradigm):
         mc, mr = batch.get("chosen_mask"), batch.get("rejected_mask")
         with trainer.autocast():
             pc, pr = self._logp(trainer.model, ch, mc), self._logp(trainer.model, rj, mr)
-            with torch.no_grad():
-                rc, rr = self._logp(self.reference, ch, mc), self._logp(self.reference, rj, mr)
+            rc = self._ref_logp(trainer, ch, mc, batch.get("ref_chosen_logp"))
+            rr = self._ref_logp(trainer, rj, mr, batch.get("ref_rejected_logp"))
             delta = (pc - rc) - (pr - rr)
             if c.variant == "ipo":
                 loss = (delta - 1 / (2 * c.beta)).square().mean()
