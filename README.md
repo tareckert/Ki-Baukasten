@@ -1060,7 +1060,7 @@ ki_baukasten/
 │   └── editor/    KI-Editor im Browser: service (Dienstschicht), server (Token, Host-/CSRF-Schutz), static/ (UI)
 └── project.py     Project-Fassade
 examples/          32 ausführlich kommentierte Beispiele + Beispiel-Konfigurationsdatei
-tests/             ~580 Tests (pytest), CI per GitHub Actions (Python 3.10 und 3.12)
+tests/             ~890 Tests (pytest, inkl. Browser-Test mit Chromium), CI per GitHub Actions (Python 3.10 und 3.12)
 docs/              ARCHITEKTUR.md, MOEGLICHKEITEN.md (Katalog), PARAMETER_REFERENZ.md, ANFORDERUNGEN.md
                    (die letzten drei automatisch erzeugt)
 ```
@@ -1101,7 +1101,8 @@ Kommentare, Tooltips und Ausgaben deutsch**.
 
 ```bash
 pip install pytest
-pytest            # ~580 Tests, ca. 100–130 s auf CPU
+pytest            # ~890 Tests, ca. 6 Minuten auf einer 4-Kern-CPU
+pytest -m "not slow"   # ohne den Browser-Test (der braucht Node + Playwright + Chromium, sonst wird er übersprungen)
 ```
 
 Geprüft werden u. a.: jede Komponente jeder Registry, jedes Modell vorwärts/rückwärts, Kausalität aller Mixer und
@@ -1139,6 +1140,21 @@ nimmt Verschlechterungen zurück). Für diese Runde liefen außerdem: eine Mitsc
 über die ganze Testsuite, ein Wirkungstest (jede Trainings-/Speicher-Einstellung umgestellt, Training verglichen),
 alle Technik-Paare auf Überschreibungen und jede Komponente jeder Registry (Verlust, Optimierer, Planer, Schicht,
 Zusammenführung, Metrik, Callback im echten Training).
+Runde 7: Registry-Sicherheit (ein Alias verdeckt keine echte Komponente, der Autoload findet jeden Baustein), torch-freier
+Kern, Schema-Versionen mit Migrationen, Offline-Modus mit Netzwächter für die ganze Testsuite, atomares Speichern mit
+Prüfsummen und sicheres Laden; Modellkatalog (safetensors/GGUF lesen ohne zu laden), Ressourcenplan, Kompatibilitäts-
+Engine, Präzisionsrezepte; neue Optimierer, Verluste, Metriken und Mixer, Präferenzverfahren, Modell-Merging, Upcycling;
+GPTQ/AWQ/HQQ, ternäre und gemischte Quantisierung; Inferenz (Sampling, Paged-KV, Prefix-Cache, spekulatives Dekodieren =
+normales Greedy, OpenAI-API, Benchmark); Daten (Byte-BPE verlustfrei, Dubletten, Token-Cache, Packing mit
+Dokument-Masken, Memory-Map, Datenströme, Token-Budget, NEFTune, SpecAugment, Gruppen-Aufteilung, Kreuzvalidierung ohne
+Leck); Suche (TPE schlägt Zufall, CMA-ES, ASHA/Hyperband, NSGA-II mit Pareto-Front, Inselmodell, MAP-Elites,
+Journal-Wiederaufnahme auch nach einem Absturz, Mehrfach-Seeds mit Konfidenzintervall, Zeitlimit je Versuch, PBT behält
+Trainer und Optimierer-Zustand); Experiment-Datenbank, Ereignisbus, Ablauf-Wiederaufnahme, Daten-Fingerabdruck;
+rsLoRA/LoRA+/VeRA (exakt verschmelzbar) und benannte Adapter; gemeinsame Attention-Masken und MLA-Cache gleich der
+Neuberechnung, Exporte bleiben dynamisch. Der **KI-Editor** wird auf zwei Ebenen geprüft: Dienstschicht und HTTP-Server
+(Token, Host-/Origin-Schutz, Upload-Grenzen, jede Einstellung, Graph prüfen/speichern, Training als Auftrag mit
+Ereignisstrom, Vorhersage, Export) und ein Browser-Test in echtem Chromium (Drag-and-drop aus der Palette, Einfügen auf
+einer Verbindung, Verbinden, Rückgängig/Wiederholen, Training mit Live-Kurven, Handy-Breite).
 
 ---
 

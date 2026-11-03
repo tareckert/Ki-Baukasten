@@ -469,6 +469,48 @@ def test_editor_cli_command_is_registered():
     assert args.arbeitsordner == "arbeit" and args.port == 9999 and args.ohne_browser and args.host == "127.0.0.1"
 
 
+def test_editor_cli_command_serves_the_token_url(tmp_path):
+    """``python -m ki_baukasten editor`` startet wirklich, druckt die Adresse mit Token und antwortet auf /api/info."""
+    import os
+    import re
+    import socket
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    root = Path(__file__).resolve().parent.parent
+    proc = subprocess.Popen([sys.executable, "-m", "ki_baukasten", "editor", str(tmp_path / "arbeit"), "--port", str(port),
+                             "--ohne-browser"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            env={**os.environ, "PYTHONUNBUFFERED": "1"})      # sonst wartet readline() auf einen vollen Puffer
+    try:
+        url, seen, deadline = None, [], time.time() + 90
+        while time.time() < deadline and url is None:
+            line = proc.stdout.readline()
+            if not line:
+                break
+            seen.append(line)
+            match = re.search(r"http://127\.0\.0\.1:%d/\?token=([\w-]+)" % port, line)
+            url = match.group(0) if match else None
+        assert url, "keine Adresse ausgegeben:\n" + "".join(seen)
+        token = url.split("token=")[1]
+        client = Client(port, token)
+        info = client.get("/api/info")
+        assert info["version"] and info["projekt"] is None
+        assert client.raw("GET", "/api/info", auth=False)[0] in (401, 403)               # ohne Token kein Zugriff
+        assert (tmp_path / "arbeit" / "projekte").is_dir()
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        if proc.stdout:
+            proc.stdout.close()
+
+
 def test_setting_an_unchanged_value_leaves_no_history_entry():
     """Feld verlassen, ohne etwas zu ändern (Browser feuert trotzdem „change“) → Rückgängig bleibt sinnvoll."""
     from ki_baukasten import Project

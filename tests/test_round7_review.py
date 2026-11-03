@@ -231,12 +231,12 @@ def test_topk_distillation_matches_full_kl_at_full_k_and_drops_the_tail():
     torch.manual_seed(0)
     s, t = torch.randn(6, 40), torch.randn(6, 40)
     full = _kd_divergence(s, t, "kl", 2.0, None)
-    assert _kd_divergence(s, t, "kl", 2.0, None, topk=40) == pytest.approx(float(full), rel=1e-6)
+    assert float(_kd_divergence(s, t, "kl", 2.0, None, topk=40)) == pytest.approx(float(full), rel=1e-6)
     small = _kd_divergence(s, t, "kl", 2.0, None, topk=5)
     assert 0 < float(small) and abs(float(small) - float(full)) > 1e-6
     sharp = t * 6                                                               # fast one-hot: Top-5 enthält fast alle Masse
-    assert _kd_divergence(s, sharp, "kl", 1.0, None, topk=5) == pytest.approx(
-        float(_kd_divergence(s, sharp, "kl", 1.0, None)), rel=0.05)
+    assert float(_kd_divergence(s, sharp, "kl", 1.0, None, topk=5)) == pytest.approx(
+        float(_kd_divergence(s, sharp, "kl", 1.0, None)), rel=0.05)         # float(): approx kennt Tensoren nur mit NumPy
 
 
 @pytest.mark.parametrize("pad", ["rechts", "links"])

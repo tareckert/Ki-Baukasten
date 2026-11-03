@@ -280,11 +280,12 @@ def run_editor(workdir: str | Path = "editor_projekte", host: str = "127.0.0.1",
     """Startet den Editor und blockiert bis Strg+C."""
     server, service, token = create_editor(workdir, host, port, token)
     url = f"http://{host if host != '0.0.0.0' else '127.0.0.1'}:{server.server_address[1]}/?token={token}"
-    print("KI-Editor läuft – diese Adresse im Browser öffnen (enthält das Zugangs-Token):")
-    print(f"  {url}")
-    print(f"  Arbeitsordner: {service.workdir}   (beenden mit Strg+C)")
+    print("KI-Editor läuft – diese Adresse im Browser öffnen (enthält das Zugangs-Token):", flush=True)
+    print(f"  {url}", flush=True)
+    print(f"  Arbeitsordner: {service.workdir}   (beenden mit Strg+C)", flush=True)
     if host not in ("127.0.0.1", "localhost", "::1"):
-        print("  ⚠ Der Editor ist im Netzwerk erreichbar – nur in vertrauenswürdigen Netzen und niemals ins Internet stellen.")
+        print("  ⚠ Der Editor ist im Netzwerk erreichbar – nur in vertrauenswürdigen Netzen und niemals ins Internet stellen.",
+              flush=True)
     if open_browser:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
     try:
