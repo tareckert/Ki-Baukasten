@@ -122,3 +122,14 @@ def test_formula_errors_surface_when_setting():
     p.set("model.layer.activation", {"name": "formel", "expression": "x * sigmoid(k * x)"})   # k fehlt als Konstante
     with pytest.raises(ConfigError, match="Unbekannter Name 'k'"):
         p.build()
+
+
+def test_several_formula_metrics_keep_their_own_names():
+    p = Project.from_preset("tabellen_klassifikation", **LEISE, **{"training.metrics": [
+        {"name": "formel", "expression": "1 - mean(correct)", "label": "fehlerrate"},
+        {"name": "formel", "expression": "mean(entropy)", "label": "unsicherheit"}]})
+    p.train()
+    last = p.history[-1]
+    assert "val_fehlerrate" in last and "val_unsicherheit" in last and last["val_fehlerrate"] != last["val_unsicherheit"]
+    with pytest.raises(ConfigError):
+        p.set("training.metrics", [{"name": "formel", "label": "mit leerzeichen"}])

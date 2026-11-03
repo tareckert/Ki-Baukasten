@@ -66,11 +66,16 @@ class FormulaActivation(nn.Module):
         if "x" in learn:
             raise ConfigError("'x' ist die Eingabe und kann keine lernbare Konstante sein.")
         self.formula: Formula = compile_formula(a.expression, ["x", *learn])
-        shape = (int(a.per_neuron),) if a.per_neuron else ()
+        self.per_neuron = int(a.per_neuron) if a.per_neuron else 0
+        shape = (self.per_neuron,) if self.per_neuron else ()
         self.consts = nn.ParameterDict({k: nn.Parameter(torch.full(shape, v)) for k, v in learn.items()})
         self.text = a.expression
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.per_neuron and len(self.consts) and x.shape[-1] != self.per_neuron:
+            raise ConfigError(f"Formel-Aktivierung: per_neuron = {self.per_neuron}, die Schicht hat aber {x.shape[-1]} "
+                              "Neuronen. Gilt die Aktivierung für Schichten verschiedener Breite, per_neuron leer lassen "
+                              "(gemeinsame Konstanten) oder die Aktivierung je Schicht einstellen.")
         env = {"x": x, **{k: p.to(x.dtype) for k, p in self.consts.items()}}
         out = self.formula.evaluate(env)
         if not isinstance(out, torch.Tensor) or out.shape != x.shape:

@@ -228,6 +228,7 @@ class Trainer:
         self._pending: set[str] = set()
         self._split = 1                          # >1 nach Speichermangel: Batch wird in so viele Stücke geteilt
         self._first_step_done = False           # bis zum ersten gelungenen Schritt: Erstschritt-Diagnose
+        self._first_eval_done = False           # dasselbe für die erste Auswertung
         self._seen = [0, 0, time.time()]         # Beispiele, Tokens, Zeitpunkt seit der letzten Ausgabe
         self._loss_ema: float | None = None      # Spitzen-Schutz: gleitender Mittelwert des Verlusts
         self._guard_steps = 0
@@ -1250,8 +1251,17 @@ class Trainer:
                     break
                 batch = self._cast(to_device(batch, self.device))
                 n = _batch_size(batch)
-                with self.autocast():
-                    m = self.paradigm.validation_step(self, batch)
+                try:
+                    with self.autocast():
+                        m = self.paradigm.validation_step(self, batch)
+                except DIAGNOSE_TYPES as exc:
+                    # Wie beim ersten Trainingsschritt: die erste Auswertung scheitert an einer unpassenden
+                    # Zusammenstellung (z. B. andere Form der Validierungsdaten) → verständliche Meldung.
+                    if self._first_eval_done or isinstance(exc, KIBaukastenError) or is_oom(exc):
+                        raise
+                    raise CompositionError(first_step_diagnosis(self, batch, exc).replace(
+                        "Der erste Trainingsschritt", "Die erste Auswertung")) from exc
+                self._first_eval_done = True
                 tokens = m.pop("_weight", None) if isinstance(m, dict) else None
                 if tokens is not None:                # tokengewichtet: lange Beispiele zählen so viel wie ihre Tokens
                     n = tokens.float() if isinstance(tokens, torch.Tensor) else float(tokens)

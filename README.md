@@ -12,7 +12,7 @@ kombinieren, trainieren und speichern lassen – mit einer **Erklärung zu jeder
   fusionierter Optimierer, Grouped-Query-Attention ohne KV-Kopien, eine GPU-Synchronisation je Schritt
 - **Export ohne Ballast**: Trainings-Hüllen entfernt, EMA übernommen, LoRA exakt eingerechnet, BatchNorm gefaltet,
   ungenutzte Gewichte/Puffer entfernt, Ausgabe gegen das Original geprüft – jeder Schritt schaltbar
-- **Über 1.850 einzeln dokumentierte Einstellungen** (alle Parameter aller 325 Konfigurationsklassen) – jede mit
+- **Über 1.900 einzeln dokumentierte Einstellungen** (alle Parameter aller 338 Konfigurationsklassen) – jede mit
   Tooltip: *Was ist das? Warum/Nutzen? Wofür wichtig? Tipp* – und jede mit Schalter **An · Aus · Eigen**
 - **Anforderungs-Katalog & Perfektions-Check**: 56 Anforderungen, die eine KI je nach Anwendung (Tabellen, Bilder,
   Segmentierung, Sprache, Generierung, Zeitreihen, Audio, RL, Entscheidungen über Menschen …) und Phase (Daten →
@@ -22,19 +22,19 @@ kombinieren, trainieren und speichern lassen – mit einer **Erklärung zu jeder
 - **Übersichtlich in drei Ebenen**: **Ziel-Assistent** (Zweck und Prioritäten angeben → passende Modelle werden
   empfohlen, unpassende abgeraten), **Techniken-Katalog** (134 Verfahren aus Community, Forschung und Industrie in
   14 Kategorien, je mit einem Häkchen an/aus) und **Einstellungen** (jede einzeln, mit Ansichtsfilter)
-- **443 austauschbare Komponenten** in 27 Registries (Aktivierungen, Normen, Attention-Kernel, Mixer, FFN/MoE/KAN,
+- **455 austauschbare Komponenten** in 27 Registries (Aktivierungen, Normen, Attention-Kernel, Mixer, FFN/MoE/KAN,
   Modelle, Optimierer, Zeitpläne, Verluste, **Metriken**, Belohnungen, Tensor- und Modul-Operationen, Kompressions-
   Schritte …) – alle per Name überall einsetzbar; Gesamtübersicht in [`docs/MOEGLICHKEITEN.md`](docs/MOEGLICHKEITEN.md)
 - **20 Modelle** (inkl. **U-Net** und **Import fremder Modelle**), beliebig kombinierbar und verschachtelbar
 - **16 Trainings-Paradigmen** inkl. Reinforcement Learning mit frei kombinierbaren Belohnungen und gradientenfreien
   **Evolution Strategies**
-- **37 Vorlagen** für 12 Anwendungsgebiete – sofort lauffähig ohne Downloads; **32 kommentierte Beispiele**
+- **37 Vorlagen** für 12 Anwendungsgebiete – sofort lauffähig ohne Downloads; **33 kommentierte Beispiele**
 - **Eigene Daten ohne Code**: CSV mit Kategorien, fehlenden Werten und Skalierung (leckfrei nur auf Trainingszeilen
   gelernt), Texte mit Labels (Tokenizer Zeichen/Wort/**BPE**), Bildordner, Segmentierungs-Masken, **Audio (WAV →
   Log-Mel-Spektrogramm)**, Frage-Antwort-Paare fürs **Instruction-Tuning**; Aufteilung zufällig/**stratifiziert**/
   **zeitlich** und zurückgehaltene **Testmenge**; **Datenprüfung** (Lecks, Duplikate, Klassen, NaN, Skalen) und
   **Drift-Bericht** (PSI, KS, Vorhersage-Drift)
-- **Ehrlich messen**: 42 Metriken (F1, AUROC, Kalibrierungsfehler, MCC, RMSE, R², Perplexität, BLEU, IoU, Dice …)
+- **Ehrlich messen**: 43 Metriken (F1, AUROC, Kalibrierungsfehler, MCC, RMSE, R², Perplexität, BLEU, IoU, Dice …)
   automatisch je Aufgabe über alle Beispiele, Early Stopping/Suche auf jeder Metrik (Richtung automatisch),
   Klassengewichte, Vergleich mit einer **Basis**, **Fehleranalyse** (Konfusionsmatrix, sicherste Fehler)
 - **Vertrauen**: Temperature Scaling, optimale Schwelle, **Enthaltung** („unsicher“), **Conformal Prediction**
@@ -43,6 +43,7 @@ kombinieren, trainieren und speichern lassen – mit einer **Erklärung zu jeder
   Active Learning und Pseudo-Labeling
 - **Einsatz**: Modellkarte und Umgebungsdaten beim Speichern, Vorverarbeitung wird mitgespeichert (laden und Rohdaten
   vorhersagen ohne die Trainingsdaten), **HTTP-Dienst** aus der Standardbibliothek, Fortsetzen vom Checkpoint
+- **Bis zum einzelnen Neuron und ohne Code**: Eingriffe je Neuron/Kanal (ausschalten, eigene Aktivierung, Gradient stoppen, Lernrate je Gewicht) und **Formel-Bausteine** für Aktivierungen, Verluste, Zeitpläne, Metriken, Initialisierungen – neue Bausteine ohne eine Zeile Python, auch als **Erweiterungspaket** (Plugins)
 - **Jede Schicht darf anders sein** (schichtweise Overrides mit **Übernahme** von anderen Schichten), **jedes gebaute
   Modul** (Modul-Chirurgie) und **jeder Tensor-Ausschnitt** (Tensor-Chirurgie) ist einzeln steuerbar – jeweils mit
   Geltungsbereich **für alle / nur bestimmte / nur genau einen / alle außer**
@@ -1039,7 +1040,7 @@ p.set("model.layer.activation", {"name": "formel", "expression": "x * sigmoid(a 
 p.set("training.losses", [{"name": "formel", "expression": "-(1 - prob) ** 2 * logp"}])          # Focal Loss
 p.set("training.scheduler", {"name": "formel",
                              "expression": "min(1, (step + 1) / warmup) * 0.5 * (1 + cos(pi * progress))"})
-p.set("training.metrics", ["accuracy", {"name": "formel", "expression": "1 - mean(correct)"}])  # Fehlerrate
+p.set("training.metrics", ["accuracy", {"name": "formel", "expression": "1 - mean(correct)", "label": "fehlerrate"}])
 ```
 
 | Registry | Variablen |
@@ -1116,8 +1117,8 @@ ki_baukasten/
 │                  docs (Referenz + Möglichkeiten-Katalog), serve (HTTP-Dienst), openai_api (OpenAI-kompatibel)
 │   └── editor/    KI-Editor im Browser: service (Dienstschicht), server (Token, Host-/CSRF-Schutz), static/ (UI)
 └── project.py     Project-Fassade
-examples/          32 ausführlich kommentierte Beispiele + Beispiel-Konfigurationsdatei
-tests/             ~890 Tests (pytest, inkl. Browser-Test mit Chromium), CI per GitHub Actions (Python 3.10 und 3.12)
+examples/          33 ausführlich kommentierte Beispiele + Beispiel-Konfigurationsdatei
+tests/             ~940 Tests (pytest, inkl. Browser-Test mit Chromium), CI per GitHub Actions (Python 3.10 und 3.12)
 docs/              ARCHITEKTUR.md, MOEGLICHKEITEN.md (Katalog), PARAMETER_REFERENZ.md, ANFORDERUNGEN.md
                    (die letzten drei automatisch erzeugt)
 ```
@@ -1148,6 +1149,7 @@ docs/              ARCHITEKTUR.md, MOEGLICHKEITEN.md (Katalog), PARAMETER_REFERE
 | `30_suche_experimente_adapter.py` | TPE-Suche mit Journal (Wiederaufnahme ohne Neuberechnung), Ereignisse, SQLite-Experimentverwaltung, LoRA-Varianten, benannte Adapter |
 | `31_daten_fuer_sprachmodelle.py` | Byte-BPE (verlustfrei), Dubletten, Packing mit Dokument-Masken, Token-Budget, NEFTune |
 | `32_editor_per_skript.py` | KI-Editor im Browser starten – oder dieselbe Sitzung per Skript über die HTTP-Schnittstelle (Graph bearbeiten, trainieren, vorhersagen) |
+| `33_neuronen_formeln_erweiterungen.py` | Formel-Aktivierung (je Neuron lernbar), Formel-Verlust/-Zeitplan/-Metrik, Neuronen ausschalten, Lernrate 0 für ein Neuron, Erstschritt-Diagnose, Erweiterungen |
 
 Konvention: **Code-Bezeichner englisch** (wie in PyTorch und Fachliteratur), **alle Erklärungen,
 Kommentare, Tooltips und Ausgaben deutsch**.
@@ -1158,7 +1160,7 @@ Kommentare, Tooltips und Ausgaben deutsch**.
 
 ```bash
 pip install pytest
-pytest            # ~890 Tests, ca. 6 Minuten auf einer 4-Kern-CPU
+pytest            # ~940 Tests, ca. 6 Minuten auf einer 4-Kern-CPU
 pytest -m "not slow"   # ohne den Browser-Test (der braucht Node + Playwright + Chromium, sonst wird er übersprungen)
 ```
 
@@ -1212,6 +1214,16 @@ Neuberechnung, Exporte bleiben dynamisch. Der **KI-Editor** wird auf zwei Ebenen
 (Token, Host-/Origin-Schutz, Upload-Grenzen, jede Einstellung, Graph prüfen/speichern, Training als Auftrag mit
 Ereignisstrom, Vorhersage, Export) und ein Browser-Test in echtem Chromium (Drag-and-drop aus der Palette, Einfügen auf
 einer Verbindung, Verbinden, Rückgängig/Wiederholen, Training mit Live-Kurven, Handy-Breite).
+Runde 8: Tensor-Regeln je Ausschnitt exakt (`lr_scale`/`weight_decay` mit SGD und Adam gegen die Referenz,
+festgehaltenes Neuron bleibt über mehrere Schritte gleich, Teil-Auftauen), float32-Hauptgewichte bekommen
+Beschränkungen und Rücksprung ab, Neuron-Operationen (Ablation auch als Mittelwert und für Conv-Kanäle, Gradient je
+Neuron, Aktivierung je Neuron, klare Meldungen bei falscher Auswahl), Formel-Bausteine (Angriffe wie `__import__`,
+Attribute, Indizes werden abgelehnt; Formel-Verluste gleich Kreuzentropie/Focal/MSE, Zeitplan, Metrik,
+Initialisierung, Zusammenführung; Projekt mit Formel-Teilen trainiert, speichert, lädt mit gleicher Ausgabe und
+exportiert), Erweiterungen (nur freigegebene Entry Points, Module nur ausdrücklich, Laden eines Projekts mit
+Erweiterungs-Baustein), parallele Editor-Anfragen, Struktur der Fassade (keine doppelten Methoden, alles dokumentiert).
+Dazu lief ein **Einstellungs-Fuzzer** außerhalb der Suite: jede Einstellung von neun Vorlagen einzeln umgestellt und
+trainiert (≈ 6.500 Läufe); die gefundenen Fehler sind behoben bzw. durch klare Meldungen ersetzt.
 
 ---
 

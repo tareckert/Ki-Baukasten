@@ -1,6 +1,6 @@
 # KI-Baukasten – alle Möglichkeiten
 
-Automatisch erzeugt (`python -m ki_baukasten moeglichkeiten -o docs/MOEGLICHKEITEN.md`). 443 Komponenten in 27 Registries – jede überall per Name einsetzbar. Einzelheiten zu jeder Einstellung: [PARAMETER_REFERENZ.md](PARAMETER_REFERENZ.md), innerer Aufbau: [ARCHITEKTUR.md](ARCHITEKTUR.md).
+Automatisch erzeugt (`python -m ki_baukasten moeglichkeiten -o docs/MOEGLICHKEITEN.md`). 455 Komponenten in 27 Registries – jede überall per Name einsetzbar. Einzelheiten zu jeder Einstellung: [PARAMETER_REFERENZ.md](PARAMETER_REFERENZ.md), innerer Aufbau: [ARCHITEKTUR.md](ARCHITEKTUR.md).
 
 ## Bedienung in drei Ebenen
 
@@ -467,30 +467,30 @@ Verstehen, was die KI tut.
 
 ## Bausteine (Registries)
 
-- **Aktivierungsfunktionen** (`activation`, 33): `relu`, `leaky_relu`, `prelu`, `rrelu`, `elu`, `celu`, `selu`, `gelu`, `quick_gelu`, `silu`, `swish`, `mish`, `tanh`, `sigmoid`, `softplus`, `softsign`, `hardtanh`, `relu6`, `hardswish`, `hardsigmoid`, `logsigmoid`, `tanhshrink`, `softshrink`, `hardshrink`, `threshold`, `identity`, `squared_relu`, `star_relu`, `sine`, `snake`, `gaussian`, `softcap`, `polynomial`
+- **Aktivierungsfunktionen** (`activation`, 34): `relu`, `leaky_relu`, `prelu`, `rrelu`, `elu`, `celu`, `selu`, `gelu`, `quick_gelu`, `silu`, `swish`, `mish`, `tanh`, `sigmoid`, `softplus`, `softsign`, `hardtanh`, `relu6`, `hardswish`, `hardsigmoid`, `logsigmoid`, `tanhshrink`, `softshrink`, `hardshrink`, `threshold`, `identity`, `squared_relu`, `star_relu`, `sine`, `snake`, `gaussian`, `softcap`, `polynomial`, `formel`
 - **Normalisierungen** (`normalization`, 9): `layernorm`, `rmsnorm`, `batchnorm`, `groupnorm`, `instancenorm`, `scalenorm`, `l2norm`, `dyt`, `identity`
 - **Attention-Kernel** (`attention_kernel`, 5): `softmax`, `sigmoid`, `relu`, `cosine`, `linear`
 - **Feed-Forward-Netze** (`feedforward`, 5): `mlp`, `glu`, `moe`, `kan`, `none`
-- **Initialisierer** (`initializer`, 20): `keep`, `zeros`, `ones`, `constant`, `normal`, `uniform`, `trunc_normal`, `xavier_uniform`, `xavier_normal`, `kaiming_uniform`, `kaiming_normal`, `lecun_normal`, `lecun_uniform`, `orthogonal`, `eye`, `dirac`, `sparse`, `small_init`, `scaled_normal`, `siren`
+- **Initialisierer** (`initializer`, 21): `keep`, `zeros`, `ones`, `constant`, `normal`, `uniform`, `trunc_normal`, `xavier_uniform`, `xavier_normal`, `kaiming_uniform`, `kaiming_normal`, `lecun_normal`, `lecun_uniform`, `orthogonal`, `eye`, `dirac`, `sparse`, `small_init`, `scaled_normal`, `siren`, `formel`
 - **Schichten** (`layer`, 28): `linear`, `conv`, `conv_transpose`, `depthwise_separable_conv`, `pool`, `adaptive_pool`, `global_pool`, `flatten`, `reshape`, `permute`, `dropout`, `normalization`, `activation`, `embedding`, `lstm`, `gru`, `rnn`, `self_attention`, `squeeze_excitation`, `upsample`, `pixel_shuffle`, `gaussian_noise`, `scale`, `function`, `positional_encoding`, `identity`, `mlp`, `transformer_block`
-- **Zusammenführungen** (`merge`, 9): `concat`, `add`, `mul`, `mean`, `max`, `stack`, `weighted_sum`, `gated`, `first`
-- **Tensor-Funktionen** (`function`, 18): `identity`, `softmax`, `log_softmax`, `l2_normalize`, `mean`, `sum`, `max`, `last`, `first`, `transpose`, `abs`, `square`, `exp`, `log1p`, `clamp`, `scale`, `detach`, `sign_ste`
+- **Zusammenführungen** (`merge`, 10): `concat`, `add`, `mul`, `mean`, `max`, `stack`, `weighted_sum`, `gated`, `first`, `formel`
+- **Tensor-Funktionen** (`function`, 19): `identity`, `softmax`, `log_softmax`, `l2_normalize`, `mean`, `sum`, `max`, `last`, `first`, `transpose`, `abs`, `square`, `exp`, `log1p`, `clamp`, `scale`, `detach`, `sign_ste`, `formel`
 - **Sequenz-Mixer** (`sequence_mixer`, 9): `attention`, `ssm`, `rnn`, `conv`, `fourier`, `none`, `diff_attention`, `retention`, `hyena`
 - **Positionskodierungen** (`positional`, 7): `none`, `sinusoidal`, `learned`, `rope`, `alibi`, `relative_bias`, `combined`
 - **Modelle** (`model`, 20): `autoencoder`, `cnn`, `ensemble`, `pipeline`, `fusion`, `mixture_of_models`, `multitask`, `extern`, `mlp`, `gan`, `diffusion`, `gnn`, `graph`, `actor_critic`, `q_network`, `rnn`, `transformer`, `ssm`, `hybrid`, `unet`
 - **Callbacks** (`callback`, 9): `early_stopping`, `checkpoint`, `csv_logger`, `jsonl_logger`, `gradient_monitor`, `time_limit`, `swa`, `lisa`, `gradual_unfreeze`
-- **Verlustfunktionen** (`loss`, 26): `cross_entropy`, `bce`, `mse`, `l1`, `huber`, `smooth_l1`, `log_cosh`, `quantile`, `gaussian_nll`, `poisson_nll`, `focal`, `dice`, `kl_div`, `cosine`, `info_nce`, `hinge`, `nll`, `triplet`, `supcon`, `ctc`, `tversky`, `asymmetric`, `poly1`, `logit_adjusted`, `ordinal_emd`, `laplace_nll`
-- **Metriken** (`metric`, 42): `accuracy`, `top_k_accuracy`, `precision`, `recall`, `f1`, `balanced_accuracy`, `mcc`, `auroc`, `log_loss`, `ece`, `brier`, `mae`, `mse`, `rmse`, `r2`, `mape`, `smape`, `max_error`, `perplexity`, `token_accuracy`, `exact_match`, `bleu`, `iou`, `dice`, `multilabel_accuracy`, `subset_accuracy`, `multilabel_f1`, `cohen_kappa`, `quadratic_kappa`, `auprc`, `mrr`, `ndcg`, `wer`, `cer`, `rouge_1`, `rouge_2`, `rouge_l`, `pearson`, `spearman`, `median_ae`, `explained_variance`, `rmsle`
+- **Verlustfunktionen** (`loss`, 27): `cross_entropy`, `bce`, `mse`, `l1`, `huber`, `smooth_l1`, `log_cosh`, `quantile`, `gaussian_nll`, `poisson_nll`, `focal`, `dice`, `kl_div`, `cosine`, `info_nce`, `hinge`, `nll`, `triplet`, `supcon`, `ctc`, `tversky`, `asymmetric`, `poly1`, `logit_adjusted`, `ordinal_emd`, `laplace_nll`, `formel`
+- **Metriken** (`metric`, 43): `accuracy`, `top_k_accuracy`, `precision`, `recall`, `f1`, `balanced_accuracy`, `mcc`, `auroc`, `log_loss`, `ece`, `brier`, `mae`, `mse`, `rmse`, `r2`, `mape`, `smape`, `max_error`, `perplexity`, `token_accuracy`, `exact_match`, `bleu`, `iou`, `dice`, `multilabel_accuracy`, `subset_accuracy`, `multilabel_f1`, `cohen_kappa`, `quadratic_kappa`, `auprc`, `mrr`, `ndcg`, `wer`, `cer`, `rouge_1`, `rouge_2`, `rouge_l`, `pearson`, `spearman`, `median_ae`, `explained_variance`, `rmsle`, `formel`
 - **Optimierer** (`optimizer`, 22): `sgd`, `adam`, `adamw`, `nadam`, `radam`, `adamax`, `adagrad`, `adadelta`, `rmsprop`, `adafactor`, `lion`, `adamw8bit`, `muon`, `prodigy`, `schedulefree`, `lamb`, `lars`, `adan`, `adabelief`, `ademamix`, `signum`, `galore`
 - **Trainings-Paradigmen** (`paradigm`, 16): `supervised`, `causal_lm`, `masked_lm`, `seq2seq`, `autoencoder`, `contrastive`, `distillation`, `gan`, `diffusion`, `preference`, `dpo`, `evolution_strategies`, `orpo`, `simpo`, `kto`, `reinforcement`
-- **Lernraten-Zeitpläne** (`scheduler`, 12): `constant`, `linear`, `warmup_cosine`, `cosine_restarts`, `polynomial`, `exponential`, `step`, `inverse_sqrt`, `one_cycle`, `wsd`, `cyclic`, `plateau`
+- **Lernraten-Zeitpläne** (`scheduler`, 13): `constant`, `linear`, `warmup_cosine`, `cosine_restarts`, `polynomial`, `exponential`, `step`, `inverse_sqrt`, `one_cycle`, `wsd`, `cyclic`, `plateau`, `formel`
 - **Logger-Ziele** (`log_backend`, 10): `console`, `datei`, `jsonl`, `csv`, `python`, `tensorboard`, `wandb`, `sqlite`, `events`, `mlflow`
 - **RL-Umgebungen** (`environment`, 5): `gridworld`, `cartpole`, `pendulum`, `bandit`, `gymnasium`
 - **Belohnungsterme** (`reward`, 10): `env`, `constant`, `action_penalty`, `action_change`, `info`, `potential`, `event`, `terminal`, `rnd`, `count`
 - **RL-Algorithmen** (`rl_algorithm`, 4): `ppo`, `a2c`, `reinforce`, `dqn`
-- **Modul-Operationen** (`module_op`, 25): `freeze`, `unfreeze`, `replace_activation`, `replace_norm`, `identity`, `set_attr`, `dtype`, `quantize`, `lora`, `spectral_norm`, `weight_norm`, `checkpoint`, `init`, `reset`, `copy_from`, `scale_output`, `output_noise`, `clamp_output`, `stop_gradient`, `record`, `resize_linear`, `resize_norm`, `resize_attention`, `factorize`, `drop_items`
+- **Modul-Operationen** (`module_op`, 29): `freeze`, `unfreeze`, `replace_activation`, `replace_norm`, `identity`, `set_attr`, `dtype`, `quantize`, `lora`, `spectral_norm`, `weight_norm`, `checkpoint`, `init`, `reset`, `copy_from`, `scale_output`, `add_output`, `output_noise`, `output_dropout`, `clamp_output`, `stop_gradient`, `ablate`, `neuron_activation`, `record`, `resize_linear`, `resize_norm`, `resize_attention`, `factorize`, `drop_items`
 - **Tensor-Operationen** (`tensor_op`, 22): `freeze`, `unfreeze`, `init`, `scale`, `add`, `set`, `noise`, `clamp`, `prune`, `low_rank`, `orthogonalize`, `load`, `custom`, `copy`, `tie`, `lr_scale`, `weight_decay`, `grad_scale`, `grad_clip`, `grad_noise`, `grad_mask`, `constraint`
-- **Tensor-Funktionen (Chirurgie)** (`tensor_function`, 6): `identity`, `abs`, `sign`, `normalize_rows`, `flip`, `shuffle`
+- **Tensor-Funktionen (Chirurgie)** (`tensor_function`, 7): `identity`, `abs`, `sign`, `normalize_rows`, `flip`, `shuffle`, `formel`
 - **Kompressions-Schritte** (`compress_step`, 12): `prune_ffn`, `prune_heads`, `drop_layers`, `prune_mlp`, `low_rank`, `sparsify`, `heal`, `finetune`, `quantize`, `quantize_mixed`, `dtype`, `merge_lora`
 - **Datensätze** (`dataset`, 22): `multimodal`, `classification`, `regression`, `sequence_classification`, `text`, `packed_text`, `memmap_tokens`, `seq2seq_toy`, `time_series`, `shapes`, `graphs`, `distribution_2d`, `preferences`, `anomaly`, `csv`, `text_classification`, `image_folder`, `segmentation`, `audio`, `instructions`, `tensor_file`, `none`
 - **Vorlagen (Presets)** (`preset`, 37): `sprachmodell_mini`, `sprachmodell_moe`, `sprachmodell_mamba`, `sprachmodell_hybrid`, `sprachmodell_speichersparend`, `sprachmodell_qlora`, `sprachmodell_ram_streaming`, `sprachmodell_sft`, `text_klassifikation`, `bert_vortraining`, `uebersetzung_seq2seq`, `bildklassifikation_cnn`, `bildklassifikation_vit`, `bildklassifikation_mobil`, `segmentierung_unet`, `audio_klassifikation`, `vae_bilder`, `zeitreihen_lstm`, `zeitreihen_transformer`, `sequenz_gedaechtnis_rnn`, `tabellen_klassifikation`, `tabellen_regression`, `gan_2d`, `diffusion_2d`, `graph_klassifikation`, `anomalie_autoencoder`, `reward_modell`, `rl_cartpole_ppo`, `rl_cartpole_dqn`, `rl_gitterwelt_belohnungen`, `rl_pendel_kontinuierlich`, `ensemble_tabellen`, `multimodal_fusion`, `mixture_of_models`, `freies_netz`, `kontrastiv_vortraining`, `forschung_experimentell`
@@ -550,6 +550,7 @@ Verstehen, was die KI tut.
 | `upcycling` | dichtes Modell in Mixture-of-Experts verwandeln |
 | `doku` | Parameter-Referenz exportieren |
 | `gui` | grafische Oberfläche (Fenster, tkinter) |
+| `plugins` | Erweiterungen (Entry Points) anzeigen und laden |
 | `editor` | KI-Editor im Browser: Drag-and-drop-Netz, alle Einstellungen, Live-Training |
 
 Grafische Oberfläche: `python -m ki_baukasten gui` – Menü (Datei · Assistent · Einstellungen · Techniken · Ausführen · Analyse · Qualität · Einsatz · Hilfe; „Datei → Automatisch aus Daten…“), Ziel-Assistent, Techniken-Fenster mit Reitern, Perfektions-Check, Datenprüfung, Test, Basis, Fehleranalyse, Kalibrierung, Modellkarte, HTTP-Dienst, Einstellungsbaum mit Tooltips und An/Aus/Eigen-Schaltern je Einstellung, Ansichtsfilter, Probelauf & Gewichte, Reduzieren/Export mit Notfall-Ausführung, Modell importieren, Rückgängig/Wiederholen.

@@ -153,6 +153,10 @@ SCHEDULERS.register("formel", _formula_scheduler, config=FormulaSchedulerConfig,
 class FormulaMetricConfig(FormulaLossConfig):
     __title__ = "Formel-Metrik"
     __omit__ = ("weight", "output_key", "reduction")
+    label = Param("formel", validator=lambda v: None if str(v).isidentifier() else "Name: nur Buchstaben, Ziffern, _",
+                  tooltip=T("Name der Kennzahl in Protokollen und Kurven (z. B. 'fehlerrate' → val_fehlerrate).",
+                            "Mehrere Formel-Metriken nebeneinander, ohne dass sie sich überschreiben.",
+                            "kurz und sprechend."))
     expression = Param("mean(abs(error))", validator=formula_validator(sorted(set(_REG_VARS + _CLS_VARS))), tooltip=T(
         "Kennzahl als Formel (Elemente werden gemittelt). Variablen wie beim Formel-Verlust.",
         "Eigene Kennzahlen für Auswertung, Early Stopping und Suche – kleiner gilt als besser.",

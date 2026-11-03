@@ -33,7 +33,7 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
-from ..core import BaseConfig, Level, Param, T, create_registry
+from ..core import BaseConfig, ConfigError, Level, Param, T, create_registry
 
 LOSSES = create_registry(
     "loss",
@@ -178,9 +178,16 @@ class BCE(nn.Module):
 
 
 def _match(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    """Formt Regressionsziele passend zur Vorhersage (z. B. [B] → [B, 1])."""
+    """Formt Regressionsziele passend zur Vorhersage (z. B. [B] → [B, 1]).
+
+    Passen die Anzahlen nicht, wird **nicht** stillschweigend aufgespannt (Broadcasting): ``[32, 32]`` gegen ``[32]``
+    ergäbe einen sinnlosen Verlust ohne Fehler (z. B. ``pooling = 'none'`` liefert eine Vorhersage je Zeitschritt)."""
     target = target.to(pred.dtype)
-    if target.shape != pred.shape and target.numel() == pred.numel():
+    if target.shape != pred.shape:
+        if target.numel() != pred.numel():
+            raise ConfigError(f"Vorhersage {list(pred.shape)} und Ziel {list(target.shape)} passen nicht zusammen – "
+                              "Ausgabegröße bzw. Pooling des Modells prüfen (z. B. liefert pooling = 'none' eine "
+                              "Vorhersage je Zeitschritt, das Ziel ist aber ein Wert je Beispiel).")
         target = target.reshape(pred.shape)
     return target
 

@@ -1,0 +1,99 @@
+"""Runde 8 – Regressionstests für die Fallstricke, die der Einstellungs-Fuzzer gefunden hat.
+
+Jeder Test entspricht einer Einstellung, die vorher mit einer kryptischen PyTorch-Meldung abstürzte, NaN erzeugte oder
+stillschweigend Falsches rechnete."""
+
+import math
+
+import pytest
+import torch
+
+from ki_baukasten import ConfigError, Project
+from ki_baukasten.core import CompositionError
+from ki_baukasten.core.registry import registry
+from ki_baukasten.models import build_model
+
+LEISE = {"training.callbacks": [], "training.verbose": False, "deployment.show_after_training": False,
+         "training.logging.backends": [], "training.max_steps": 2, "training.epochs": 1}
+
+
+def _train(preset, **over):
+    p = Project.from_preset(preset, **LEISE)
+    for k, v in over.items():
+        p.set(k, v)
+    return p, p.train()
+
+
+def test_elementwise_loss_refuses_silent_broadcasting():
+    mse = registry("loss").build("mse")
+    with pytest.raises(ConfigError, match="passen nicht zusammen"):
+        mse(torch.randn(32, 32), torch.randn(32))                 # vorher: sinnloser Verlust ohne Fehler
+    assert torch.isfinite(mse(torch.randn(8, 1), torch.randn(8)))  # [B, 1] gegen [B] bleibt erlaubt
+    with pytest.raises(ConfigError, match="pooling"):
+        _train("zeitreihen_lstm", **{"model.pooling": "none"})
+
+
+@pytest.mark.parametrize("over", [{"model.discriminator_model": "mlp"}, {"model.generator_model": "mlp"},
+                                  {"memory.param_dtype": "bfloat16"}, {"memory.param_dtype": "float64"}])
+def test_gan_custom_submodels_and_pure_16bit(over):
+    _, hist = _train("gan_2d", **over)
+    assert hist
+
+
+@pytest.mark.parametrize("dtype", ["bfloat16", "float16"])
+def test_diffusion_pure_16bit(dtype):
+    _, hist = _train("diffusion_2d", **{"memory.param_dtype": dtype})
+    assert hist
+
+
+@pytest.mark.parametrize("kernel", [2, 4, 6])
+def test_cnn_even_kernel_sizes(kernel):
+    m = build_model({"name": "cnn", "args": {"in_channels": 3, "output_dim": 2, "stages": [
+        {"channels": 8, "kernel_size": kernel, "block_type": "residual", "stride": 2, "num_blocks": 2}]}})
+    assert m(torch.randn(2, 3, 17, 16)).shape == (2, 2)
+
+
+def test_drop_path_one_does_not_produce_nan():
+    _, hist = _train("sprachmodell_mini", **{"model.block.drop_path": 1.0})
+    assert all(math.isfinite(r["loss"]) for r in hist if "loss" in r)
+
+
+def test_fusion_with_single_tensor_and_merge_shapes_are_explained():
+    with pytest.raises(ConfigError, match="Modalitäten"):
+        _train("bildklassifikation_cnn", model="fusion")
+    with pytest.raises(ConfigError, match="gleicher Form"):
+        registry("merge").build("gated", [(64,), (65,)])
+
+
+def test_free_graph_follows_the_data():
+    p, hist = _train("freies_netz", **{"data.n_features": 5, "data.n_classes": 6})
+    assert hist and p.config.model.args.inputs[0].shape == [5]
+    assert any("out_features 3 → 6" in n for n in p.notes)
+
+
+def test_first_step_failure_is_explained():
+    with pytest.raises(CompositionError) as info:
+        _train("tabellen_klassifikation", **{"training.paradigm": "masked_lm"})
+    text = str(info.value)
+    assert "Modell: MLP" in text and "Paradigma: masked_lm" in text and "inputs:" in text
+    assert isinstance(info.value, ValueError) and info.value.__cause__ is not None   # Original bleibt erhalten
+
+
+def test_training_restores_global_numerics():
+    before = (torch.are_deterministic_algorithms_enabled(), torch.get_float32_matmul_precision())
+    _train("tabellen_klassifikation", **{"training.deterministic": True, "memory.matmul_precision": "medium"})
+    assert (torch.are_deterministic_algorithms_enabled(), torch.get_float32_matmul_precision()) == before
+
+
+def test_auto_calibration_is_skipped_for_seq2seq():
+    p, hist = _train("uebersetzung_seq2seq", **{"inference.auto_calibrate": True})
+    assert hist and any("Kalibrierung übersprungen" in n for n in p.notes)
+
+
+def test_wrong_error_types_are_now_config_errors():
+    with pytest.raises(ConfigError, match="max_tokens_per_batch"):
+        _train("tabellen_klassifikation", **{"training.max_tokens_per_batch": 1})
+    with pytest.raises(ConfigError, match="groups"):
+        _train("tabellen_klassifikation", **{"training.validation_strategy": "gruppe"})
+    with pytest.raises(ConfigError, match="num_heads"):
+        _train("sprachmodell_mini", **{"model.d_model": 65})
