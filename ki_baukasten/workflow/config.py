@@ -6,7 +6,7 @@ Der **Ablauf** eines Projekts: was ``Project.run()`` nacheinander ausführt – 
 
 ::
 
-    Suche (Zufall · Gitter · Evolution · Partikelschwarm · PBT)
+    Suche (Zufall · Gitter · Evolution · Partikelschwarm · PBT · TPE · CMA-ES · ASHA/Hyperband · NSGA-II · Inseln · MAP-Elites)
       → Training  (normal · föderiert · Model Soup aus mehreren Läufen)
       → Kreuzvalidierung (optional)
       → Kompression (optional) → Export (optional)
@@ -32,10 +32,18 @@ class SearchConfig(BaseConfig):
         "evolution": "genetischer Algorithmus (Selektion, Kreuzung, Mutation)",
         "pso": "Partikelschwarm-Optimierung (Schwarmintelligenz)",
         "pbt": "Population Based Training (DeepMind): Population trainiert parallel, schlechte kopieren gute",
+        "tpe": "TPE (Bayes-artig): lernt, wo gute und schlechte Einstellungen liegen, und probiert dort, wo Gutes wahrscheinlich ist",
+        "cmaes": "CMA-ES: passt eine Normalverteilung an die besten Punkte an (stark bei Zahlen-Räumen)",
+        "asha": "Successive Halving / ASHA: viele Kandidaten kurz anspielen, nur die besten bekommen mehr Schritte",
+        "hyperband": "Hyperband: mehrere Successive-Halving-Läufe unterschiedlicher Aggressivität",
+        "nsga2": "NSGA-II (mehrere Ziele, z. B. Verlust und Größe): Ergebnis ist eine Pareto-Front",
+        "island": "Inselmodell: getrennte Populationen tauschen ihre Besten aus (mehr Vielfalt)",
+        "map_elites": "MAP-Elites: Raster über zwei Einstellungen, jede Zelle behält ihren besten Versuch",
     }, tooltip=T(
-        "Suchverfahren.", "Zufall ist überraschend stark; Evolution/PSO nutzen Erfahrungen früherer Versuche; PBT "
-        "passt Hyperparameter während des Trainings an.",
-        "Kleines Budget: random. Mittleres: evolution/pso. Lange Läufe: pbt."))
+        "Suchverfahren.", "Zufall ist überraschend stark; TPE und CMA-ES nutzen frühere Versuche gezielt; asha/hyperband "
+        "sparen Rechenzeit durch frühes Aussortieren; PBT passt Hyperparameter während des Trainings an; nsga2 "
+        "optimiert mehrere Ziele zugleich.",
+        "Kleines Budget: random oder asha. Mittleres: tpe/evolution. Lange Läufe: pbt. Verlust gegen Größe: nsga2."))
     space = Param({}, tooltip=T(
         "Suchraum: {pfad: [werte]} oder {pfad: {'min':…, 'max':…, 'log': true, 'type': 'int'}} (leer = automatisch).",
         "Bestimmt, was variiert wird – jede Einstellung des Projekts ist möglich.",
@@ -58,6 +66,44 @@ class SearchConfig(BaseConfig):
     seed = Param(0, min=0, tooltip=T("Zufalls-Seed der Suche.", "Reproduzierbar.", "0."), level=Level.ADVANCED)
     apply_best = Param(True, tooltip=T(
         "Beste Einstellungen danach ins Projekt übernehmen.", "Direkt weiterarbeiten.", "an."))
+    strict_metric = Param(False, group="Zuverlässigkeit", level=Level.ADVANCED, tooltip=T(
+        "Fehlt die Zielgröße in einem Versuch, mit Fehler abbrechen (aus = Versuch bekommt einen deutlichen Hinweis; "
+        "bei *_loss wird dann der Trainingsverlust genommen).",
+        "Sonst würden Versuche still nach einem anderen Maß verglichen als angegeben.", "an, wenn die Metrik sicher existieren soll."))
+    trial_timeout_s = Param(None, type=float, min=1.0, nullable=True, group="Zuverlässigkeit", level=Level.ADVANCED, tooltip=T(
+        "Zeitlimit je Versuch in Sekunden – das Training endet sauber, der Versuch zählt mit dem bis dahin Gelernten "
+        "(None = keins).", "Ein hängender oder sehr langsamer Versuch blockiert nicht die ganze Nacht.",
+        "Nächtliche Suchen: 600."), on=600.0)
+    journal = Param(None, type=str, nullable=True, group="Zuverlässigkeit", level=Level.ADVANCED, tooltip=T(
+        "Pfad einer JSONL-Datei, in die jeder Versuch geschrieben wird – mit gleichem Seed wird nach einem Abbruch "
+        "ab dem letzten fertigen Versuch weitergerechnet (None = kein Journal).",
+        "Suchläufe über Stunden überstehen Abstürze; alle Ergebnisse sind später auswertbar.", "suche.jsonl."), on="suche.jsonl")
+    resume = Param(True, group="Zuverlässigkeit", level=Level.ADVANCED, tooltip=T(
+        "Vorhandenes Journal weiterverwenden (aus = altes Journal als .alt beiseitelegen und neu beginnen).",
+        "Nichts wird stillschweigend überschrieben.", "an."))
+    finalists = Param(0, min=0, group="Statistik", level=Level.ADVANCED, tooltip=T(
+        "Die besten Versuche so oft mit anderen Seeds wiederholen (0 = aus); gewählt wird nach dem Mittelwert.",
+        "Ein einzelner Lauf ist verrauscht – der „Beste“ ist oft nur der Glücklichste.", "3."), on=3)
+    repeats = Param(3, min=1, group="Statistik", level=Level.ADVANCED, tooltip=T(
+        "Zusätzliche Seeds je Finalist.", "Mehr Wiederholungen = engeres 95-%-Intervall.", "3–5."))
+    eta = Param(3, min=2, group="Verfahren", level=Level.ADVANCED, tooltip=T(
+        "asha/hyperband: Reduktionsfaktor – nur der beste 1/eta-Anteil kommt eine Stufe weiter und bekommt eta-mal "
+        "so viele Schritte.", "Größer = aggressiveres Aussortieren.", "3."))
+    min_steps = Param(None, type=int, min=1, nullable=True, group="Verfahren", level=Level.ADVANCED, tooltip=T(
+        "asha/hyperband: kleinstes Budget (Schritte) der ersten Stufe (None = steps_per_trial / eta²).",
+        "Wie kurz ein erster Eindruck sein darf.", "None."))
+    objectives = Param([], item_type=str, group="Verfahren", level=Level.ADVANCED, tooltip=T(
+        "nsga2: Ziele (Metriknamen oder 'parameters', 'seconds'); leer = [metric, 'parameters'].",
+        "Welche Größen gleichzeitig verbessert werden sollen.", "['val_loss', 'parameters']."))
+    islands = Param(3, min=2, group="Verfahren", level=Level.ADVANCED, tooltip=T(
+        "island: Zahl der Inseln.", "Mehr Inseln = mehr Vielfalt.", "3–6."))
+    migration_interval = Param(2, min=1, group="Verfahren", level=Level.ADVANCED, tooltip=T(
+        "island: alle so viele Generationen wandert der Beste zur Nachbarinsel.", "Austausch gegen Vielfalt.", "2–5."))
+    descriptors = Param([], item_type=str, group="Verfahren", level=Level.ADVANCED, tooltip=T(
+        "map_elites: bis zu zwei Suchraum-Pfade als Achsen des Rasters (leer = die ersten beiden).",
+        "Bestimmt, wonach die Vielfalt gemessen wird.", "['training.optimizer.lr']."))
+    bins = Param(5, min=2, group="Verfahren", level=Level.ADVANCED, tooltip=T(
+        "map_elites: Zellen je Achse.", "Feinheit des Rasters.", "4–8."))
 
 
 class FederatedConfig(BaseConfig):

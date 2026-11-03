@@ -423,6 +423,35 @@ CATALOG: list[Technique] = [
     _K("gittersuche", "Gittersuche", "automl", T(
         "Alle Kombinationen weniger Werte ausprobieren.", "Vollständig und nachvollziehbar.", "Wenige Einstellungen."),
         {"workflow.search.method": "grid"}, "scikit-learn GridSearch"),
+    _K("tpe_suche", "TPE-Suche (lernt aus früheren Versuchen)", "automl", T(
+        "Merkt sich, wo gute und schlechte Einstellungen lagen, und probiert dort, wo Gutes wahrscheinlich ist.",
+        "Bei gleicher Versuchszahl meist deutlich besser als Zufall.", "Mittleres Budget (20–200 Versuche)."),
+        {"workflow.search.method": "tpe"}, "Optuna, Hyperopt (Bergstra et al. 2011)", level=Level.ADVANCED),
+    _K("cmaes_suche", "CMA-ES-Suche", "automl", T(
+        "Passt eine Normalverteilung an die besten Punkte an (Mittelwert, Streuung, Korrelationen).",
+        "Sehr stark bei glatten Zahlenräumen (Lernrate, Weight-Decay, Dropout …).", "Wenige Zahlen-Einstellungen."),
+        {"workflow.search.method": "cmaes"}, "Hansen & Ostermeier (2001), Optuna", level=Level.ADVANCED),
+    _K("successive_halving", "Successive Halving / ASHA (Versuche früh aussortieren)", "automl", T(
+        "Viele Kandidaten kurz anspielen, nur das beste Drittel bekommt jeweils mehr Schritte.",
+        "Spart den Großteil der Rechenzeit gegenüber voll durchgerechneten Versuchen.", "Teure Versuche, viele Kandidaten."),
+        {"workflow.search.method": "asha"}, "Li et al. (2018), Ray Tune", level=Level.ADVANCED),
+    _K("hyperband", "Hyperband", "automl", T(
+        "Mehrere Successive-Halving-Läufe mit unterschiedlich aggressivem Aussortieren.",
+        "Robust, wenn unklar ist, wie früh ein Versuch aussagekräftig ist.", "Große Suchräume."),
+        {"workflow.search.method": "hyperband"}, "Li et al. (2017)", level=Level.EXPERT),
+    _K("mehrziel_suche", "Mehrziel-Suche (NSGA-II): Verlust und Größe zugleich", "automl", T(
+        "Optimiert mehrere Ziele gleichzeitig; Ergebnis ist eine Pareto-Front statt eines einzelnen Siegers.",
+        "Zeigt die möglichen Kompromisse, z. B. Genauigkeit gegen Parameterzahl.", "Modelle für kleine Geräte."),
+        {"workflow.search.method": "nsga2"}, "Deb et al. (2002)", level=Level.EXPERT),
+    _K("suche_journal", "Such-Journal (Wiederaufnahme nach Abbruch)", "automl", T(
+        "Schreibt jeden Versuch in eine JSONL-Datei und rechnet nach einem Abbruch ab dem letzten fertigen Versuch weiter.",
+        "Suchen über Stunden überstehen Abstürze; alle Ergebnisse bleiben auswertbar.", "Nächtliche Suchen."),
+        {"workflow.search.journal": "suche.jsonl"}, "Optuna-Storage, W&B Sweeps", level=Level.ADVANCED),
+    _K("suche_finalisten", "Finalisten mit mehreren Seeds bewerten", "automl", T(
+        "Die besten Versuche mit anderen Seeds wiederholen und nach dem Mittelwert wählen.",
+        "Ein einzelner Lauf ist verrauscht – der „Beste“ ist oft nur der Glücklichste.", "Vor der Endauswahl."),
+        {"workflow.search.finalists": 3}, "Standardpraxis (Bouthillier et al. 2021)", level=Level.ADVANCED,
+        also=("generalisierung",)),
 
     # ------------------------------------------------------------------ Schwarmintelligenz
     _K("partikelschwarm", "Partikelschwarm-Optimierung (PSO)", "schwarm", T(
@@ -443,6 +472,14 @@ CATALOG: list[Technique] = [
         "Google (Wortsman et al. 2022)", also=("generalisierung",), level=Level.ADVANCED, applies=_not_rl),
 
     # ------------------------------------------------------------------ Evolution
+    _K("inselmodell", "Inselmodell (getrennte Populationen mit Austausch)", "evolution", T(
+        "Mehrere Populationen entwickeln sich getrennt und schicken ihre Besten zur Nachbarinsel.",
+        "Mehr Vielfalt, weniger frühes Festfahren in einem Bereich.", "Schwierige, vielgipflige Suchräume."),
+        {"workflow.search.method": "island"}, "Whitley et al. (1999)", also=("automl",), level=Level.EXPERT),
+    _K("map_elites", "MAP-Elites (Qualität und Vielfalt)", "evolution", T(
+        "Ein Raster über zwei Einstellungen; jede Zelle behält ihren besten Versuch.",
+        "Zeigt, wo im Suchraum Gutes liegt – nicht nur das eine Optimum.", "Verstehen statt nur optimieren."),
+        {"workflow.search.method": "map_elites"}, "Mouret & Clune (2015)", also=("automl",), level=Level.EXPERIMENTAL),
     _K("genetisch", "Genetischer Algorithmus", "evolution", T(
         "Die besten Einstellungen überleben, werden gekreuzt und mutiert.", "Findet Kombinationen jenseits der Intuition.",
         "Hyperparameter-/Architektursuche."), {"workflow.search.method": "evolution"}, "Neuroevolution (Uber, Google)",

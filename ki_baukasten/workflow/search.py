@@ -11,9 +11,11 @@ Verfahren      Idee
 ``grid``       alle Kombinationen weniger Werte je Einstellung
 ``evolution``  genetischer Algorithmus: die Besten überleben, werden gekreuzt und mutiert
 ``pso``        Partikelschwarm: jedes Partikel fliegt zu seinem und dem besten Punkt des Schwarms
-``pbt``        Population Based Training: alle trainieren gleichzeitig; Schlechte kopieren Gewichte und
-               Einstellungen der Guten und verändern sie leicht – die Einstellungen ändern sich *während*
-               des Trainings (nur Trainings-Einstellungen, keine Architektur)
+``pbt``        Population Based Training: alle trainieren gleichzeitig; Schlechte kopieren Gewichte, Optimierer-
+               und EMA-Zustand und Einstellungen der Guten und verändern sie leicht – die Einstellungen ändern
+               sich *während* des Trainings (nur Trainings-Einstellungen, keine Architektur)
+``tpe`` …      ``tpe``, ``cmaes``, ``asha``, ``hyperband``, ``nsga2``, ``island``, ``map_elites`` – siehe
+               :mod:`ki_baukasten.workflow.search_extra`
 =============  =====================================================================================
 
 Jede Dimension wird intern auf ``[0, 1]`` abgebildet (Zahlenbereiche linear oder logarithmisch,
@@ -26,6 +28,8 @@ import copy
 import itertools
 import math
 import random
+import time
+import traceback
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -117,6 +121,18 @@ class Trial:
     score: float
     metrics: dict[str, float] = field(default_factory=dict)
     generation: int = 0
+    steps: int = 0
+    seed: int = 0
+    seconds: float = 0.0
+    error: str | None = None                 # vollständige Fehlermeldung (mit Ablauf), wenn der Versuch scheiterte
+    note: str | None = None                  # Hinweis, z. B. „Metrik fehlt – Trainingsverlust genommen“, „Zeitlimit“
+    measures: dict[str, float] = field(default_factory=dict)       # gemessen: parameters, seconds
+    objectives: dict[str, float] = field(default_factory=dict)     # Mehrziel (alle als „kleiner ist besser“)
+    repeats: list[float] = field(default_factory=list)             # Finalist: Scores aller Seeds
+    mean: float | None = None
+    std: float | None = None
+    ci95: float | None = None                                      # Halbbreite des 95-%-Intervalls
+    cached: bool = False                                           # aus dem Journal, nicht neu gerechnet
 
 
 @dataclass
@@ -126,47 +142,105 @@ class SearchResult:
     mode: str
     trials: list[Trial] = field(default_factory=list)
     pbt_best: Any = field(default=None, repr=False)     # PBT: behaltenes Mitglied (Projekt + Einstellungen)
+    full_steps: int = 0                                  # volles Budget (bei Successive Halving zählen nur diese Versuche)
+    objectives: list[str] = field(default_factory=list)  # Mehrziel (nsga2)
+    archive: dict = field(default_factory=dict)          # MAP-Elites: Zelle → (Score, Einheitspunkt)
+    archive_axes: list[str] = field(default_factory=list)
+    journal: str | None = None
+
+    def _pool(self) -> list[Trial]:
+        full = [t for t in self.trials if not self.full_steps or t.steps in (0, self.full_steps)]
+        return full or self.trials
 
     @property
     def best(self) -> Trial:
-        return min(self.trials, key=lambda t: t.score)
+        pool = self._pool()
+        finals = [t for t in pool if t.mean is not None]
+        if finals:                                           # Finalisten: nach Mittelwert über mehrere Seeds
+            return min(finals, key=lambda t: t.mean)
+        return min(pool, key=lambda t: t.score)
 
     @property
     def best_params(self) -> dict[str, Any]:
         return self.best.params
 
     def best_value(self) -> float:
-        b = self.best.score
-        return -b if self.mode == "max" else b
+        b = self.best
+        value = b.mean if b.mean is not None else b.score
+        return -value if self.mode == "max" else value
+
+    @property
+    def pareto(self) -> list[Trial]:
+        """Nicht dominierte Versuche (nur bei Mehrziel-Suche, sonst leer)."""
+        if not self.objectives:
+            return []
+        from .search_extra import non_dominated_sort
+
+        vecs = [[t.objectives.get(n, math.inf) for n in self.objectives] for t in self.trials]
+        vecs = [[v if math.isfinite(v) else 1e30 for v in row] for row in vecs]
+        return [self.trials[i] for i in non_dominated_sort(vecs)[0]] if vecs else []
 
     def __str__(self) -> str:
-        rows = sorted(self.trials, key=lambda t: t.score)
+        rows = sorted(self._pool(), key=lambda t: t.score)
         lines = [f"Suche '{self.method}': {len(self.trials)} Versuche, Ziel {self.metric} ({self.mode})",
-                 f"  Bestes Ergebnis: {self.metric} = {format_number(self.best_value(), 4)}"]
+                 f"  Bestes Ergebnis: {self.metric} = {format_number(self.best_value(), 4)}"
+                 + (f" ± {format_number(self.best.ci95, 3)} (95 %, {len(self.best.repeats)} Seeds)"
+                    if self.best.mean is not None and self.best.ci95 is not None and math.isfinite(self.best.ci95) else "")]
         for t in rows[:8]:
             val = -t.score if self.mode == "max" else t.score
             shown = ", ".join(f"{k.split('.')[-1]}={v}" for k, v in t.params.items())
-            lines.append(f"    {format_number(val, 4):>10}  (Gen. {t.generation})  {shown}")
+            tag = "  (aus Journal)" if t.cached else ""
+            lines.append(f"    {format_number(val, 4):>10}  (Gen. {t.generation})  {shown}{tag}")
+        failed = [t for t in self.trials if t.error]
+        if failed:
+            lines.append(f"  ⚠ {len(failed)} Versuch(e) fehlgeschlagen, z. B.: {failed[0].error.strip().splitlines()[-1][:160]}")
+        notes = sorted({t.note for t in self.trials if t.note})
+        for n in notes:
+            lines.append(f"  ⚠ {n}")
+        if self.objectives:
+            lines.append(f"  Pareto-Front ({', '.join(self.objectives)}): {len(self.pareto)} Versuche")
+        if self.archive:
+            lines.append(f"  MAP-Elites: {len(self.archive)} Zellen belegt (Achsen {', '.join(self.archive_axes)})")
+        if self.journal:
+            lines.append(f"  Journal: {self.journal}")
         lines.append("  Übernehmen: projekt.update(ergebnis.best_params) (bei apply_best automatisch)")
         return "\n".join(lines)
 
 
-def _score(metrics: dict[str, float], metric: str, mode: str, history: list[dict]) -> float:
-    value = metrics.get(metric)
+def _score_note(metrics: dict[str, float], metric: str, mode: str, history: list[dict],
+                strict: bool = False) -> tuple[float, str | None]:
+    """Bewertung eines Versuchs → (Score, Hinweis). Score: kleiner ist besser. Fehlt die Zielgröße, wird das **nicht
+    stillschweigend** durch etwas anderes ersetzt: entweder Fehler (``strict``) oder deutlicher Hinweis."""
+    value, note = metrics.get(metric), None
     if value is None:
         for row in reversed(history):
             if metric in row:
                 value = row[metric]
                 break
-            if "loss" in row and metric.endswith("loss"):
-                value = row["loss"]
-                break
-    if value is None or not math.isfinite(float(value)):
-        return math.inf
-    return -float(value) if mode == "max" else float(value)
+        if value is None and metric.endswith("loss"):
+            for row in reversed(history):
+                if "loss" in row:
+                    value = row["loss"]
+                    note = f"Zielgröße '{metric}' fehlt (keine Validierungsdaten?) – es wurde der Trainingsverlust verwendet"
+                    break
+    if value is None:
+        known = sorted({k for k in list(metrics) + [k for row in history[-1:] for k in row] if isinstance(k, str)})
+        msg = f"Zielgröße '{metric}' wurde im Versuch nicht gemessen. Vorhanden: {', '.join(known[:12]) or '–'}."
+        if strict:
+            raise ConfigError(msg, "workflow.search.metric")
+        return math.inf, msg
+    if strict and note:
+        raise ConfigError(note, "workflow.search.metric")
+    if not math.isfinite(float(value)):
+        return math.inf, note or f"Zielgröße '{metric}' ist nicht endlich (NaN/Inf)"
+    return (-float(value) if mode == "max" else float(value)), note
 
 
-def _trial_project(project: Any, params: dict[str, Any], steps: int, seed: int) -> Any:
+def _score(metrics: dict[str, float], metric: str, mode: str, history: list[dict]) -> float:
+    return _score_note(metrics, metric, mode, history)[0]
+
+
+def _trial_project(project: Any, params: dict[str, Any], steps: int, seed: int, timeout_s: float | None = None) -> Any:
     from ..project import Project
 
     cfg = project.config.copy()
@@ -175,6 +249,8 @@ def _trial_project(project: Any, params: dict[str, Any], steps: int, seed: int) 
     cfg.training.max_steps = steps
     cfg.training.verbose = False
     cfg.training.seed = seed
+    if timeout_s:
+        cfg.training.max_minutes = float(timeout_s) / 60.0     # Zeitlimit je Versuch (Training endet sauber)
     cfg.deployment.show_after_training = False
     cfg.workflow.search.method = "none"
     q = Project(cfg)
@@ -182,15 +258,40 @@ def _trial_project(project: Any, params: dict[str, Any], steps: int, seed: int) 
     return q
 
 
+def _objective_values(names: list[str], metrics: dict[str, float], measures: dict[str, float]) -> dict[str, float]:
+    from ..training.metrics import direction
+
+    out = {}
+    for n in names:
+        v = metrics.get(n, measures.get(n))
+        if v is None or not math.isfinite(float(v)):
+            out[n] = math.inf
+        else:
+            out[n] = -float(v) if (direction(n) == "max" and n not in measures) else float(v)
+    return out
+
+
 def evaluate_params(project: Any, params: dict[str, Any], steps: int, metric: str, mode: str,
-                    seed: int = 0) -> Trial:
-    q = _trial_project(project, params, steps, seed)
+                    seed: int = 0, *, timeout_s: float | None = None, strict: bool = False,
+                    objectives: list[str] | None = None) -> Trial:
+    q = _trial_project(project, params, steps, seed, timeout_s)
+    t0 = time.time()
+    hist: list[dict] = []
+    metrics: dict[str, float] = {}
     try:
         hist = q.train()
         metrics = q.evaluate() if q.trainer is not None else {}
-    except Exception as exc:  # noqa: BLE001 - ungültige Kombination = schlechtester Wert
-        return Trial(params, math.inf, {"fehler": str(exc)[:200]})  # type: ignore[dict-item]
-    return Trial(params, _score(metrics, metric, mode, hist), metrics)
+    except Exception:  # noqa: BLE001 - ungültige Kombination = schlechtester Wert, vollständige Meldung bleibt erhalten
+        return Trial(params, math.inf, {}, steps=steps, seed=seed, seconds=time.time() - t0, error=traceback.format_exc())
+    seconds = time.time() - t0
+    measures = {"seconds": seconds}
+    if q.model is not None:
+        measures["parameters"] = float(sum(p.numel() for p in q.model.parameters()))
+    score, note = _score_note(metrics, metric, mode, hist, strict)
+    if timeout_s and seconds >= timeout_s:
+        note = (note + "; " if note else "") + f"Zeitlimit von {timeout_s:g} s erreicht – Training vorzeitig beendet"
+    return Trial(params, score, metrics, steps=steps, seed=seed, seconds=seconds, note=note, measures=measures,
+                 objectives=_objective_values(objectives, metrics, measures) if objectives else {})
 
 
 # ===========================================================================
@@ -199,6 +300,8 @@ def evaluate_params(project: Any, params: dict[str, Any], steps: int, metric: st
 
 def run_search(project: Any, cfg: Any = None, progress: bool = True) -> SearchResult:
     """Führt die in ``cfg`` (``SearchConfig``, Standard: ``workflow.search``) beschriebene Suche aus."""
+    from . import search_extra as extra
+
     s = cfg if cfg is not None else project.config.workflow.search
     if s.mode == "auto":
         from ..training.metrics import direction
@@ -210,21 +313,52 @@ def run_search(project: Any, cfg: Any = None, progress: bool = True) -> SearchRe
     if not dims:
         raise ConfigError("Leerer Suchraum.", "workflow.search.space")
     rng = random.Random(s.seed)
-    result = SearchResult(method, s.metric, s.mode)
+    result = SearchResult(method, s.metric, s.mode, full_steps=s.steps_per_trial)
+    objectives = None
+    if method == "nsga2":
+        objectives = list(s.objectives) or [s.metric, "parameters"]
+        result.objectives = objectives
     project.data()                       # Daten einmal laden, alle Versuche teilen sie
+    journal = extra.Journal(s.journal, s.resume) if s.journal else None
+    if journal is not None:
+        journal.start(method, s.metric, s.mode)
+        result.journal = str(journal.path)
+    timeout = float(s.trial_timeout_s) if s.trial_timeout_s else None
 
     def say(text: str) -> None:
         if progress and project._verbose():
             print(text, flush=True)
 
-    def evaluate(units: list[float], generation: int) -> Trial:
+    def run_one(params: dict[str, Any], steps: int, seed: int) -> Trial:
+        """Ein Versuch – aus dem Journal, wenn derselbe schon gerechnet wurde, sonst neu (und ins Journal)."""
+        key = extra.Journal.key(params, steps, seed) if journal is not None else None
+        if journal is not None and key in journal.cache:
+            rec = journal.cache[key]
+            journal.hits += 1
+            score = rec.get("score")
+            return Trial(params, math.inf if score is None else float(score), rec.get("metrics") or {}, steps=steps, seed=seed,
+                         seconds=rec.get("sekunden") or 0.0, error=rec.get("fehler"), note=rec.get("hinweis"),
+                         measures=rec.get("measures") or {}, cached=True,
+                         objectives=_objective_values(objectives, rec.get("metrics") or {}, rec.get("measures") or {})
+                         if objectives else {})
+        t = evaluate_params(project, params, steps, s.metric, s.mode, seed, timeout_s=timeout, strict=s.strict_metric,
+                            objectives=objectives)
+        if journal is not None:
+            journal.append(extra.trial_record(len(result.trials), key, t))
+        return t
+
+    def evaluate(units: list[float], generation: int, steps: int | None = None, seed: int | None = None) -> Trial:
         params = {d.path: d.value(u) for d, u in zip(dims, units)}
-        t = evaluate_params(project, params, s.steps_per_trial, s.metric, s.mode, s.seed + len(result.trials))
+        steps = steps or s.steps_per_trial
+        seed = s.seed + len(result.trials) if seed is None else seed
+        t = run_one(params, steps, seed)
         t.generation = generation
         result.trials.append(t)
         val = -t.score if s.mode == "max" else t.score
-        say(f"  Versuch {len(result.trials):>3} (Gen. {generation}): {s.metric}={val:.4g}  " +
-            ", ".join(f"{k.split('.')[-1]}={v}" for k, v in params.items()))
+        flag = " ⚠" if (t.error or t.note) else ""
+        say(f"  Versuch {len(result.trials):>3} (Gen. {generation}{', ' + str(steps) + ' Schritte' if steps != s.steps_per_trial else ''}):"
+            f" {s.metric}={val:.4g}  " + ", ".join(f"{k.split('.')[-1]}={v}" for k, v in params.items())
+            + flag + ("  [Journal]" if t.cached else ""))
         return t
 
     start = [d.unit(_current(project, d.path)) for d in dims]
@@ -241,9 +375,15 @@ def run_search(project: Any, cfg: Any = None, progress: bool = True) -> SearchRe
     elif method == "pso":
         _pso(dims, s, rng, evaluate, start)
     elif method == "pbt":
-        _pbt(project, dims, s, rng, result, say)
+        _pbt(project, dims, s, rng, result, say, journal)
+    elif method in EXTRA_METHODS:
+        getattr(extra, EXTRA_METHODS[method])(dims, s, rng, evaluate, start, result, say)
     else:
         raise ConfigError(f"Unbekanntes Suchverfahren '{method}'.", "workflow.search.method")
+    if s.finalists > 0 and method != "pbt" and result.trials:
+        extra.rerun_finalists(s, result, lambda params, offset: run_one(params, s.steps_per_trial, s.seed + offset).score, say)
+    if journal is not None and journal.hits:
+        say(f"  {journal.hits} Versuche aus dem Journal übernommen (nicht neu gerechnet)")
     best_pbt = result.pbt_best
     if s.apply_best and best_pbt is not None:
         # PBT hat schon trainiert: Modell behalten (ein update() würde es verwerfen) und genau seine
@@ -259,6 +399,10 @@ def run_search(project: Any, cfg: Any = None, progress: bool = True) -> SearchRe
         project.update(result.best_params)
         say(f"  ✓ Beste Einstellungen übernommen: {result.best_params}")
     return result
+
+
+EXTRA_METHODS = {"tpe": "run_tpe", "cmaes": "run_cmaes", "asha": "run_asha", "hyperband": "run_hyperband",
+                 "nsga2": "run_nsga2", "island": "run_island", "map_elites": "run_map_elites"}
 
 
 def _current(project: Any, path: str) -> Any:
@@ -310,25 +454,91 @@ def _pso(dims, s, rng, evaluate, start) -> None:
         g = min(range(len(pos)), key=lambda i: best_score[i])
 
 
-def _pbt(project, dims, s, rng, result: SearchResult, say) -> None:
-    """Population Based Training: Exploit (Gewichte der Besten kopieren) + Explore (Einstellungen variieren)."""
+def _apply_optimizer_hparams(trainer: Any, old: dict[str, Any], new: dict[str, Any]) -> None:
+    """Geänderte Optimizer-Einstellungen **direkt in die laufenden Optimizer** schreiben (die Konfiguration allein
+    wirkt erst bei einem neuen Optimizer). Lernraten behalten ihr Verhältnis je Parametergruppe."""
+    for path, value in new.items():
+        key = path.rsplit(".", 1)[-1]
+        if ".optimizer" not in path:
+            continue
+        for opt in trainer.optimizers.values():
+            for g in getattr(opt, "param_groups", []):
+                if key == "lr" and old.get(path):
+                    ratio = float(value) / float(old[path])
+                    g["lr"] = g["lr"] * ratio
+                    if "initial_lr" in g:
+                        g["initial_lr"] = g["initial_lr"] * ratio
+                elif key in g and key != "lr":
+                    g[key] = value
+
+
+def _copy_optimizer_state(loser: Any, winner: Any) -> None:
+    """Optimierer-Zustand (Momente, Schrittzähler …) **je Parameter** vom Sieger zum Verlierer übertragen. Beide haben
+    dieselbe Architektur; die Parametergruppen dürfen sich unterscheiden (z. B. gibt es bei weight_decay=0 keine
+    getrennte Gruppe) – deshalb wird nicht der ganze ``state_dict`` kopiert."""
+    import torch
+
+    pmap = dict(zip(winner["project"].model.parameters(), loser["project"].model.parameters()))
+    for key, wopt in winner["project"].trainer.optimizers.items():
+        lopt = loser["project"].trainer.optimizers.get(key)
+        if lopt is None or not hasattr(wopt, "state"):
+            continue
+        for w_param, st in wopt.state.items():
+            l_param = pmap.get(w_param)
+            if l_param is None:
+                continue
+            lopt.state[l_param] = {k: (v.detach().clone().to(l_param.device) if torch.is_tensor(v) else copy.deepcopy(v))
+                                   for k, v in st.items()}
+
+
+def _explore(dim: Dim, value: Any, rng: random.Random) -> Any:
+    """Explore-Schritt: Zahlen um ±10 % des Bereichs verschieben, Auswahllisten **mit Umschaltwahrscheinlichkeit** ändern
+    (früher blieb eine Auswahl mit wenigen Werten durch die kleine Verschiebung immer gleich)."""
+    if dim.choices is not None:
+        if len(dim.choices) < 2:
+            return value
+        if rng.random() < 0.5:
+            return copy.deepcopy(rng.choice([c for c in dim.choices if c != value] or dim.choices))
+        i = dim.choices.index(value) if value in dim.choices else 0
+        return copy.deepcopy(dim.choices[min(len(dim.choices) - 1, max(0, i + rng.choice([-1, 1])))])
+    return dim.value(dim.unit(value) + rng.choice([-0.1, 0.1]) + rng.uniform(-0.03, 0.03))
+
+
+def _pbt(project, dims, s, rng, result: SearchResult, say, journal=None) -> None:
+    """Population Based Training: Exploit (Gewichte **und Optimierer-/EMA-Zustand** der Besten kopieren) + Explore
+    (Einstellungen variieren). Jedes Mitglied behält seinen Trainer über alle Runden (``train(keep_trainer=True)``)."""
+    from . import search_extra as extra
+
     tdims = [d for d in dims if d.path.startswith("training.") and d.path != "training.batch_size"]
     if not tdims:
         raise ConfigError("PBT verändert Einstellungen während des Trainings – der Suchraum braucht mindestens eine "
                           "'training.*'-Einstellung (z. B. training.optimizer.lr).", "workflow.search.space")
+    timeout = float(s.trial_timeout_s) if s.trial_timeout_s else None
     members = []
     for i in range(s.population):
         params = {d.path: d.value(rng.random() if i else d.unit(_current(project, d.path))) for d in tdims}
-        q = _trial_project(project, params, s.steps_per_trial, s.seed + i)
+        q = _trial_project(project, params, s.steps_per_trial, s.seed + i, timeout)
         q.build()
         members.append({"project": q, "params": params, "score": math.inf})
     for gen in range(s.generations):
-        for m in members:
+        for i, m in enumerate(members):
             q = m["project"]
-            hist = q.train()
-            metrics = q.evaluate()
-            m["score"] = _score(metrics, s.metric, s.mode, hist)
-            result.trials.append(Trial(dict(m["params"]), m["score"], metrics, gen))
+            t0 = time.time()
+            try:
+                hist = q.train(keep_trainer=True)
+                metrics = q.evaluate()
+                m["score"], note = _score_note(metrics, s.metric, s.mode, hist, s.strict_metric)
+                err = None
+            except ConfigError:
+                raise
+            except Exception:  # noqa: BLE001 - Mitglied ausgefallen: schlechtester Wert, volle Meldung bleibt
+                metrics, note, err = {}, None, traceback.format_exc()
+                m["score"] = math.inf
+            trial = Trial(dict(m["params"]), m["score"], metrics, gen, steps=s.steps_per_trial, seed=s.seed + i,
+                          seconds=time.time() - t0, error=err, note=note)
+            result.trials.append(trial)
+            if journal is not None:
+                journal.append(extra.trial_record(len(result.trials) - 1, f"pbt:{gen}:{i}", trial))
         members.sort(key=lambda m: m["score"])
         best = members[0]
         say(f"  PBT Runde {gen + 1}/{s.generations}: bestes {s.metric}="
@@ -337,12 +547,18 @@ def _pbt(project, dims, s, rng, result: SearchResult, say) -> None:
             break
         k = max(1, len(members) // 4)
         for loser, winner in zip(members[-k:], members[:k]):
-            loser["project"].model.load_state_dict(winner["project"].model.state_dict())   # Exploit
-            params = {}
-            for d in tdims:                                                                # Explore
-                u = d.unit(winner["params"][d.path]) + rng.choice([-0.1, 0.1])
-                params[d.path] = d.value(u)
+            if not math.isfinite(winner["score"]):
+                continue
+            lq, wq = loser["project"], winner["project"]
+            lq.model.load_state_dict(wq.model.state_dict())                                  # Exploit: Gewichte …
+            lt, wt = lq.trainer, wq.trainer
+            _copy_optimizer_state(loser, winner)                                             # … Optimierer-Zustand …
+            if getattr(lt, "ema", None) is not None and getattr(wt, "ema", None) is not None:   # … und EMA
+                lt.ema.shadow = {n: v.clone() for n, v in wt.ema.shadow.items()}
+            old = dict(winner["params"])
+            params = {d.path: _explore(d, winner["params"][d.path], rng) for d in tdims}      # Explore
             loser["params"] = params
             for path, value in params.items():
-                loser["project"].config.set(path, value)      # direkt: Modell bleibt erhalten
+                lq.config.set(path, value)                    # direkt: Modell bleibt erhalten
+            _apply_optimizer_hparams(lt, old, params)
     result.pbt_best = members[0]          # Modell + genau die Einstellungen, mit denen es trainiert wurde
