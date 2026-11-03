@@ -117,6 +117,21 @@ class MemoryConfig(BaseConfig):
         "16 Bit halbiert den Speicher für Gewichte und Gradienten.",
         "Reines bf16-Training großer Modelle; sonst float32 + mixed_precision.",
     ))
+    keep_fp32 = Param("auto", choices={
+        "auto": "bei 16-Bit-Gewichten: Normen in float32 (sonst nichts zu tun)",
+        "none": "alles in param_dtype (kleinster Speicher, riskanter)",
+        "norms": "Normschichten in float32",
+        "norms_head": "Normschichten und Ausgabekopf in float32",
+        "alle": "Normen, Ausgabekopf und Embeddings in float32",
+    }, group="Präzision", level=Level.ADVANCED, tooltip=T(
+        "Welche empfindlichen Schichten bei reinem 16-Bit-Training (param_dtype) in float32 bleiben.",
+        "Normen, Ausgabekopf und Embeddings verlieren in 16 Bit am meisten Genauigkeit; sie kosten in float32 kaum Speicher.",
+        "auto; 'norms_head' für Sprachmodelle mit großem Vokabular.",
+        "Wirkt nur, wenn param_dtype float16/bfloat16 ist."))
+    strict_precision = Param(False, group="Präzision", level=Level.ADVANCED, tooltip=T(
+        "Streng: eine fest gewählte Präzision, die das Gerät nicht kann (z. B. bf16 auf Turing-GPUs), ist ein Fehler.",
+        "Verhindert, dass ein Lauf unbemerkt emuliert, langsam oder anders als gedacht rechnet.",
+        "Reproduzierbare Experimente und Benchmarks; aus für 'läuft einfach'."))
     mixed_precision = Param("auto", choices={
         "auto": "automatisch je Gerät: bf16 ab NVIDIA Ampere, fp16 auf Volta/Turing, sonst aus",
         "none": "alles in param_dtype",

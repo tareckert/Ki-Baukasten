@@ -13,6 +13,11 @@ auto            von den Daten zur fertigen KI in einem Schritt (Datenart erkenne
                 Test, Basis-Vergleich, Speichern)
 ziele           Ziel-Assistent: Zweck & Prioritäten → empfohlene/abgeratene Modelle, Techniken; neues Projekt
 hardware        erkanntes Rechengerät und automatisch gewählte Einstellungen
+doctor          Selbstdiagnose: Installation, Hardware, Offline-Modus, Ordner, Bausteine, Selbsttest
+katalog         lokale Modelle finden und prüfen (safetensors, GGUF, Hugging-Face-Ordner; Vollständigkeit)
+ressourcen      passt das Modell (Datei oder Projekt) mit welchem Kontext/Batch auf diesen Rechner?
+kompatibel      Einstellungen gegen die echte Hardware prüfen (emuliert, wirkungslos, widersprüchlich)
+rezepte         Präzisionsrezepte anzeigen und anwenden (bf16, fp16, QLoRA …)
 presets         Vorlagen nach Anwendungsgebiet auflisten
 modelle         alle Modelle mit Kurzbeschreibung
 komponenten     alle Registries bzw. Einträge einer Registry (``komponenten activation``)
@@ -582,6 +587,76 @@ def cmd_hardware(a: argparse.Namespace) -> None:
     print(_open(a.quelle).hardware_report())
 
 
+def cmd_doctor(a: argparse.Namespace) -> None:
+    from ..analysis.doctor import exit_code, format_findings, run_doctor
+
+    findings = run_doctor(a.ordner, selftest=not a.ohne_selbsttest, models_dir=a.modelle)
+    if a.json:
+        print(json.dumps([f.__dict__ for f in findings], ensure_ascii=False, indent=2))
+    else:
+        print(format_findings(findings))
+    raise SystemExit(exit_code(findings))
+
+
+def cmd_katalog(a: argparse.Namespace) -> None:
+    from ..core.catalog import format_catalog, inspect_model, scan_models
+
+    target = Path(a.ordner).expanduser()
+    models = scan_models(target, depth=a.tiefe, verify=a.pruefsumme) if target.is_dir() and not (
+        target / "config.json").exists() and not list(target.glob("*.safetensors")) and not list(target.glob("*.gguf")) \
+        else [inspect_model(target, verify=a.pruefsumme)]
+    if a.json:
+        print(json.dumps([m.to_dict() for m in models], ensure_ascii=False, indent=2))
+    else:
+        print(format_catalog(models))
+    raise SystemExit(0 if all(m.complete for m in models) else 1)
+
+
+def cmd_ressourcen(a: argparse.Namespace) -> None:
+    from ..core.catalog import inspect_model
+    from ..memory.resources import plan_from_catalog, plan_inference
+
+    if Path(a.quelle).exists() and not (Path(a.quelle) / "projekt.json").exists() and not str(a.quelle).endswith((".json", ".yaml", ".yml")):
+        plan = plan_from_catalog(inspect_model(a.quelle), budget_gb=a.budget, cache_dtype_bytes=a.cache_bytes)
+    else:
+        p = _open(a.quelle, a.setze)
+        plan = plan_inference(p.build(), budget_gb=a.budget, quantization=None if a.quantisierung == "keine" else a.quantisierung)
+    print(json.dumps(plan.to_dict(), ensure_ascii=False, indent=2) if a.json else plan)
+
+
+def cmd_kompatibel(a: argparse.Namespace) -> None:
+    from ..analysis.compat import apply_fixes, check_compat, format_issues
+
+    p = _open(a.quelle, a.setze)
+    issues = check_compat(p.config)
+    print(format_issues(issues))
+    if a.anwenden:
+        done = apply_fixes(p, issues)
+        print("\n".join(["Angewendet:"] + ["  " + d for d in done]) if done else "Nichts Eindeutiges zu korrigieren.")
+        if done and a.speichern:
+            print(f"Gespeichert in: {p.save(a.speichern)}")
+    raise SystemExit(1 if any(i.severity == "fehler" for i in issues) else 0)
+
+
+def cmd_rezepte(a: argparse.Namespace) -> None:
+    from ..memory.hardware import detect
+    from ..memory.precision import RECIPES, apply_recipe, recommend_recipe
+
+    hw = detect()
+    if a.name:
+        p = _open(a.quelle, a.setze)
+        for line in apply_recipe(p, a.name, strict=a.streng):
+            print("  " + line)
+        if a.speichern:
+            print(f"Gespeichert in: {p.save(a.speichern)}")
+        return
+    best = recommend_recipe(hw)
+    print(f"Gerät: {hw.name} – empfohlen: {best}")
+    for key, r in RECIPES.items():
+        ok = "✓" if r.requires(hw) else "✗"
+        print(f"  {ok} {key:<14} {r.title}" + (f"  [{r.needs}]" if r.needs else ""))
+
+
 def cmd_diagnose(a: argparse.Namespace) -> None:
     p = _open(a.quelle, a.setze)
     if not p.history:
@@ -1021,6 +1096,43 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--port", type=int, default=None)
     sp.add_argument("--schluessel", default=None, help="API-Schlüssel (Kopfzeile X-API-Key)")
     sp.set_defaults(fn=cmd_bereitstellen)
+
+    sp = sub.add_parser("doctor", help="Selbstdiagnose von Installation, Hardware und Einstellungen")
+    sp.add_argument("ordner", nargs="?", default=".", help="Arbeitsordner (Plattenplatz/Schreibrechte)")
+    sp.add_argument("--modelle", default=None, help="Modellordner prüfen (Standard: ./modelle)")
+    sp.add_argument("--ohne-selbsttest", action="store_true", help="kein Probe-Training")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_doctor)
+
+    sp = sub.add_parser("katalog", help="lokale Modelle finden und auf Vollständigkeit prüfen")
+    sp.add_argument("ordner", nargs="?", default="modelle", help="Ordner oder einzelnes Modell (Datei/Ordner)")
+    sp.add_argument("--tiefe", type=int, default=3, help="Suchtiefe in Unterordnern")
+    sp.add_argument("--pruefsumme", action="store_true", help="SHA-256 gegen .sha256/SHA256SUMS prüfen")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_katalog)
+
+    sp = sub.add_parser("ressourcen", help="passt das Modell mit welchem Kontext/Batch auf diesen Rechner?")
+    sp.add_argument("quelle", help="Modelldatei/-ordner (GGUF, safetensors …) oder Projekt/Preset")
+    sp.add_argument("--setze", action="append", default=[], metavar="PFAD=WERT")
+    sp.add_argument("--budget", type=float, default=None, help="Speicherbudget in GB (Standard: frei verfügbar)")
+    sp.add_argument("--quantisierung", default="keine", choices=["keine", "int8", "int4", "nf4", "pal4"])
+    sp.add_argument("--cache-bytes", type=float, default=2.0, help="Bytes je Cache-Wert (2 = fp16, 1 = int8)")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_ressourcen)
+
+    sp = sub.add_parser("kompatibel", help="Einstellungen gegen die echte Hardware prüfen")
+    with_source(sp, optional=True)
+    sp.add_argument("--anwenden", action="store_true", help="eindeutige Korrekturen übernehmen")
+    sp.add_argument("--speichern", help="korrigierte Konfiguration speichern")
+    sp.set_defaults(fn=cmd_kompatibel)
+
+    sp = sub.add_parser("rezepte", help="Präzisionsrezepte anzeigen/anwenden")
+    sp.add_argument("name", nargs="?", help="Rezept anwenden (ohne Angabe: Übersicht)")
+    sp.add_argument("--quelle", default="tabellen_klassifikation")
+    sp.add_argument("--setze", action="append", default=[])
+    sp.add_argument("--streng", action="store_true", default=None, help="Fehler statt Ausweichen, wenn die Hardware es nicht kann")
+    sp.add_argument("--speichern", help="Konfiguration speichern")
+    sp.set_defaults(fn=cmd_rezepte)
 
     sp = sub.add_parser("doku", help="Parameter-Referenz exportieren")
     sp.add_argument("-o", "--ausgabe", default="docs/PARAMETER_REFERENZ.md")

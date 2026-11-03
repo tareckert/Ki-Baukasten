@@ -139,11 +139,16 @@ def _remap(state: dict[str, torch.Tensor], key_map: dict[str, str]) -> dict[str,
 
 def _load_state(path: Path, fmt: str, allow_pickle: bool) -> dict[str, torch.Tensor]:
     if fmt == "safetensors":
-        try:
-            from safetensors.torch import load_file  # type: ignore
-        except ImportError as exc:
-            raise ImportError("safetensors-Import braucht 'pip install safetensors'.") from exc
-        return load_file(str(path))
+        from ..core.tensorfile import load_safetensors
+
+        if path.is_dir():                                   # geteiltes Modell: alle Teile zusammenführen
+            state: dict[str, torch.Tensor] = {}
+            for shard in sorted(path.glob("*.safetensors")):
+                state.update(load_safetensors(shard))
+            if not state:
+                raise ConfigError(f"'{path}' enthält keine .safetensors-Dateien.")
+            return state
+        return load_safetensors(path)                       # eigener, streng prüfender Leser (ohne Fremdpaket)
     try:
         state = torch.load(str(path), map_location="cpu", weights_only=True)
     except Exception as exc:  # noqa: BLE001
@@ -185,6 +190,19 @@ def _load_hf(path: str, task: str, trust_remote_code: bool = False) -> nn.Module
     return getattr(transformers, classes[task]).from_pretrained(path, **kw)
 
 
+def _preflight(path: Path, report: dict[str, Any]) -> None:
+    """Prüft vor dem Laden, ob die Dateien vollständig sind (abgeschnitten, Teile fehlen) – verständliche Meldung
+    statt eines kryptischen Ladefehlers mitten im Import."""
+    from ..core.catalog import inspect_model
+
+    info = inspect_model(path)
+    report["katalog"] = {"art": info.kind, "parameter": info.parameters, "quantisierung": info.quantization,
+                         "vollstaendig": info.complete}
+    if info.problems:
+        raise ConfigError(f"Das Modell '{path}' ist unvollständig oder beschädigt:\n  - " + "\n  - ".join(info.problems),
+                          "model.path")
+
+
 class ExternalModel(BaseModel):
     """Hülle um ein importiertes Modell (``self.inner``). Siehe Modul-Dokumentation."""
 
@@ -197,6 +215,8 @@ class ExternalModel(BaseModel):
         fmt = _detect(path, c.format)
         self.import_format = fmt
         self.import_report: dict[str, Any] = {"format": fmt}
+        if c.path and path.exists():
+            _preflight(path, self.import_report)
         if fmt == "export":
             self.inner = torch.export.load(str(path)).module()
         elif fmt == "torchscript":
@@ -226,7 +246,9 @@ class ExternalModel(BaseModel):
                     raise ConfigError(f"Gewichte passen nicht: fehlend {list(missing)[:5]}, überzählig "
                                       f"{list(unexpected)[:5]} – key_map anpassen oder strict = false.")
         elif fmt == "huggingface":
-            self.inner = _load_hf(c.path, c.hf_task, c.trust_remote_code)
+            from ..core.offline import trust_remote_code_allowed
+
+            self.inner = _load_hf(c.path, c.hf_task, c.trust_remote_code or trust_remote_code_allowed())
         else:
             raise ConfigError(f"Unbekanntes Format '{fmt}'.")
         try:

@@ -72,10 +72,53 @@ def _atomic(path: str | Path, write: Any) -> str:
     return digest.hexdigest()
 
 
-def atomic_save(obj: Any, path: str | Path) -> str:
-    """``torch.save`` atomar → SHA-256 der geschriebenen Datei."""
+def estimate_bytes(obj: Any, _seen: set[int] | None = None) -> int:
+    """Grobe Größe in Bytes, die ``torch.save(obj)`` braucht (Summe aller Tensoren; Rest zählt als 1 KB)."""
     import torch
 
+    _seen = set() if _seen is None else _seen
+    if isinstance(obj, torch.Tensor):
+        try:
+            key = obj.untyped_storage().data_ptr()
+            if key in _seen:
+                return 0
+            _seen.add(key)
+            return obj.untyped_storage().nbytes()
+        except (RuntimeError, NotImplementedError):
+            return obj.numel() * obj.element_size()
+    if isinstance(obj, dict):
+        return sum(estimate_bytes(v, _seen) for v in obj.values()) + 1024
+    if isinstance(obj, (list, tuple)):
+        return sum(estimate_bytes(v, _seen) for v in obj) + 64
+    return 64
+
+
+def ensure_space(path: str | Path, needed: int, margin: float = 0.05) -> None:
+    """Bricht **vor** dem Schreiben mit klarer Meldung ab, wenn auf dem Datenträger zu wenig Platz ist.
+
+    Ohne diese Prüfung scheitert das Speichern erst nach Minuten mit ``OSError: No space left`` – und hinterlässt
+    eine halbe Datei. Atomares Schreiben benötigt kurzzeitig den vollen Platz zusätzlich zur alten Datei."""
+    import shutil
+
+    target = Path(path)
+    probe = target.parent
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    try:
+        free = shutil.disk_usage(probe).free
+    except OSError:
+        return                                  # nicht ermittelbar → nicht blockieren
+    need = int(needed * (1 + margin)) + (1 << 20)
+    if free < need:
+        raise OSError(f"Zu wenig Speicherplatz für '{target.name}': benötigt ca. {need / 2**20:.0f} MB, frei sind "
+                      f"{free / 2**20:.0f} MB auf '{probe}'. Platz schaffen oder einen anderen Ordner wählen.")
+
+
+def atomic_save(obj: Any, path: str | Path) -> str:
+    """``torch.save`` atomar → SHA-256 der geschriebenen Datei. Prüft vorher den freien Platz."""
+    import torch
+
+    ensure_space(path, estimate_bytes(obj))
     return _atomic(path, lambda w: torch.save(obj, w))
 
 

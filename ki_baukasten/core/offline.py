@@ -73,7 +73,7 @@ class RuntimeConfig(BaseConfig):
 
 # ---------------------------------------------------------------------------------------------- Zustand
 _LOCK = threading.RLock()
-_state: dict[str, Any] = {"offline": False, "guard": "aus", "orig": None}
+_state: dict[str, Any] = {"offline": False, "guard": "aus", "orig": None, "trust_code": False}
 
 #: Umgebungsvariablen, die Bibliotheken auf Offline stellen (nichts davon überschreibt eine bewusste Nutzerangabe).
 OFFLINE_ENV = {
@@ -84,6 +84,11 @@ OFFLINE_ENV = {
 
 def is_offline() -> bool:
     return bool(_state["offline"])
+
+
+def trust_remote_code_allowed() -> bool:
+    """Hat das Projekt (``runtime.trust_remote_code``) fremden Modell-Code allgemein erlaubt?"""
+    return bool(_state["trust_code"])
 
 
 def set_offline(enabled: bool = True, *, env: bool = True) -> None:
@@ -213,6 +218,7 @@ def apply_runtime(cfg: RuntimeConfig) -> None:
     ``set_network_guard("aus")`` oder ``allow_network()``).
     """
     set_offline(cfg.offline)
+    _state["trust_code"] = bool(cfg.trust_remote_code)
     if _STRENGTH[cfg.network_guard] > _STRENGTH[current_guard()]:
         set_network_guard(cfg.network_guard)
 

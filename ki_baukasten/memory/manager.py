@@ -21,6 +21,7 @@ Zur Laufzeit liefert der Manager den passenden ``autocast()``-Kontext
 from __future__ import annotations
 
 import contextlib
+import os
 import warnings
 from typing import Iterator
 
@@ -157,6 +158,14 @@ class MemoryManager:
         c = self.cfg
         if c.cpu_threads:
             torch.set_num_threads(c.cpu_threads)
+        elif self.device.type == "cpu" and not (os.environ.get("OMP_NUM_THREADS") or os.environ.get("MKL_NUM_THREADS")):
+            # Automatik: Matrixrechnung profitiert nicht von Hyper-Threading – echte Kerne nutzen (ausdrückliche
+            # Nutzerangaben per cpu_threads bzw. OMP_NUM_THREADS gewinnen immer).
+            from .hardware import _physical_cores
+
+            phys = _physical_cores()
+            if phys and torch.get_num_threads() > phys:
+                torch.set_num_threads(phys)
         from .hardware import resolve
 
         #: aufgelöste ``auto``-Einstellungen {name: (wert, begründung)} – siehe ``memory.hardware``
@@ -196,7 +205,12 @@ class MemoryManager:
 
     def prepare_model(self, model: nn.Module, training: bool = True) -> nn.Module:
         c = self.cfg
-        model = model.to(dtype=DTYPES[c.param_dtype]) if c.param_dtype != "float32" else model
+        if c.param_dtype != "float32":
+            model = model.to(dtype=DTYPES[c.param_dtype])
+            if DTYPES[c.param_dtype].itemsize == 2 and c.keep_fp32 != "none":
+                from .precision import fp32_islands
+
+                fp32_islands(model, DTYPES[c.param_dtype], c.keep_fp32)
         model = self.apply_structure(model, training)
         if c.quantization == "fake_quant":
             apply_fake_quant(model, c.quant_bits, c.quant_targets == "linear_conv")

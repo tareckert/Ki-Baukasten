@@ -2287,6 +2287,40 @@ class Project:
         model = self.model if self.model is not None else None
         return report_text(detect(device), resolve(self.config.memory, device, model))
 
+    def compat(self, apply: bool = False) -> list:
+        """Prüft die Einstellungen gegen die echte Hardware (emuliert? wirkungslos? widersprüchlich?).
+
+        ``apply=True`` übernimmt die eindeutigen Korrekturen und prüft erneut."""
+        from .analysis.compat import apply_fixes, check_compat
+
+        n = sum(q.numel() for q in self.model.parameters()) if self.model is not None else None
+        issues = check_compat(self.config, n_params=n)
+        if apply and issues:
+            for line in apply_fixes(self, issues):
+                self._note(f"Kompatibilität: {line}")
+            issues = check_compat(self.config, n_params=n)
+        return issues
+
+    def resource_plan(self, budget_gb: float | None = None, quantization: str | None = None, cache: Any = None) -> Any:
+        """Ressourcenplan für den Betrieb: Gewichte, Cache je Token, empfohlener Kontext/Batch, Varianten (int8/int4)."""
+        from .memory.resources import plan_inference
+
+        return plan_inference(self._ensure_model(), budget_gb=budget_gb, quantization=quantization, cache=cache)
+
+    def precision_recipe(self, name: str | None = None, strict: bool | None = None) -> list[str]:
+        """Wendet ein Präzisionsrezept an (``None`` = das für diese Hardware empfohlene; siehe ``memory.precision``)."""
+        from .memory.precision import apply_recipe, recommend_recipe
+
+        return apply_recipe(self, name or recommend_recipe(), strict=strict)
+
+    def engaged_report(self) -> str:
+        """Soll/Ist: was ist tatsächlich aktiv (Präzision, TF32, Threads, fusionierter Optimierer, compile, LoRA …)?"""
+        from .memory.precision import engaged_report, format_engaged
+
+        mem = self.trainer.mem if self.trainer is not None else MemoryManager(self.config.memory)
+        opt = getattr(self.trainer, "optimizer", None) if self.trainer is not None else None
+        return format_engaged(engaged_report(mem, self.model, opt))
+
     def memory_report(self, batch_size: int | None = None) -> Any:
         model = self._ensure_model()
         t = self.config.training
