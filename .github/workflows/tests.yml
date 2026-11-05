@@ -73,7 +73,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install "numpy<2" "torch==${{ matrix.torch }}" --index-url https://download.pytorch.org/whl/cpu
           pip install -e ".[yaml,dev]"
-      - run: pytest -q -x
+      # Ohne -x: ein Lauf zeigt alle Unverträglichkeiten der alten Version auf einmal.
+      - run: pytest -q --maxfail=30
 
   # Browser-Test des KI-Editors (Drag-and-drop in echtem Chromium). Eigener Job, damit ein Problem mit dem Browser-Download
   # die übrigen Prüfungen nicht rot färbt; ohne Playwright wird der Test lokal übersprungen.

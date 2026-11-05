@@ -288,12 +288,25 @@ def fold_batchnorm(model: nn.Module) -> int:
     return n
 
 
+def torch_export(model: nn.Module, args: tuple, kwargs: dict | None = None, **options: Any) -> Any:
+    """``torch.export.export`` – nicht-strikt, wo die PyTorch-Version das kennt (ab 2.3).
+
+    Der strikte Modus verfolgt den Python-Code mit Dynamo; ältere Versionen (2.3–2.5, dort Standard) können dabei z. B.
+    keine Konfigurationswerte lesen, die über eigene Deskriptoren bereitgestellt werden. Der nicht-strikte Modus führt den
+    Code normal aus und zeichnet nur die Tensor-Operationen auf – in neueren Versionen ohnehin der Standard."""
+    import inspect
+
+    if "strict" in inspect.signature(torch.export.export).parameters:
+        options.setdefault("strict", False)
+    return torch.export.export(model, args, kwargs, **options)
+
+
 def _unused_from_graph(model: nn.Module, args: tuple, kwargs: dict) -> set[str] | None:
     """Namen von Parametern/Puffern, die im exportierten Rechengraphen keine Verwendung haben."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            program = torch.export.export(model, args, kwargs)
+            program = torch_export(model, args, kwargs)
     except Exception:  # noqa: BLE001 - nicht exportierbar → anderer Weg
         return None
     sig = program.graph_signature
@@ -502,12 +515,11 @@ def export_model(model: nn.Module, path: str | Path, fmt: str = "export", exampl
                 dyn_args = tuple(_double_batch(a) for a in args)
                 dyn_kwargs = {k: _double_batch(v) for k, v in kwargs.items()}
                 try:
-                    program = torch.export.export(m, dyn_args, dyn_kwargs,
-                                                  dynamic_shapes=_dynamic_shapes(dyn_args, dyn_kwargs))
+                    program = torch_export(m, dyn_args, dyn_kwargs, dynamic_shapes=_dynamic_shapes(dyn_args, dyn_kwargs))
                 except Exception as exc:  # noqa: BLE001 - manche Modelle brauchen feste Formen
                     report.notes.append(f"Dynamische Formen nicht möglich ({type(exc).__name__}) – feste Formen.")
             if program is None:
-                program = torch.export.export(m, args, kwargs)
+                program = torch_export(m, args, kwargs)
             torch.export.save(program, str(path))
         elif fmt == "torchscript":
             if kwargs:

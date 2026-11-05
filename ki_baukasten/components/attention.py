@@ -679,7 +679,9 @@ class MultiHeadAttention(nn.Module):
             v = v.repeat_interleave(H // Hkv, dim=1)
 
         use_causal = (self.cfg.causal if self.cfg.causal is not None else causal) and is_self
-        tracing = _tracing()                       # beim Export/Tracing weder Dokument-Masken noch geteilte Masken
+        # Beim Export/Tracing weder Dokument-Masken noch geteilte Masken. Symbolische Formen fangen auch den nicht-strikten
+        # Export älterer PyTorch-Versionen ab, der sich nicht als „Export“ zu erkennen gibt.
+        tracing = _tracing() or isinstance(Tq, torch.SymInt) or isinstance(S, torch.SymInt)
         doc = None if tracing else _DOC_IDS.get()
         if doc is not None and not (is_self and cache is None and doc.shape == (B, Tq) and Tq == S):
             doc = None                                             # nur Selbst-Attention über die ganze Folge, nie mit Cache
