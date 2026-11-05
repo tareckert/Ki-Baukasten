@@ -124,16 +124,31 @@ _DOC_IDS: contextvars.ContextVar[torch.Tensor | None] = contextvars.ContextVar("
 _MASK_SHARE: contextvars.ContextVar[dict | None] = contextvars.ContextVar("ki_mask_share", default=None)
 
 
+#: Abfragen „wird gerade verfolgt?“ – beim Import ausgewählt, damit ``_tracing()`` selbst kein ``try``/``getattr``
+#: braucht (ältere Dynamo-Versionen, PyTorch 2.3–2.5, brechen an solchen Konstrukten ab). Unter Dynamo werden
+#: ``torch.compiler.is_compiling()`` bzw. ``torch._dynamo.is_compiling()`` zu ``True`` ausgewertet.
+_TRACE_CHECKS = tuple(fn for fn in (
+    getattr(torch.compiler, "is_compiling", None) if hasattr(torch, "compiler") else None,
+    getattr(getattr(torch, "_dynamo", None), "is_compiling", None),
+    getattr(torch.compiler, "is_exporting", None) if hasattr(torch, "compiler") else None,   # nicht-strikter Export
+    getattr(torch.jit, "is_tracing", None),
+) if fn is not None)
+
+
 def _tracing() -> bool:
     """Läuft gerade ein Export/Trace/``torch.compile``? Dort wäre ein Python-Wörterbuch mit symbolischen Formen als Schlüssel
-    fatal (die Formen würden auf feste Werte festgelegt – der Export verlöre seine dynamischen Größen)."""
-    try:
-        if torch.jit.is_tracing() or torch.compiler.is_compiling():
+    fatal (die Formen würden auf feste Werte festgelegt – der Export verlöre seine dynamischen Größen), und ältere
+    Dynamo-Versionen können weder Kontextmanager noch ``ContextVar``-Zugriffe verfolgen."""
+    for check in _TRACE_CHECKS:
+        if check():
             return True
-        exporting = getattr(torch.compiler, "is_exporting", None)
-        return bool(exporting and exporting())
-    except Exception:  # noqa: BLE001 - ältere PyTorch-Versionen
-        return False
+    return False
+
+
+def masks_shared() -> bool:
+    """Sollen Masken innerhalb dieses Vorwärtslaufs geteilt werden? Nein beim Export/Tracing – dort ruft das Modell
+    ``shared_masks()`` gar nicht erst auf (ältere Dynamo-Versionen können nicht durch Kontextmanager verfolgen)."""
+    return not _tracing()
 
 
 @contextlib.contextmanager
@@ -664,18 +679,16 @@ class MultiHeadAttention(nn.Module):
             v = v.repeat_interleave(H // Hkv, dim=1)
 
         use_causal = (self.cfg.causal if self.cfg.causal is not None else causal) and is_self
-        doc = _DOC_IDS.get()
+        tracing = _tracing()                       # beim Export/Tracing weder Dokument-Masken noch geteilte Masken
+        doc = None if tracing else _DOC_IDS.get()
         if doc is not None and not (is_self and cache is None and doc.shape == (B, Tq) and Tq == S):
             doc = None                                             # nur Selbst-Attention über die ganze Folge, nie mit Cache
         window = self.cfg.window_size if is_self else None
         masks = MaskInfo(Tq, S, use_causal, window, key_padding_mask, x.device, doc)
-        share = _MASK_SHARE.get()
+        share = None if tracing else _MASK_SHARE.get()
         if share is not None:                                       # gleiche Maske wie die Schicht davor (einmal gebaut)
-            try:
-                key = (Tq, S, use_causal, window, id(key_padding_mask), id(doc), x.device)
-                masks = share.setdefault(key, (masks, key_padding_mask, doc))[0]  # Tensoren mitführen: ids bleiben gültig
-            except TypeError:                                       # symbolische Formen (Tracing) sind nicht hashbar → nicht teilen
-                pass
+            key = (Tq, S, use_causal, window, id(key_padding_mask), id(doc), x.device)
+            masks = share.setdefault(key, (masks, key_padding_mask, doc))[0]  # Tensoren mitführen: ids bleiben gültig
         bias = positional.bias(Tq, S, H, x.device, use_causal) if (positional is not None and is_self) else None
         dropout_p = self.cfg.dropout if self.training else 0.0
 
