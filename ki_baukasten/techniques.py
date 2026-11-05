@@ -190,6 +190,15 @@ def _classification(cfg: BaseConfig) -> bool:
         "regression", "time_series", "none")
 
 
+def _optimizer_available(name: str) -> Callable[[BaseConfig], bool]:
+    """Technik nur anbieten, wenn der Optimierer in dieser PyTorch-Version registriert ist."""
+    def check(cfg: BaseConfig) -> bool:
+        from .core.registry import registry
+
+        return name in registry("optimizer")
+    return check
+
+
 def _K(key, title, cat, tip, changes, used_by="", hint="", level=Level.BASIC, also=(), check=None,
        applies=None, off=None) -> Technique:
     return Technique(key, title, cat, tip, changes, used_by, hint, level, also, check, applies, off)
@@ -347,7 +356,8 @@ CATALOG: list[Technique] = [
         {"training.optimizer.name": "adamw8bit"}, "bitsandbytes (Hugging Face)"),
     _K("adafactor", "Adafactor", "grosse_modelle", T(
         "Faktorisierte zweite Momente statt voller Matrizen.", "Optimierer-Speicher fast null.", "Sehr große Modelle."),
-        {"training.optimizer.name": "adafactor"}, "T5, PaLM (Google)", level=Level.ADVANCED),
+        {"training.optimizer.name": "adafactor"}, "T5, PaLM (Google)", "PyTorch ≥ 2.5", level=Level.ADVANCED,
+        applies=_optimizer_available("adafactor")),
     _K("lora", "LoRA-Adapter", "grosse_modelle", T(
         "Basis einfrieren, kleine Zusatzmatrizen trainieren.", "Gradienten/Optimierer nur für ~1 % der Parameter.",
         "Feintuning großer Modelle."), {"memory.lora.enabled": True}, "Microsoft LoRA, Hugging Face PEFT",

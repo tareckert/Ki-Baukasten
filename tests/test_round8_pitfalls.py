@@ -128,3 +128,17 @@ def test_export_scope_marks_exports_for_older_torch_versions():
     with export_scope():
         assert is_exporting()
     assert not is_exporting()
+
+
+def test_techniques_needing_a_missing_optimizer_are_not_offered(monkeypatch):
+    """PyTorch 2.3/2.4 kennen kein torch.optim.Adafactor – die Technik darf dann nicht 'an'-schaltbar sein."""
+    import dataclasses
+
+    from ki_baukasten import techniques
+
+    unavailable = techniques._optimizer_available("gibt_es_nicht")
+    catalog = [dataclasses.replace(t, applies=unavailable) if t.key == "adafactor" else t for t in techniques.CATALOG]
+    monkeypatch.setattr(techniques, "CATALOG", catalog)
+    monkeypatch.setattr(techniques, "BY_KEY", {t.key: t for t in catalog})
+    p = Project.from_preset("tabellen_klassifikation")
+    assert next(r.status for r in p.techniques() if r.technique.key == "adafactor") == "nicht_anwendbar"

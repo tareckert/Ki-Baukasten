@@ -230,10 +230,13 @@ class MixtureOfExperts(nn.Module):
             top_w = top_w * (torch.rand_like(top_w) > c.expert_dropout)
 
         flat_i = top_i.reshape(-1)
-        counts = torch.bincount(flat_i, minlength=c.num_experts)
         if is_exporting():
+            # bincount hat eine datenabhängige Ausgabelänge, die ältere Exporte (PyTorch < 2.6) nicht verfolgen können;
+            # one_hot(...).sum(0) liefert dieselben Zählwerte mit fester Form.
+            counts = torch.nn.functional.one_hot(flat_i, c.num_experts).sum(0)
             out = self._dense(flat, top_w, top_i)
         else:
+            counts = torch.bincount(flat_i, minlength=c.num_experts)
             out = self._dispatch(flat, top_w, flat_i, counts, n_tokens)
         for expert in self.shared:
             out = out + expert(flat)

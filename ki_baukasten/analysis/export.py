@@ -289,19 +289,29 @@ def fold_batchnorm(model: nn.Module) -> int:
 
 
 def torch_export(model: nn.Module, args: tuple, kwargs: dict | None = None, **options: Any) -> Any:
-    """``torch.export.export`` – nicht-strikt, wo die PyTorch-Version das kennt (ab 2.3).
+    """``torch.export.export`` – nicht-strikt, wo die PyTorch-Version das kennt (ab 2.3), sonst/ersatzweise strikt.
 
     Der strikte Modus verfolgt den Python-Code mit Dynamo; ältere Versionen (2.3–2.5, dort Standard) können dabei z. B.
     keine Konfigurationswerte lesen, die über eigene Deskriptoren bereitgestellt werden. Der nicht-strikte Modus führt den
-    Code normal aus und zeichnet nur die Tensor-Operationen auf – in neueren Versionen ohnehin der Standard."""
+    Code normal aus und zeichnet nur die Tensor-Operationen auf – in neueren Versionen ohnehin der Standard. Scheitert er
+    (ältere Versionen haben dort Lücken), wird einmal strikt exportiert; scheitert auch das, gilt der erste Fehler."""
     import inspect
 
     from ..core.runtime import export_scope
 
-    if "strict" in inspect.signature(torch.export.export).parameters:
-        options.setdefault("strict", False)
+    retry_strict = "strict" in inspect.signature(torch.export.export).parameters and "strict" not in options
+    if retry_strict:
+        options["strict"] = False
     with export_scope():                         # auch ältere Versionen erkennen so den Export (core.runtime)
-        return torch.export.export(model, args, kwargs, **options)
+        try:
+            return torch.export.export(model, args, kwargs, **options)
+        except Exception as first:
+            if not retry_strict:
+                raise
+            try:
+                return torch.export.export(model, args, kwargs, **{**options, "strict": True})
+            except Exception:  # noqa: BLE001 - der Fehler des bevorzugten Modus ist aussagekräftiger
+                raise first from None
 
 
 def _unused_from_graph(model: nn.Module, args: tuple, kwargs: dict) -> set[str] | None:
