@@ -62,9 +62,16 @@ def test_save_load_keeps_results_and_exact_config(tmp_path):
     q = Project.load(tmp_path / "a")
     assert q.last_test == p.last_test and q.last_baseline == p.last_baseline and q.last_calibration
     assert q.config.to_dict() == Project.from_file(tmp_path / "a" / "projekt.json").config.to_dict()
-    assert q.model_card() == p.model_card()
+    assert _card(q) == _card(p)
     q.save(tmp_path / "b")
-    assert Project.load(tmp_path / "b").model_card() == p.model_card()
+    assert _card(Project.load(tmp_path / "b")) == _card(p)
+
+
+def _card(project) -> str:
+    """Modellkarte ohne den Erstellungszeitpunkt (sonst wackelt der Vergleich über eine Sekundengrenze)."""
+    import re
+
+    return re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00", "<zeit>", project.model_card())
 
 
 def test_pbt_keeps_trained_model_and_its_settings():

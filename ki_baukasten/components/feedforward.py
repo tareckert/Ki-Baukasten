@@ -230,16 +230,18 @@ class MixtureOfExperts(nn.Module):
             top_w = top_w * (torch.rand_like(top_w) > c.expert_dropout)
 
         flat_i = top_i.reshape(-1)
-        if is_exporting():
-            # bincount hat eine datenabhängige Ausgabelänge, die ältere Exporte (PyTorch < 2.6) nicht verfolgen können;
-            # one_hot(...).sum(0) liefert dieselben Zählwerte mit fester Form.
-            counts = torch.nn.functional.one_hot(flat_i, c.num_experts).sum(0)
+        exporting = is_exporting()
+        if exporting:
             out = self._dense(flat, top_w, top_i)
         else:
             counts = torch.bincount(flat_i, minlength=c.num_experts)
             out = self._dispatch(flat, top_w, flat_i, counts, n_tokens)
         for expert in self.shared:
             out = out + expert(flat)
+        if exporting:
+            # Beim Export: kein bincount (datenabhängige Länge) und keine Hilfsverluste/Lastanteile – die sind dort
+            # bedeutungslos, und ältere Versionen (PyTorch 2.5) verbieten, beim Export Tensor-Attribute zu setzen.
+            return out.reshape(shape)
 
         # --- Hilfsverluste ---------------------------------------------------
         load = counts.float() / max(1, flat_i.numel())  # Anteil der Zuweisungen pro Experte

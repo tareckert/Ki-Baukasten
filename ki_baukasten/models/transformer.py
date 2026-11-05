@@ -599,10 +599,11 @@ class Transformer(BaseModel):
     def _embed(self, x: torch.Tensor, embed: nn.Module, mask: torch.Tensor | None, with_prefix: bool = True,
                offset: int = 0):
         c = self.config
-        if embed is self.embed and c.input_type == "patches":
-            h = embed(x).flatten(2).transpose(1, 2)
-        else:
-            h = embed(x)
+        h = embed(x)
+        if c.input_type == "patches" and h.dim() == 4:
+            # Patch-Embedding (Conv2d) [B, D, H', W'] → [B, N, D]. Bewusst an der Form erkannt, nicht per
+            # ``embed is self.embed``: beim Export älterer PyTorch-Versionen ist das Modul dort ein anderes Objekt.
+            h = h.flatten(2).transpose(1, 2)
         scale = c.embedding_scale if c.embedding_scale is not None else c.positional.name == "sinusoidal"
         if scale:
             h = h * (c.d_model ** 0.5)
