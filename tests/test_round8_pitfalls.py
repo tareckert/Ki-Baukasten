@@ -148,7 +148,7 @@ def test_dynamic_export_without_dim_auto(monkeypatch, tmp_path):
     """PyTorch < 2.5 kennt kein Dim.AUTO: früher fiel der Export still auf feste Formen zurück, jetzt benannte Achsen."""
     from ki_baukasten.analysis.export import export_model
 
-    monkeypatch.delattr(torch.export.Dim, "AUTO")
+    monkeypatch.delattr(torch.export.Dim, "AUTO", raising=False)          # unter PyTorch < 2.5 ohnehin nicht da
     torch.manual_seed(0)
     model = build_model({"name": "transformer", "args": {"vocab_size": 40, "d_model": 32, "n_layers": 2,
                                                          "max_seq_len": 64}}).eval()
