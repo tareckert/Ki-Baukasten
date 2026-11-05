@@ -142,3 +142,19 @@ def test_techniques_needing_a_missing_optimizer_are_not_offered(monkeypatch):
     monkeypatch.setattr(techniques, "BY_KEY", {t.key: t for t in catalog})
     p = Project.from_preset("tabellen_klassifikation")
     assert next(r.status for r in p.techniques() if r.technique.key == "adafactor") == "nicht_anwendbar"
+
+
+def test_dynamic_export_without_dim_auto(monkeypatch, tmp_path):
+    """PyTorch < 2.5 kennt kein Dim.AUTO: früher fiel der Export still auf feste Formen zurück, jetzt benannte Achsen."""
+    from ki_baukasten.analysis.export import export_model
+
+    monkeypatch.delattr(torch.export.Dim, "AUTO")
+    torch.manual_seed(0)
+    model = build_model({"name": "transformer", "args": {"vocab_size": 40, "d_model": 32, "n_layers": 2,
+                                                         "max_seq_len": 64}}).eval()
+    path, report = export_model(model, tmp_path / "modell", "export", example=torch.randint(0, 40, (1, 16)),
+                                return_report=True)
+    y = torch.randint(0, 40, (3, 21))                        # andere Batchgröße und Länge als beim Export
+    with torch.no_grad():
+        assert torch.allclose(torch.export.load(str(path)).module()(y), model(y), atol=1e-5)
+    assert not any("nicht möglich" in n for n in report.notes)

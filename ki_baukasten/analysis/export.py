@@ -154,22 +154,27 @@ def _as_call(example: Any) -> tuple[tuple, dict]:
     return (example,), {}
 
 
-def _dims(a: Any) -> Any:
+def _dynamic_shapes(args: tuple, kwargs: dict, length: bool = True) -> Any:
+    """Batch (und bei Sequenzen die Länge) dynamisch halten – Bilder: nur der Batch.
+
+    Ab PyTorch 2.5 bestimmt ``Dim.AUTO`` die erlaubten Bereiche selbst. Ältere Versionen bekommen benannte Achsen, die
+    alle Eingaben gemeinsam nutzen (gleicher Batch, gleiche Länge); ``length=False`` hält dort nur den Batch dynamisch."""
     from torch.export import Dim
 
-    if not isinstance(a, torch.Tensor) or a.dim() == 0:
-        return None
-    dims = {0: Dim.AUTO}
-    if a.dim() in (2, 3) and not (a.dim() == 2 and a.is_floating_point()):
-        dims[1] = Dim.AUTO   # [B, T] Tokens bzw. [B, T, F] Zeitreihen
-    return dims
+    auto = getattr(Dim, "AUTO", None)
+    batch, seq = (auto, auto) if auto is not None else (Dim("batch"), Dim("length"))
 
+    def dims(a: Any) -> Any:
+        if not isinstance(a, torch.Tensor) or a.dim() == 0:
+            return None
+        out = {0: batch}
+        if length and a.dim() in (2, 3) and not (a.dim() == 2 and a.is_floating_point()):
+            out[1] = seq     # [B, T] Tokens bzw. [B, T, F] Zeitreihen
+        return out
 
-def _dynamic_shapes(args: tuple, kwargs: dict) -> Any:
-    """Batch (und bei Sequenzen die Länge) dynamisch halten – Bilder: nur der Batch."""
     if kwargs:
-        return {k: _dims(v) for k, v in kwargs.items()}
-    return tuple(_dims(a) for a in args)
+        return {k: dims(v) for k, v in kwargs.items()}
+    return tuple(dims(a) for a in args)
 
 
 def _double_batch(x: Any) -> Any:
@@ -527,10 +532,20 @@ def export_model(model: nn.Module, path: str | Path, fmt: str = "export", exampl
             if cfg.dynamic:
                 dyn_args = tuple(_double_batch(a) for a in args)
                 dyn_kwargs = {k: _double_batch(v) for k, v in kwargs.items()}
-                try:
-                    program = torch_export(m, dyn_args, dyn_kwargs, dynamic_shapes=_dynamic_shapes(dyn_args, dyn_kwargs))
-                except Exception as exc:  # noqa: BLE001 - manche Modelle brauchen feste Formen
-                    report.notes.append(f"Dynamische Formen nicht möglich ({type(exc).__name__}) – feste Formen.")
+                # Ältere PyTorch-Versionen (ohne Dim.AUTO) kennen den erlaubten Längenbereich nicht → notfalls nur Batch.
+                variants = (True,) if hasattr(torch.export.Dim, "AUTO") else (True, False)
+                failure: Exception | None = None
+                for with_length in variants:
+                    try:
+                        program = torch_export(m, dyn_args, dyn_kwargs,
+                                               dynamic_shapes=_dynamic_shapes(dyn_args, dyn_kwargs, with_length))
+                        break
+                    except Exception as exc:  # noqa: BLE001 - manche Modelle brauchen feste Formen
+                        failure = failure or exc
+                if program is None and failure is not None:
+                    report.notes.append(f"Dynamische Formen nicht möglich ({type(failure).__name__}) – feste Formen.")
+                elif program is not None and not with_length:
+                    report.notes.append("Nur die Batchgröße ist dynamisch (diese PyTorch-Version kennt kein Dim.AUTO).")
             if program is None:
                 program = torch_export(m, args, kwargs)
             torch.export.save(program, str(path))
