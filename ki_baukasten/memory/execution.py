@@ -17,11 +17,14 @@ import torch
 
 _OOM_TEXT = ("out of memory", "can't allocate memory", "cannot allocate memory", "not enough memory",
              "mps backend out of memory")
+#: ``torch.OutOfMemoryError`` gibt es erst ab PyTorch 2.4; ``torch.cuda.OutOfMemoryError`` schon länger.
+OOM_ERRORS: tuple[type[BaseException], ...] = tuple({t for t in (getattr(torch, "OutOfMemoryError", None),
+                                                                  getattr(torch.cuda, "OutOfMemoryError", None)) if t})
 
 
 def is_oom(exc: BaseException) -> bool:
     """``True`` für Speicherfehler (CUDA, MPS, CPU-Allokator)."""
-    if isinstance(exc, getattr(torch, "OutOfMemoryError", ())):
+    if isinstance(exc, OOM_ERRORS):
         return True
     text = str(exc).lower()
     return isinstance(exc, (RuntimeError, MemoryError)) and any(t in text for t in _OOM_TEXT)

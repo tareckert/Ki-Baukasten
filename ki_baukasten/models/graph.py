@@ -191,7 +191,8 @@ class GraphModel(BaseModel):
         values.update(kwargs)
         missing = [n for n in self.input_names if n not in values]
         if missing:
-            raise ValueError(f"Fehlende Eingänge: {missing}")
+            raise ConfigError(f"Dem freien Netz fehlen die Eingänge {missing} (bekommen: {sorted(values)}) – Namen der "
+                              "Eingänge an die Daten anpassen.")
         for name, srcs in self.plan:
             tensors = [values[s] for s in srcs]
             h = self.merges[name](*tensors) if len(tensors) > 1 else tensors[0]

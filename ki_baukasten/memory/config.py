@@ -117,6 +117,21 @@ class MemoryConfig(BaseConfig):
         "16 Bit halbiert den Speicher für Gewichte und Gradienten.",
         "Reines bf16-Training großer Modelle; sonst float32 + mixed_precision.",
     ))
+    keep_fp32 = Param("auto", choices={
+        "auto": "bei 16-Bit-Gewichten: Normen in float32 (sonst nichts zu tun)",
+        "none": "alles in param_dtype (kleinster Speicher, riskanter)",
+        "norms": "Normschichten in float32",
+        "norms_head": "Normschichten und Ausgabekopf in float32",
+        "alle": "Normen, Ausgabekopf und Embeddings in float32",
+    }, group="Präzision", level=Level.ADVANCED, tooltip=T(
+        "Welche empfindlichen Schichten bei reinem 16-Bit-Training (param_dtype) in float32 bleiben.",
+        "Normen, Ausgabekopf und Embeddings verlieren in 16 Bit am meisten Genauigkeit; sie kosten in float32 kaum Speicher.",
+        "auto; 'norms_head' für Sprachmodelle mit großem Vokabular.",
+        "Wirkt nur, wenn param_dtype float16/bfloat16 ist."))
+    strict_precision = Param(False, group="Präzision", level=Level.ADVANCED, tooltip=T(
+        "Streng: eine fest gewählte Präzision, die das Gerät nicht kann (z. B. bf16 auf Turing-GPUs), ist ein Fehler.",
+        "Verhindert, dass ein Lauf unbemerkt emuliert, langsam oder anders als gedacht rechnet.",
+        "Reproduzierbare Experimente und Benchmarks; aus für 'läuft einfach'."))
     mixed_precision = Param("auto", choices={
         "auto": "automatisch je Gerät: bf16 ab NVIDIA Ampere, fp16 auf Volta/Turing, sonst aus",
         "none": "alles in param_dtype",
@@ -161,6 +176,20 @@ class MemoryConfig(BaseConfig):
     ))
     quant_bits = Param(8, min=2, max=16, group="Quantisierung", level=Level.ADVANCED, tooltip=T(
         "Bitbreite für fake_quant.", "Weniger Bits = kleiner, ungenauer.", "8 (sicher), 4 (aggressiv)."))
+    quant_embeddings = Param(False, group="Quantisierung", level=Level.ADVANCED, tooltip=T(
+        "Auch Embedding-Tabellen als int8 speichern (eine Skala je Zeile).",
+        "Vokabular × Breite ist bei kleineren Modellen oft der größte Einzelposten; int8 spart ¾ davon. Mit dem Ausgabekopf "
+        "geteilte Embeddings (Weight Tying) bleiben unverändert.", "Inferenz/Edge mit großem Vokabular.",
+        "Wirkt nur zusammen mit einer Gewichts-Quantisierung (int8/int4/nf4/pal4)."))
+    master_weights = Param("auto", choices={
+        "auto": "an, wenn param_dtype 16 Bit ist (bf16/fp16), sonst aus",
+        "an": "float32-Hauptgewichte neben den 16-Bit-Gewichten (+4 Byte/Parameter, genaue Updates)",
+        "aus": "Optimierer rechnet direkt in den 16-Bit-Gewichten (kleine Updates gehen verloren)"},
+        group="Präzision", level=Level.ADVANCED, tooltip=T(
+        "Hält bei reinem 16-Bit-Training eine float32-Kopie der Gewichte, auf der der Optimierer rechnet.",
+        "bf16 hat nur ~3 Dezimalstellen: Updates, die kleiner als 1/256 des Gewichts sind, verschwinden sonst vollständig. "
+        "Mit Hauptgewichten lernt das Modell wie in float32 – bei halbem Speicher für Aktivierungen und Gewichte im Vorwärtslauf.",
+        "auto lassen; aus nur zum Speichersparen."))
     quant_group_size = Param(128, type=int, min=8, nullable=True, group="Quantisierung", level=Level.ADVANCED,
                              tooltip=T(
         "Gruppengröße: so viele Gewichte einer Zeile teilen sich eine Skala (None = eine Skala pro Ausgabekanal).",

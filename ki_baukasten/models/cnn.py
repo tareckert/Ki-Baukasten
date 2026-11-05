@@ -25,7 +25,10 @@ Aufbau
 
 from __future__ import annotations
 
+from typing import Any
+
 import torch
+import torch.nn.functional as F
 from torch import nn
 
 from ..components.layers import DropPath, GlobalPool, SqueezeExcitation, _conv_cls
@@ -192,6 +195,34 @@ class CNNConfig(ModelConfig):
 # Blöcke
 # ===========================================================================
 
+_PAD_MODE = {"zeros": "constant", "reflect": "reflect", "replicate": "replicate", "circular": "circular"}
+
+
+class _AsymPad(nn.Module):
+    """Asymmetrische Polsterung (links ⌊P/2⌋, rechts ⌈P/2⌉ je Raumachse) – für gerade Kernel."""
+
+    def __init__(self, dims: int, total: int, mode: str):
+        super().__init__()
+        self.pad = [total // 2, total - total // 2] * dims
+        self.mode = _PAD_MODE.get(mode, "constant")
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return F.pad(x, self.pad, mode=self.mode)
+
+
+def _padded_conv(Conv: type, dims: int, cin: int, cout: int, k: int, stride: int, dilation: int, groups: int,
+                 **kw: Any) -> nn.Module:
+    """Faltung mit Gesamtpolsterung Dilation·(k−1): Ausgabegröße ⌈n/s⌉ für jede Kernelgröße.
+
+    Ungerade Kernel: symmetrisch (wie gewohnt, ``padding = Dilation·k//2``). Gerade Kernel: die Polsterung ist
+    ungerade und wird vorab asymmetrisch angelegt – sonst passen Haupt- und Abkürzungspfad nicht zusammen."""
+    total = dilation * (k - 1)
+    if total % 2 == 0:
+        return Conv(cin, cout, k, stride, total // 2, dilation=dilation, groups=groups, **kw)
+    mode = kw.pop("padding_mode", "zeros")
+    return nn.Sequential(_AsymPad(dims, total, mode), Conv(cin, cout, k, stride, 0, dilation=dilation, groups=groups, **kw))
+
+
 class ConvBlock(nn.Module):
     """Ein Block gemäß ``block_type``."""
 
@@ -199,8 +230,11 @@ class ConvBlock(nn.Module):
         super().__init__()
         Conv = _conv_cls(dims)
         k, t = cfg.kernel_size, cfg.block_type
-        pad = (k // 2) * cfg.dilation
         common = dict(bias=cfg.bias, padding_mode=cfg.padding_mode)
+
+        def kconv(ci: int, co: int, s: int, dilation: int = cfg.dilation, groups: int = 1, **kw: Any) -> nn.Module:
+            """k×k-Faltung, deren Ausgabe ⌈n/s⌉ groß ist – wie die 1×1-Abkürzung, für jede Kernelgröße."""
+            return _padded_conv(Conv, dims, ci, co, k, s, dilation, groups, **{**common, **kw})
 
         def norm(c: int) -> nn.Module:
             return build_norm(cfg.norm, c, dims)
@@ -211,31 +245,31 @@ class ConvBlock(nn.Module):
         self.residual = t in ("residual", "bottleneck", "inverted_residual", "convnext")
         layers: list[nn.Module] = []
         if t == "plain":
-            layers = [Conv(cin, cout, k, stride, pad, dilation=cfg.dilation, groups=cfg.groups, **common), norm(cout), act()]
+            layers = [kconv(cin, cout, stride, groups=cfg.groups), norm(cout), act()]
         elif t == "residual":
-            layers = [Conv(cin, cout, k, stride, pad, dilation=cfg.dilation, groups=cfg.groups, **common), norm(cout), act(),
-                      Conv(cout, cout, k, 1, pad, dilation=cfg.dilation, **common), norm(cout)]
+            layers = [kconv(cin, cout, stride, groups=cfg.groups), norm(cout), act(),
+                      kconv(cout, cout, 1), norm(cout)]
         elif t == "bottleneck":
             mid = max(1, int(cout / cfg.expansion))
             mid = max(cfg.groups, mid // cfg.groups * cfg.groups)
             layers = [Conv(cin, mid, 1, **common), norm(mid), act(),
-                      Conv(mid, mid, k, stride, pad, dilation=cfg.dilation, groups=cfg.groups, **common), norm(mid), act(),
+                      kconv(mid, mid, stride, groups=cfg.groups), norm(mid), act(),
                       Conv(mid, cout, 1, **common), norm(cout)]
         elif t == "inverted_residual":
             mid = max(1, int(cin * cfg.expansion))
             layers = []
             if mid != cin:
                 layers += [Conv(cin, mid, 1, **common), norm(mid), act()]
-            layers += [Conv(mid, mid, k, stride, pad, dilation=cfg.dilation, groups=mid, **common), norm(mid), act()]
+            layers += [kconv(mid, mid, stride, groups=mid), norm(mid), act()]
             if cfg.se_ratio:
                 layers.append(SqueezeExcitation(mid, cfg.se_ratio, cfg.activation.build(), nn.Sigmoid()))
             layers += [Conv(mid, cout, 1, **common), norm(cout)]
         elif t == "convnext":
             mid = max(1, int(cout * cfg.expansion))
-            layers = [Conv(cin, cout, k, stride, pad, groups=cin if cin == cout else 1, **common), norm(cout),
+            layers = [kconv(cin, cout, stride, dilation=1, groups=cin if cin == cout else 1), norm(cout),
                       Conv(cout, mid, 1, bias=True), act(), Conv(mid, cout, 1, bias=True)]
         elif t == "depthwise_separable":
-            layers = [Conv(cin, cin, k, stride, pad, groups=cin, **common), norm(cin), act(),
+            layers = [kconv(cin, cin, stride, groups=cin), norm(cin), act(),
                       Conv(cin, cout, 1, **common), norm(cout), act()]
         if cfg.se_ratio and t not in ("inverted_residual",):
             layers.append(SqueezeExcitation(cout, cfg.se_ratio, cfg.activation.build(), nn.Sigmoid()))

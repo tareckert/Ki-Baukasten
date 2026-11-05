@@ -218,7 +218,7 @@ class TechniqueWindow(tk.Toplevel):
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True, padx=6, pady=6)
         self.tabs: dict[str, _Scrollable] = {}
-        for key, (title, desc) in CATEGORIES.items():
+        for key, (title, _desc) in CATEGORIES.items():
             frame = _Scrollable(self.notebook)
             self.notebook.add(frame, text=self.SHORT.get(key, title))
             self.tabs[key] = frame

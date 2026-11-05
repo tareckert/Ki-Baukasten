@@ -84,6 +84,25 @@ class ServeConfig(BaseConfig):
         "Höchstens so viele Beispiele je Anfrage.", "Schützt Speicher und Antwortzeit.", "64–1024."))
     max_body_mb = Param(16.0, min=0.1, tooltip=T(
         "Maximale Größe einer Anfrage in MB.", "Schutz vor zu großen Anfragen.", "16."), level=Level.ADVANCED)
+    timeout_s = Param(30.0, min=1.0, level=Level.ADVANCED, tooltip=T(
+        "Zeitlimit je Verbindung für Lesen/Schreiben in Sekunden.",
+        "Langsame oder hängende Gegenstellen blockieren keine Threads auf Dauer.", "30."))
+    max_connections = Param(16, min=1, level=Level.ADVANCED, tooltip=T(
+        "Höchstzahl gleichzeitig offener Verbindungen; darüber antwortet der Dienst sofort mit 503.",
+        "Schutz vor Überlastung (ein Thread je Verbindung).", "16."))
+    rate_limit_per_minute = Param(120, type=int, min=1, nullable=True, level=Level.ADVANCED, tooltip=T(
+        "Anfragen je Minute und Absender (API-Schlüssel bzw. Adresse); darüber 429 (None = unbegrenzt).",
+        "Ein einzelner Absender kann den Dienst nicht fluten.", "60–600."), off=None, on=120)
+    queue_timeout_s = Param(60.0, min=0.0, level=Level.ADVANCED, tooltip=T(
+        "So lange wartet eine Anfrage höchstens auf das Modell (es rechnet eine Anfrage nach der anderen); "
+        "danach 503.", "Eine lange Anfrage hält nicht alle anderen unbegrenzt auf.", "60."))
+    max_new_tokens = Param(512, min=1, level=Level.ADVANCED, tooltip=T(
+        "Obergrenze für max_new_tokens bei /frage und /generieren.", "Begrenzt Rechenzeit je Anfrage.", "256–2048."))
+    max_beams = Param(8, min=1, level=Level.ADVANCED, tooltip=T(
+        "Obergrenze für num_beams (Beam Search).", "Beam Search kostet num_beams-mal so viel.", "4–8."))
+    access_log = Param(True, level=Level.ADVANCED, tooltip=T(
+        "Jede Anfrage protokollieren (Logger 'ki_baukasten.serve': Absender, Pfad, Status, Dauer).",
+        "Nachvollziehbarkeit im Betrieb.", "an."))
 
 
 class DeploymentConfig(BaseConfig):

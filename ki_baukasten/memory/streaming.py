@@ -63,6 +63,8 @@ from torch.autograd.function import once_differentiable
 from torch.func import functional_call
 from torch.utils._pytree import tree_flatten, tree_unflatten
 
+from .offload import _owner  # noqa: E402 - eine gemeinsame Pfadauflösung
+
 
 @dataclass
 class StreamState:
@@ -292,7 +294,7 @@ class DiskWeights:
         torch.save({n: t.detach().cpu().contiguous() for n, t in {**frozen, **bufs}.items()}, self.path)
         self.names = list(frozen) + list(bufs)
         self._mm: dict[str, torch.Tensor] | None = None
-        for n, p in frozen.items():
+        for _name, p in frozen.items():
             p.data = torch.empty(0, dtype=p.dtype)
         for n, b in bufs.items():
             owner, attr = _owner(module, n)
@@ -317,14 +319,6 @@ class DiskWeights:
             else:
                 owner, attr = _owner(module, n)
                 owner._buffers[attr] = t.clone().to(device)
-
-
-def _owner(root: nn.Module, dotted: str) -> tuple[nn.Module, str]:
-    parts = dotted.split(".")
-    mod = root
-    for part in parts[:-1]:
-        mod = getattr(mod, part)
-    return mod, parts[-1]
 
 
 def enable_block_streaming(model: nn.Module, blocks: list[nn.Module], device: torch.device,

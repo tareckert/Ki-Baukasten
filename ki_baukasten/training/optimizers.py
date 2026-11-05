@@ -37,7 +37,7 @@ from typing import Any
 import torch
 from torch.optim import Optimizer
 
-from ..core import BaseConfig, Level, Param, T, create_registry
+from ..core import BaseConfig, ConfigError, Level, Param, T, create_registry
 
 OPTIMIZERS = create_registry(
     "optimizer",
@@ -402,6 +402,29 @@ R = OPTIMIZERS.register
 
 
 _FUSED_DEVICES = ("cuda", "cpu", "mps", "xpu")
+_FUSED_OK: dict[tuple[type, str, torch.dtype], bool] = {}
+
+
+def _fused_works(cls: type, params: list[torch.Tensor], kw: dict[str, Any]) -> bool:
+    """Rechnet ``cls(..., fused=True)`` auf diesen Geräten und Datentypen wirklich?
+
+    Ältere PyTorch-Versionen (CPU vor 2.4) bauen den fusionierten Optimierer zwar, scheitern aber erst beim ersten
+    ``step()`` mit ``NotImplementedError``. Deshalb ein Probeschritt auf einem Mini-Tensor – einmal je Klasse, Gerät und
+    Datentyp gemerkt, kostet also praktisch nichts."""
+    probes = {(cls, p.device.type, p.dtype): p for p in params}
+    for key, ref in probes.items():
+        if key not in _FUSED_OK:
+            try:
+                probe = torch.zeros(2, device=ref.device, dtype=ref.dtype, requires_grad=True)
+                opt = cls([probe], **kw, fused=True)
+                probe.grad = torch.zeros_like(probe)
+                opt.step()
+                _FUSED_OK[key] = True
+            except Exception:  # noqa: BLE001 - jede Ausnahme heißt: hier nicht verfügbar
+                _FUSED_OK[key] = False
+        if not _FUSED_OK[key]:
+            return False
+    return True
 
 
 def _fast(cls: type, a: BaseConfig, groups: Any, **kw: Any) -> torch.optim.Optimizer:
@@ -418,8 +441,12 @@ def _fast(cls: type, a: BaseConfig, groups: Any, **kw: Any) -> torch.optim.Optim
     floating = all(p.is_floating_point() for p in params)
     attempts: list[dict[str, Any]] = []
     if fused is None and floating and len(devices) == 1 and devices <= set(_FUSED_DEVICES):
-        attempts += [{"fused": True}, {"foreach": True}]
+        attempts += ([{"fused": True}] if _fused_works(cls, params, kw) else []) + [{"foreach": True}]
     elif fused:
+        if floating and not _fused_works(cls, params, kw):
+            raise ConfigError(f"Der fusionierte {cls.__name__} rechnet mit PyTorch {torch.__version__} auf "
+                              f"{', '.join(sorted(devices))} nicht (CPU erst ab PyTorch 2.4). 'fused' leer lassen "
+                              "(automatisch) oder ausschalten.", "training.optimizer.fused")
         attempts.append({"fused": True})
     attempts.append({})
     last: Exception | None = None

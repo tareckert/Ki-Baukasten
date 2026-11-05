@@ -33,6 +33,8 @@ verwenden.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import math
 from dataclasses import dataclass, field
 
@@ -40,7 +42,8 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
-from ..core import BaseConfig, ComponentParam, Level, Param, T, create_registry
+from ..core import ConfigError, BaseConfig, ComponentParam, Level, Param, T, create_registry
+from ..core.runtime import export_marked
 from .normalization import build_norm
 
 KERNELS = create_registry(
@@ -77,20 +80,23 @@ class MaskInfo:
     window: int | None
     key_padding_mask: torch.Tensor | None
     device: torch.device
+    doc_ids: torch.Tensor | None = None       # [B, T]: Dokument-Nummer je Position (gepackte Sequenzen) – nur gleiche Dokumente sehen sich
     _cache: torch.Tensor | None = field(default=None, repr=False)
 
     @property
     def is_empty(self) -> bool:
-        return not self.causal and self.window is None and self.key_padding_mask is None
+        return not self.causal and self.window is None and self.key_padding_mask is None and self.doc_ids is None
 
     @property
     def is_simple_causal(self) -> bool:
-        return self.causal and self.window is None and self.key_padding_mask is None and self.q_len == self.k_len
+        return (self.causal and self.window is None and self.key_padding_mask is None and self.doc_ids is None
+                and self.q_len == self.k_len)
 
     @property
     def is_decode_step(self) -> bool:
         """Generierung mit Cache: ein Query hinter allen Keys – kausal erlaubt es alle (ohne Fenster/Padding)."""
-        return self.causal and self.window is None and self.key_padding_mask is None and self.q_len == 1
+        return self.causal and self.window is None and self.key_padding_mask is None and self.doc_ids is None \
+            and self.q_len == 1
 
     def combined(self) -> torch.Tensor | None:
         """Boolesche Maske ``[B|1, 1, T, S]`` (``True`` = erlaubt) oder ``None``."""
@@ -108,8 +114,73 @@ class MaskInfo:
         mask = allowed.view(1, 1, self.q_len, self.k_len)
         if self.key_padding_mask is not None:
             mask = mask & self.key_padding_mask.bool().view(-1, 1, 1, self.k_len)
+        if self.doc_ids is not None:                       # gepackte Dokumente: nur innerhalb desselben Dokuments
+            d = self.doc_ids
+            mask = mask & (d.unsqueeze(2) == d.unsqueeze(1)).unsqueeze(1)
         self._cache = mask
         return mask
+
+
+_DOC_IDS: contextvars.ContextVar[torch.Tensor | None] = contextvars.ContextVar("ki_doc_ids", default=None)
+_MASK_SHARE: contextvars.ContextVar[dict | None] = contextvars.ContextVar("ki_mask_share", default=None)
+
+
+#: Abfragen „wird gerade verfolgt?“ – beim Import ausgewählt, damit ``_tracing()`` selbst kein ``try``/``getattr``
+#: braucht (ältere Dynamo-Versionen, PyTorch 2.3–2.5, brechen an solchen Konstrukten ab). Unter Dynamo werden
+#: ``torch.compiler.is_compiling()`` bzw. ``torch._dynamo.is_compiling()`` zu ``True`` ausgewertet.
+_TRACE_CHECKS = tuple(fn for fn in (
+    getattr(torch.compiler, "is_compiling", None) if hasattr(torch, "compiler") else None,
+    getattr(getattr(torch, "_dynamo", None), "is_compiling", None),
+    getattr(torch.compiler, "is_exporting", None) if hasattr(torch, "compiler") else None,   # nicht-strikter Export
+    getattr(torch.jit, "is_tracing", None),
+    export_marked,                                                                            # torch_export älterer Versionen
+) if fn is not None)
+
+
+def _tracing() -> bool:
+    """Läuft gerade ein Export/Trace/``torch.compile``? Dort wäre ein Python-Wörterbuch mit symbolischen Formen als Schlüssel
+    fatal (die Formen würden auf feste Werte festgelegt – der Export verlöre seine dynamischen Größen), und ältere
+    Dynamo-Versionen können weder Kontextmanager noch ``ContextVar``-Zugriffe verfolgen."""
+    for check in _TRACE_CHECKS:
+        if check():
+            return True
+    return False
+
+
+def masks_shared() -> bool:
+    """Sollen Masken innerhalb dieses Vorwärtslaufs geteilt werden? Nein beim Export/Tracing – dort ruft das Modell
+    ``shared_masks()`` gar nicht erst auf (ältere Dynamo-Versionen können nicht durch Kontextmanager verfolgen)."""
+    return not _tracing()
+
+
+@contextlib.contextmanager
+def shared_masks():
+    """Innerhalb des Blocks bauen alle Attention-Schichten mit gleicher Form/Fenster/Auffüllung/Dokumenten-Zuordnung die
+    boolesche Maske **nur einmal** (statt je Schicht neu: bei 24 Schichten und Länge 2048 sind das sonst 24 Maskentensoren
+    ``[Batch, 1, T, T]`` je Vorwärtslauf). Verschachtelte Aufrufe nutzen den äußeren Bereich; beim Export/Tracing
+    bleibt das Teilen aus (dynamische Formen)."""
+    if _MASK_SHARE.get() is not None or _tracing():
+        yield
+        return
+    token = _MASK_SHARE.set({})
+    try:
+        yield
+    finally:
+        _MASK_SHARE.reset(token)
+
+
+@contextlib.contextmanager
+def document_attention(doc_ids: torch.Tensor | None):
+    """Innerhalb des Blocks sehen sich in jeder **Selbst-Attention** nur Positionen **desselben Dokuments** (``doc_ids``
+    ``[B, T]``, z. B. aus ``data.packing.pack_documents``) – gepackte Sequenzen verhalten sich wie getrennte Dokumente.
+
+    Gilt für alle Softmax-Kerne (SDPA, manuell, …). Linear-Attention und rekurrente Mixer (SSM, RetNet, Hyena) tragen
+    ihren Zustand über Dokumentgrenzen; dort wirkt nur das Ausblenden des Verlusts an den Grenzen."""
+    token = _DOC_IDS.set(doc_ids)
+    try:
+        yield
+    finally:
+        _DOC_IDS.reset(token)
 
 
 _GQA_OK: bool | None = None
@@ -464,6 +535,12 @@ class AttentionConfig(BaseConfig):
         "Normalisierung des MLA-Latent-Vektors (nur mit kv_compression_dim).",
         "Stabilisiert die Rekonstruktion von Keys/Values.", "DeepSeek: RMSNorm."),
         level=Level.EXPERT, group="Speicher & Geschwindigkeit")
+    kv_cache_expanded = Param(False, tooltip=T(
+        "MLA-lite: statt des Latents die fertig rekonstruierten (und gedrehten) Keys/Values cachen.",
+        "Der Latent-Cache muss in jedem Dekodier-Schritt alle bisherigen Positionen neu aufwärts projizieren und "
+        "drehen – der Aufwand wächst mit der Länge. Der erweiterte Cache rechnet nur die neue Position (gleiche "
+        "Ausgabe), braucht aber wieder den normalen KV-Speicher.", "Schnelles Dekodieren wichtiger als Cache-Größe."),
+        level=Level.EXPERT, group="Speicher & Geschwindigkeit")
 
     def check(self) -> list[str]:
         problems = []
@@ -490,7 +567,8 @@ class MultiHeadAttention(nn.Module):
         self.num_heads = cfg.num_heads
         self.num_kv_heads = cfg.num_kv_heads or cfg.num_heads
         if cfg.head_dim is None and d_model % cfg.num_heads:
-            raise ValueError(f"d_model ({d_model}) ist nicht durch num_heads ({cfg.num_heads}) teilbar – head_dim setzen.")
+            raise ConfigError(f"d_model ({d_model}) ist nicht durch num_heads ({cfg.num_heads}) teilbar – num_heads anpassen "
+                              "oder head_dim ausdrücklich setzen.")
         self.head_dim = cfg.head_dim or d_model // cfg.num_heads
         kv_dim = kv_dim or d_model
         inner, kv_inner = self.num_heads * self.head_dim, self.num_kv_heads * self.head_dim
@@ -556,7 +634,20 @@ class MultiHeadAttention(nn.Module):
 
         q = self.q_proj(x).view(B, Tq, H, hd).transpose(1, 2)
         mla = self.cfg.kv_compression_dim is not None
-        if mla and cache is not None:
+        expanded = mla and cache is not None and self.cfg.kv_cache_expanded
+        if expanded:
+            # Nur die neuen Positionen aufwärts projizieren, normieren und drehen – Keys/Values dann wie bei normaler Attention cachen.
+            latent = self.kv_norm(self.kv_down(src))
+            k = self.k_up(latent).view(B, Tq, Hkv, hd).transpose(1, 2)
+            v = self.v_up(latent).view(B, Tq, Hkv, hd).transpose(1, 2)
+            if self.q_norm is not None:
+                q, k = self.q_norm(q), self.k_norm(k)
+            if positional is not None and is_self:
+                q, k = positional.rotate_keys(q, positions), positional.rotate_keys(k, positions)
+            k = cache.append("k", k, dim=2)
+            v = cache.append("v", v, dim=2)
+            S = k.shape[2]
+        elif mla and cache is not None:
             # Latent cachen, Keys/Values für alle (alten + neuen) Positionen daraus rekonstruieren.
             c = cache.append("latent", self.kv_norm(self.kv_down(src)), dim=1)
             old = cache.get("positions")
@@ -568,17 +659,17 @@ class MultiHeadAttention(nn.Module):
         else:
             k, v = self._keys_values(src, B, S)
             k_positions = positions
-        if self.q_norm is not None:
+        if self.q_norm is not None and not expanded:
             q, k = self.q_norm(q), self.k_norm(k)
 
-        if positional is not None and is_self:
+        if positional is not None and is_self and not expanded:
             if mla and cache is not None:
                 # Queries (neue Positionen) und rekonstruierte Keys (alle Positionen) getrennt drehen.
                 q = positional.rotate_keys(q, positions)
                 k = positional.rotate_keys(k, k_positions)
             else:
                 q, k = positional.rotate(q, k, positions)
-        if cache is not None and not mla:
+        if cache is not None and not mla and not expanded:
             k = cache.append("k", k, dim=2)
             v = cache.append("v", v, dim=2)
             S = k.shape[2]
@@ -590,7 +681,18 @@ class MultiHeadAttention(nn.Module):
             v = v.repeat_interleave(H // Hkv, dim=1)
 
         use_causal = (self.cfg.causal if self.cfg.causal is not None else causal) and is_self
-        masks = MaskInfo(Tq, S, use_causal, self.cfg.window_size if is_self else None, key_padding_mask, x.device)
+        # Beim Export/Tracing weder Dokument-Masken noch geteilte Masken. Symbolische Formen fangen auch den nicht-strikten
+        # Export älterer PyTorch-Versionen ab, der sich nicht als „Export“ zu erkennen gibt.
+        tracing = _tracing() or isinstance(Tq, torch.SymInt) or isinstance(S, torch.SymInt)
+        doc = None if tracing else _DOC_IDS.get()
+        if doc is not None and not (is_self and cache is None and doc.shape == (B, Tq) and Tq == S):
+            doc = None                                             # nur Selbst-Attention über die ganze Folge, nie mit Cache
+        window = self.cfg.window_size if is_self else None
+        masks = MaskInfo(Tq, S, use_causal, window, key_padding_mask, x.device, doc)
+        share = None if tracing else _MASK_SHARE.get()
+        if share is not None:                                       # gleiche Maske wie die Schicht davor (einmal gebaut)
+            key = (Tq, S, use_causal, window, id(key_padding_mask), id(doc), x.device)
+            masks = share.setdefault(key, (masks, key_padding_mask, doc))[0]  # Tensoren mitführen: ids bleiben gültig
         bias = positional.bias(Tq, S, H, x.device, use_causal) if (positional is not None and is_self) else None
         dropout_p = self.cfg.dropout if self.training else 0.0
 
@@ -598,8 +700,11 @@ class MultiHeadAttention(nn.Module):
 
         if self.training and self.cfg.head_dropout > 0:
             keep = 1.0 - self.cfg.head_dropout
-            head_mask = torch.bernoulli(torch.full((B, H, 1, 1), keep, device=x.device, dtype=out.dtype))
-            out = out * head_mask / keep
+            if keep <= 0:                                   # alle Köpfe weg: 0 statt 0/0 = NaN
+                out = out * 0
+            else:
+                head_mask = torch.bernoulli(torch.full((B, H, 1, 1), keep, device=x.device, dtype=out.dtype))
+                out = out * head_mask / keep
         out = out.transpose(1, 2).reshape(B, Tq, H * hd)
         if self.gate_proj is not None:
             out = out * torch.sigmoid(self.gate_proj(x))

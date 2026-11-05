@@ -39,16 +39,18 @@ Fabrik-Signatur: ``factory(args) -> Paradigm``.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import inspect
 import math
-from typing import Any
+from typing import Any, Iterator
 
 import torch
 from torch import nn
 import torch.nn.functional as F
 
-from ..core import BaseConfig, ComponentParam, Level, Param, T, TrainingError, create_registry
+from ..components.attention import document_attention
+from ..core import BaseConfig, ComponentParam, ConfigError, Level, Param, T, TrainingError, create_registry
 
 PARADIGMS = create_registry(
     "paradigm",
@@ -195,8 +197,14 @@ class Paradigm:
         return {"main": list(model.named_parameters())}
 
     def training_step(self, trainer: Any, batch: dict) -> dict[str, float]:
+        replay = trainer.rng_snapshot() if trainer.cfg.regularization.sam_rho > 0 else None
         loss, metrics = self.compute(trainer, batch, train=True)
-        trainer.optimize(loss, closure=lambda: self.compute(trainer, batch, train=True)[0])
+
+        def closure() -> torch.Tensor:
+            with trainer.rng_replay(replay):      # SAM: dieselbe Augmentierung und dieselben Dropout-Masken
+                return self.compute(trainer, batch, train=True)[0]
+
+        trainer.optimize(loss, closure=closure)
         return metrics
 
     @torch.no_grad()
@@ -304,10 +312,55 @@ class CausalLMConfig(BaseConfig):
         "Große LMs: 1e-4."), level=Level.EXPERT)
     label_smoothing = Param(0.0, min=0.0, max=1.0, tooltip=T(
         "Label Smoothing auf die Token-Ziele.", "Weniger Überkonfidenz.", "Selten bei LMs."), level=Level.ADVANCED)
+    loss_chunk = Param(0, min=0, tooltip=T(
+        "Positionen pro Block, wenn Ausgabekopf und Verlust blockweise berechnet werden (0 = aus).",
+        "Bei großem Vokabular ist der Logit-Tensor [Batch, Länge, Vokabular] der größte Speicherfresser. Blockweise "
+        "(mit Neuberechnung im Backward) bleibt immer nur ein Block im Speicher – das Ergebnis ist mathematisch "
+        "dasselbe.", "256–1024 bei Vokabular > 30 000 oder knappem GPU-Speicher. Nur im Training; mit eigenen "
+        "Verlusten/z-Loss gilt der normale Weg."), level=Level.ADVANCED, group="Speicher")
+
+
+def chunked_head_cross_entropy(hidden: torch.Tensor, head, targets: torch.Tensor, chunk: int, ignore_index: int = -100,
+                               label_smoothing: float = 0.0) -> tuple[torch.Tensor, torch.Tensor]:
+    """Kreuzentropie über ``head(hidden)`` **ohne** den vollen Logit-Tensor zu halten.
+
+    ``hidden`` ``[B, T, D]``, ``targets`` ``[B, T]``; blockweise wird ``head`` angewendet und der Block im Backward neu
+    berechnet (Checkpointing). Liefert (mittlerer Verlust über gültige Tokens, Anzahl richtiger Vorhersagen).
+    """
+    from torch.utils.checkpoint import checkpoint
+
+    h, t = hidden.reshape(-1, hidden.shape[-1]), targets.reshape(-1)
+    valid = (t != ignore_index).sum().clamp_min(1)
+
+    def part(hc: torch.Tensor, tc: torch.Tensor) -> torch.Tensor:
+        return F.cross_entropy(head(hc).float(), tc, ignore_index=ignore_index, reduction="sum",
+                               label_smoothing=label_smoothing)
+
+    total = hidden.new_zeros((), dtype=torch.float32)
+    correct = hidden.new_zeros((), dtype=torch.float32)
+    for i in range(0, h.shape[0], chunk):
+        hc, tc = h[i:i + chunk], t[i:i + chunk]
+        total = total + (checkpoint(part, hc, tc, use_reentrant=False) if torch.is_grad_enabled() and hc.requires_grad
+                         else part(hc, tc))
+        with torch.no_grad():
+            ok = head(hc).argmax(-1) == tc
+            correct = correct + (ok & (tc != ignore_index)).sum()
+    return total / valid, correct / valid
 
 
 class CausalLM(Paradigm):
     """Nächstes-Token-Vorhersage: Eingabe ``[B, T]`` → Ziele um eins verschoben."""
+
+    def _fused_head(self, trainer, train: bool):
+        """(Modell, Kopf-Funktion), wenn der blockweise Verlust anwendbar ist, sonst ``None``."""
+        if not (train and self.cfg.loss_chunk and not trainer.losses and not self.cfg.z_loss_coef):
+            return None
+        model = getattr(trainer.model, "_orig_mod", trainer.model)
+        cfg = getattr(model, "config", None)
+        if not (hasattr(model, "encode") and hasattr(model, "_head") and getattr(cfg, "pooling", None) == "none"
+                and getattr(cfg, "architecture", None) == "decoder_only"):
+            return None
+        return model, model._head
 
     def compute(self, trainer, batch, train):
         x = batch["inputs"]
@@ -320,6 +373,26 @@ class CausalLM(Paradigm):
             mask = mask[:, :-1]
         if batch.get("loss_mask") is not None:          # SFT: Verlust nur auf den Antworten
             tgt[~batch["loss_mask"][:, 1:].bool()] = -100
+        doc = batch.get("doc_ids")                      # gepackte Dokumente: nie das erste Token des nächsten Dokuments
+        if doc is not None:                             # aus dem Ende des vorigen vorhersagen; Attention bleibt im Dokument
+            tgt[doc[:, 1:] != doc[:, :-1]] = -100
+            doc = doc[:, :-1]
+        with document_attention(doc):
+            return self._compute(trainer, batch, train, inp, tgt, mask)
+
+    def _compute(self, trainer, batch, train, inp, tgt, mask):
+        fused = self._fused_head(trainer, train)
+        if fused is not None:                           # Ausgabekopf + Verlust blockweise (kein voller Logit-Tensor)
+            model, head = fused
+            with trainer.autocast():
+                hidden, _ = model.encode(inp, mask)
+                loss, acc = chunked_head_cross_entropy(hidden, head, tgt, self.cfg.loss_chunk, -100,
+                                                       self.cfg.label_smoothing)
+                aux = trainer.model_aux_loss()
+                if aux is not None:
+                    loss = loss + aux
+            lv = loss.detach()
+            return loss, {"loss": lv, "perplexity": torch.exp(lv.float().clamp(max=30)), "accuracy": acc.detach()}
         with trainer.autocast():
             logits = main_output(call_model(trainer.model, inp, attention_mask=mask))
             if trainer.losses:
@@ -335,8 +408,11 @@ class CausalLM(Paradigm):
         lv = loss.detach()
         if not train:
             trainer.collect(logits.detach(), tgt, "sprache")
-        return loss, {"loss": lv, "perplexity": torch.exp(lv.float().clamp(max=30)),
-                      "accuracy": accuracy_tensor(logits.detach(), tgt)}
+        out = {"loss": lv, "perplexity": torch.exp(lv.float().clamp(max=30)),
+               "accuracy": accuracy_tensor(logits.detach(), tgt)}
+        if not train:
+            out["_weight"] = (tgt != -100).sum()        # Auswertung gewichtet nach Tokens, nicht nach Beispielen
+        return loss, out
 
 
 class MaskedLMConfig(BaseConfig):
@@ -570,6 +646,10 @@ class DistillationConfig(BaseConfig):
     teacher_checkpoint = Param(None, type=str, tooltip=T(
         "Pfad zu trainierten Lehrer-Gewichten (.pt) für 'teacher'.", "Ohne Gewichte lehrt der Lehrer Zufall!",
         "Pflicht in der Praxis, wenn 'teacher' gesetzt ist."))
+    allow_pickle = Param(False, level=Level.EXPERT, tooltip=T(
+        "Die Lehrer-Datei auch dann laden, wenn sie beliebige Python-Objekte enthält (Pickle – kann beim Laden Code "
+        "ausführen).", "Standardmäßig wird nur geladen, was keinen Code ausführen kann (weights_only).",
+        "Nur bei Dateien aus vertrauenswürdiger Quelle."))
     teacher_project = Param(None, type=str, tooltip=T(
         "Ordner eines gespeicherten Projekts als Lehrer (Project.save).",
         "Bequemster Weg: trainiertes Projekt komplett als Lehrer verwenden.", "ausgaben/mein_grosses_modell."))
@@ -594,6 +674,10 @@ class DistillationConfig(BaseConfig):
         "mse": "MSE der Logits (Regression, Logit-Matching)",
         "cosine": "Kosinus-Abstand der Logits",
     }, tooltip=T("Art des Distillationsverlusts.", "kl für Klassifikation; reverse_kl/js für Sprachmodelle.", "kl."))
+    topk = Param(None, type=int, min=2, nullable=True, tooltip=T(
+        "Nur die k wahrscheinlichsten Lehrer-Token in den KL-Term nehmen (None = ganze Verteilung).",
+        "Bei großem Vokabular tragen fast alle Tokens nichts bei – der Verlust wird billiger, ohne die Hauptinformation "
+        "zu verlieren (nur kl).", "50–200 bei Sprachmodellen mit Vokabular > 30 000."), level=Level.ADVANCED)
     feature_weight = Param(0.0, min=0.0, tooltip=T(
         "Gewicht der Feature-Distillation (innere Block-Ausgaben angleichen; 0 = aus).",
         "Der Schüler lernt nicht nur WAS, sondern WIE der Lehrer rechnet – hilft besonders bei starkem Pruning.",
@@ -608,9 +692,21 @@ class DistillationConfig(BaseConfig):
         group="Features", level=Level.ADVANCED)
 
 
-def _kd_divergence(s: torch.Tensor, t: torch.Tensor, kind: str, temp: float, valid: torch.Tensor | None):
+def _kd_divergence(s: torch.Tensor, t: torch.Tensor, kind: str, temp: float, valid: torch.Tensor | None,
+                   topk: int | None = None):
     """Distillationsverlust pro Position, gemittelt über gültige Positionen."""
     s2, t2 = s.float().reshape(-1, s.shape[-1]), t.float().reshape(-1, t.shape[-1])
+    if topk and kind == "kl" and topk < t2.shape[-1]:
+        # Nur die k größten Lehrer-Logits; normiert wird mit dem vollständigen logsumexp beider Seiten.
+        top, idx = (t2 / temp).topk(topk, dim=-1)
+        lt = top - torch.logsumexp(t2 / temp, -1, keepdim=True)
+        ls = (s2 / temp).gather(-1, idx) - torch.logsumexp(s2 / temp, -1, keepdim=True)
+        per = (lt.exp() * (lt - ls)).sum(-1) * temp ** 2
+        if valid is not None:
+            v = valid.reshape(-1).to(per.dtype)
+            if v.numel() == per.numel():
+                return (per * v).sum() / v.sum().clamp_min(1.0)
+        return per.mean()
     if kind == "mse":
         per = (s2 - t2).square().mean(-1)
     elif kind == "cosine":
@@ -660,7 +756,9 @@ def load_teacher(cfg: DistillationConfig, device: torch.device) -> nn.Module:
     elif cfg.teacher is not None:
         teacher = cfg.teacher.build()
         if cfg.teacher_checkpoint:
-            state = torch.load(cfg.teacher_checkpoint, map_location="cpu", weights_only=False)
+            from ..core.safeio import safe_load
+
+            state = safe_load(cfg.teacher_checkpoint, "cpu", cfg.allow_pickle, "Lehrer-Checkpoint")
             teacher.load_state_dict(state.get("model", state) if isinstance(state, dict) else state)
     else:
         raise TrainingError("Distillation braucht einen Lehrer: args.teacher (+ teacher_checkpoint), "
@@ -728,7 +826,7 @@ class Distillation(Paradigm):
             if s.shape[-1] != t.shape[-1] and c.kd_loss not in ("mse", "cosine"):
                 raise TrainingError(f"Schüler ({s.shape[-1]}) und Lehrer ({t.shape[-1]}) haben verschiedene "
                                     "Ausgabegrößen.")
-            kd = _kd_divergence(s, t, c.kd_loss, c.temperature, mask if s.dim() == 3 else None)
+            kd = _kd_divergence(s, t, c.kd_loss, c.temperature, mask if s.dim() == 3 else None, c.topk)
             loss = c.alpha * kd
             m = {"distill": kd.detach()}
             if c.feature_weight > 0 and self._feats["s"]:
@@ -765,6 +863,34 @@ class Distillation(Paradigm):
 # ===========================================================================
 # GAN
 # ===========================================================================
+
+@contextlib.contextmanager
+def _frozen(params: list[nn.Parameter]) -> Iterator[None]:
+    """Parameter vorübergehend einfrieren; der alte Zustand kommt in jedem Fall zurück (auch bei Ausnahmen)."""
+    was = [p.requires_grad for p in params]
+    for p in params:
+        p.requires_grad_(False)
+    try:
+        yield
+    finally:
+        for p, w in zip(params, was):
+            p.requires_grad_(w)
+
+
+def _mmd(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+    """Quadrierte Maximum Mean Discrepancy (RBF-Kerne, mehrere Bandbreiten, verzerrungsfrei) – 0 = gleiche Verteilung."""
+    n, m = x.shape[0], y.shape[0]
+    if n < 2 or m < 2:
+        return x.new_zeros(())
+    z = torch.cat([x, y])
+    d2 = torch.cdist(z, z).square()
+    med = d2[d2 > 0].median().clamp_min(1e-8) if (d2 > 0).any() else d2.new_ones(())
+    k = sum(torch.exp(-d2 / (med * f)) for f in (0.25, 1.0, 4.0))
+    kxx, kyy, kxy = k[:n, :n], k[n:, n:], k[:n, n:]
+    xx = (kxx.sum() - kxx.diag().sum()) / (n * (n - 1))
+    yy = (kyy.sum() - kyy.diag().sum()) / (m * (m - 1))
+    return (xx + yy - 2 * kxy.mean()).clamp_min(0.0)
+
 
 class GANParadigmConfig(BaseConfig):
     loss = Param("non_saturating", choices={
@@ -854,15 +980,11 @@ class GANParadigm(Paradigm):
             trainer.optimize(loss_d, key="discriminator")
         m.update(loss_d=loss_d.detach(), d_real=d_real.detach().mean(), d_fake=d_fake.detach().mean())
 
-        d_params = self._d_params(model)
-        for p in d_params:  # Diskriminator einfrieren → keine Gradienten beim Generator-Schritt
-            p.requires_grad_(False)
-        with trainer.autocast():
-            fake = model(model.sample_noise(n, real.device), labels).reshape(real.shape)
-            loss_g = self._g_loss(model.discriminate(fake, labels).float())
-        trainer.optimize(loss_g, key="generator")
-        for p in d_params:
-            p.requires_grad_(True)
+        with _frozen(self._d_params(model)):   # Diskriminator einfrieren – auch bei Fehler/OOM-Wiederholung wieder frei
+            with trainer.autocast():
+                fake = model(model.sample_noise(n, real.device), labels).reshape(real.shape)
+                loss_g = self._g_loss(model.discriminate(fake, labels).float())
+            trainer.optimize(loss_g, key="generator")
         m["loss_g"] = loss_g.detach()
         m["loss"] = m["loss_g"]
         return m
@@ -877,7 +999,9 @@ class GANParadigm(Paradigm):
         # Einfache Qualitätsmaße: Abstand der Mittelwerte/Streuungen echter vs. erzeugter Daten.
         mean_gap = float((real.flatten(1).mean(0) - fake.flatten(1).mean(0)).abs().mean())
         std_gap = float((real.flatten(1).std(0) - fake.flatten(1).std(0)).abs().mean())
-        return {"loss": mean_gap + std_gap, "mean_gap": mean_gap, "std_gap": std_gap,
+        mmd = float(_mmd(real.flatten(1).float(), fake.flatten(1).float()))
+        # Auswahlkriterium ist die MMD (Abstand der Verteilungen, nicht nur der ersten Momente).
+        return {"loss": mmd, "mmd": mmd, "mean_gap": mean_gap, "std_gap": std_gap,
                 "d_real": float(d_real.mean()), "d_fake": float(d_fake.mean())}
 
 
@@ -942,16 +1066,24 @@ class PreferenceConfig(BaseConfig):
 
 
 class Preference(Paradigm):
-    """Reward-Modell (Bradley-Terry): Batch mit ``chosen`` und ``rejected``."""
+    """Reward-Modell (Bradley-Terry): Batch mit ``chosen`` und ``rejected`` (optional ``chosen_mask``/``rejected_mask``
+    ``[B, T]``, ``True`` = echtes Token – dann zählt die Belohnung an der **letzten echten** Position, nicht am Padding)."""
 
     @staticmethod
-    def _reward(trainer, x):
-        r = main_output(call_model(trainer.model, x)).float()
+    def _reward(trainer, x, mask=None):
+        kwargs = {"attention_mask": mask} if mask is not None else {}
+        r = main_output(call_model(trainer.model, x, **kwargs)).float()
+        if mask is not None and r.dim() >= 2 and r.shape[1] == mask.shape[1]:
+            per_token = r.reshape(r.shape[0], r.shape[1], -1)[..., -1]
+            positions = torch.arange(mask.shape[1], device=mask.device)
+            last = (mask.bool() * positions).argmax(1)                       # größter Index mit echtem Token
+            return per_token.gather(1, last.unsqueeze(1)).squeeze(1)
         return r.reshape(r.shape[0], -1)[:, -1]
 
     def compute(self, trainer, batch, train):
         with trainer.autocast():
-            rc, rr = self._reward(trainer, batch["chosen"]), self._reward(trainer, batch["rejected"])
+            rc = self._reward(trainer, batch["chosen"], batch.get("chosen_mask"))
+            rr = self._reward(trainer, batch["rejected"], batch.get("rejected_mask"))
             margin = batch.get("margin", self.cfg.margin)
             loss = -F.logsigmoid(rc - rr - margin).mean()
             if self.cfg.center_coef:
@@ -970,28 +1102,108 @@ class DPOConfig(BaseConfig):
     label_smoothing = Param(0.0, min=0.0, max=0.5, tooltip=T(
         "Annahme verrauschter Präferenzen (cDPO).", "Robust gegen falsch gelabelte Paare.", "0–0.1."),
         level=Level.ADVANCED)
+    reference = Param("auto", choices={
+        "auto": "LoRA aktiv → Adapter abschalten (keine Kopie), sonst eingefrorene Kopie",
+        "copy": "eingefrorene Kopie des Start-Modells (doppelter Gewichtsspeicher)",
+        "adapter_off": "Referenz = Modell mit abgeschalteten LoRA-Adaptern (kein zusätzlicher Speicher)",
+        "precomputed": "Referenz-Log-Wahrscheinlichkeiten stehen im Batch (ref_chosen_logp / ref_rejected_logp)",
+    }, level=Level.ADVANCED, tooltip=T(
+        "Woher die Referenz-Richtlinie kommt.", "Mit LoRA ist die Referenz einfach das Modell ohne Adapter – "
+        "das spart eine komplette Modellkopie im Speicher.", "auto."))
+    logprob_chunk = Param(0, min=0, level=Level.EXPERT, tooltip=T(
+        "Positionen pro Block bei der Berechnung der Log-Wahrscheinlichkeiten (0 = alles auf einmal).",
+        "Bei großem Vokabular entsteht sonst ein riesiger float32-Tensor [Batch, Länge, Vokabular]; blockweise "
+        "(mit Neuberechnung im Backward) bleibt der Spitzenbedarf klein.", "256–1024 bei Vokabular > 30 000."))
     reference_checkpoint = Param(None, type=str, tooltip=T(
         "Gewichte des Referenzmodells (None = Kopie des Start-Modells).", "Ankerpunkt der Optimierung.", "Meist None."),
         level=Level.ADVANCED)
+    allow_pickle = Param(False, level=Level.EXPERT, tooltip=T(
+        "Die Referenz-Datei auch dann laden, wenn sie beliebige Python-Objekte enthält (Pickle – kann beim Laden Code "
+        "ausführen).", "Standardmäßig wird nur geladen, was keinen Code ausführen kann (weights_only).",
+        "Nur bei Dateien aus vertrauenswürdiger Quelle."))
+
+
+def token_logprobs(logits: torch.Tensor, targets: torch.Tensor, chunk: int = 0) -> torch.Tensor:
+    """Log-Wahrscheinlichkeit jedes Ziel-Tokens: ``logits`` ``[B, T, V]``, ``targets`` ``[B, T]`` → ``[B, T]``.
+
+    ``chunk > 0`` rechnet blockweise **mit Neuberechnung im Backward** (Checkpointing): statt eines float32-Tensors
+    der Größe B·T·V steht immer nur ein Block im Speicher.
+    """
+    def part(lg: torch.Tensor, tg: torch.Tensor) -> torch.Tensor:
+        lg = lg.float()
+        return lg.gather(-1, tg.unsqueeze(-1)).squeeze(-1) - torch.logsumexp(lg, dim=-1)
+
+    if not chunk or logits.shape[1] <= chunk:
+        return part(logits, targets)
+    from torch.utils.checkpoint import checkpoint
+
+    pieces = []
+    for i in range(0, logits.shape[1], chunk):
+        lg, tg = logits[:, i:i + chunk], targets[:, i:i + chunk]
+        pieces.append(checkpoint(part, lg, tg, use_reentrant=False) if torch.is_grad_enabled() and logits.requires_grad
+                      else part(lg, tg))
+    return torch.cat(pieces, dim=1)
+
+
+def sequence_logprob(model: nn.Module, seq: torch.Tensor, mask: torch.Tensor | None, chunk: int = 0
+                     ) -> tuple[torch.Tensor, torch.Tensor]:
+    """(Summe der Log-Wahrscheinlichkeiten, Anzahl gezählter Tokens) je Folge; ``mask`` markiert Antwort-Tokens."""
+    logits = main_output(model(seq[:, :-1]))
+    lp = token_logprobs(logits, seq[:, 1:], chunk)
+    m = mask[:, 1:].float() if mask is not None else torch.ones_like(lp)
+    return (lp * m).sum(-1), m.sum(-1).clamp_min(1.0)
+
+
+def make_reference(model: nn.Module, mode: str, checkpoint: str | None, allow_pickle: bool) -> nn.Module | None:
+    """Referenz-Richtlinie für DPO & Co.: ``None`` = „LoRA-Adapter abschalten“ bzw. „vorab berechnet“, sonst eine
+    eingefrorene Kopie (optional mit Gewichten aus ``checkpoint``)."""
+    has_lora = any(getattr(m, "_ki_lora", False) for m in model.modules())
+    if mode == "auto":
+        mode = "adapter_off" if has_lora and not checkpoint else "copy"
+    if mode == "adapter_off" and not has_lora:
+        raise ConfigError("reference = 'adapter_off' braucht aktives LoRA (memory.lora.enabled = true).", "training.paradigm")
+    if mode in ("adapter_off", "precomputed"):
+        return None
+    ref = copy.deepcopy(model)
+    if checkpoint:
+        from ..core.safeio import safe_load
+
+        state = safe_load(checkpoint, "cpu", allow_pickle, "Referenz-Checkpoint")
+        ref.load_state_dict(state.get("model", state))
+    ref.requires_grad_(False)
+    return ref.eval()
 
 
 class DPO(Paradigm):
     """DPO: Batch mit ``chosen``/``rejected`` Token-Folgen ``[B, T]`` (+ optional ``*_mask`` für Antwort-Tokens)."""
 
-    def setup(self, trainer):
-        ref = copy.deepcopy(trainer.model)
-        if self.cfg.reference_checkpoint:
-            state = torch.load(self.cfg.reference_checkpoint, map_location="cpu", weights_only=False)
-            ref.load_state_dict(state.get("model", state))
-        ref.requires_grad_(False)
-        self.reference = ref.eval()
+    reference: nn.Module | None = None
 
-    @staticmethod
-    def _logp(model, seq, mask):
-        logits = main_output(model(seq[:, :-1])).float()
-        lp = torch.gather(F.log_softmax(logits, -1), 2, seq[:, 1:].unsqueeze(-1)).squeeze(-1)
-        m = mask[:, 1:].float() if mask is not None else torch.ones_like(lp)
-        return (lp * m).sum(-1)
+    def setup(self, trainer):
+        c = self.cfg
+        self.mode = c.reference
+        self.reference = make_reference(trainer.model, c.reference, c.reference_checkpoint, c.allow_pickle)
+
+    def _logp(self, model, seq, mask):
+        return sequence_logprob(model, seq, mask, getattr(self.cfg, "logprob_chunk", 0))[0]
+
+    def _ref_logp(self, trainer, seq, mask, precomputed=None):
+        """Log-Wahrscheinlichkeit unter der Referenz-Richtlinie (ohne Gradient, ohne Dropout)."""
+        if precomputed is not None:
+            return precomputed.to(trainer.device).float()
+        with torch.no_grad():
+            if self.reference is not None:
+                return self._logp(self.reference, seq, mask)
+            from ..memory.lora import lora_disabled
+
+            model, was = trainer.model, trainer.model.training
+            model.eval()
+            try:
+                with lora_disabled(model):
+                    return self._logp(model, seq, mask)
+            finally:
+                if was:
+                    trainer._train_mode()
 
     def compute(self, trainer, batch, train):
         c = self.cfg
@@ -999,8 +1211,8 @@ class DPO(Paradigm):
         mc, mr = batch.get("chosen_mask"), batch.get("rejected_mask")
         with trainer.autocast():
             pc, pr = self._logp(trainer.model, ch, mc), self._logp(trainer.model, rj, mr)
-            with torch.no_grad():
-                rc, rr = self._logp(self.reference, ch, mc), self._logp(self.reference, rj, mr)
+            rc = self._ref_logp(trainer, ch, mc, batch.get("ref_chosen_logp"))
+            rr = self._ref_logp(trainer, rj, mr, batch.get("ref_rejected_logp"))
             delta = (pc - rc) - (pr - rr)
             if c.variant == "ipo":
                 loss = (delta - 1 / (2 * c.beta)).square().mean()
@@ -1057,19 +1269,28 @@ class EvolutionStrategies(Paradigm):
         sigma, pairs = self.cfg.sigma, self.cfg.pairs
         base_loss = float(self._loss(trainer, batch))
         seeds = torch.randint(0, 2**31 - 1, (pairs,)).tolist()
-        diffs = []
-        for seed in seeds:
+        # Originalgewichte sichern: Die Störungen werden in float32 aus dem Seed neu erzeugt und von dieser Kopie aus
+        # angewendet; am Ende stehen die Gewichte exakt wieder auf dem Ausgangswert (kein Rundungsdrift in fp16/bf16).
+        backup = [p.detach().clone() for p in params]
+
+        def noise(seed: int) -> list[torch.Tensor]:
             gen = torch.Generator(device=params[0].device).manual_seed(seed)
-            eps = [torch.randn(p.shape, generator=gen, device=p.device, dtype=p.dtype) for p in params]
-            for p, e in zip(params, eps):
-                p.add_(e, alpha=sigma)
-            plus = float(self._loss(trainer, batch))
-            for p, e in zip(params, eps):
-                p.add_(e, alpha=-2 * sigma)
-            minus = float(self._loss(trainer, batch))
-            for p, e in zip(params, eps):
-                p.add_(e, alpha=sigma)
-            diffs.append((plus, minus))
+            return [torch.randn(p.shape, generator=gen, device=p.device, dtype=torch.float32) for p in params]
+
+        diffs = []
+        try:
+            for seed in seeds:
+                eps = noise(seed)
+                for p, b, e in zip(params, backup, eps):
+                    p.copy_((b.float() + sigma * e).to(p.dtype))
+                plus = float(self._loss(trainer, batch))
+                for p, b, e in zip(params, backup, eps):
+                    p.copy_((b.float() - sigma * e).to(p.dtype))
+                minus = float(self._loss(trainer, batch))
+                diffs.append((plus, minus))
+        finally:
+            for p, b in zip(params, backup):
+                p.copy_(b)
         if self.cfg.rank_shaping:
             flat = [v for pm in diffs for v in pm]
             order = sorted(range(len(flat)), key=flat.__getitem__)
@@ -1079,14 +1300,13 @@ class EvolutionStrategies(Paradigm):
             weights = [ranks[2 * i] - ranks[2 * i + 1] for i in range(pairs)]
         else:
             weights = [plus - minus for plus, minus in diffs]
-        grads = [torch.zeros_like(p) for p in params]
+        grads = [torch.zeros(p.shape, dtype=torch.float32, device=p.device) for p in params]
         for seed, w in zip(seeds, weights):
-            gen = torch.Generator(device=params[0].device).manual_seed(seed)
-            for g, p in zip(grads, params):
-                g.add_(torch.randn(p.shape, generator=gen, device=p.device, dtype=p.dtype), alpha=w)
+            for g, e in zip(grads, noise(seed)):
+                g.add_(e, alpha=w)
         scale = 1.0 / (2 * pairs * sigma) if not self.cfg.rank_shaping else 1.0 / (pairs * sigma)
         for p, g in zip(params, grads):
-            p.grad = g * scale
+            p.grad = (g * scale).to(p.dtype)
         trainer.step_with_grads(self.primary_key)
         spread = sum(abs(a - b) for a, b in diffs) / pairs
         return {"loss": base_loss, "es_streuung": spread}

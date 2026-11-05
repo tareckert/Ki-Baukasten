@@ -195,7 +195,7 @@ _EPS_TIP = T(
 
 
 class LayerNormConfig(BaseConfig):
-    eps = Param(1e-5, min=0.0, level=Level.EXPERT, tooltip=_EPS_TIP)
+    eps = Param(1e-5, min=1e-12, level=Level.EXPERT, tooltip=_EPS_TIP)
     elementwise_affine = Param(True, level=Level.ADVANCED, tooltip=T(
         "Lernbare Skala (γ) und Verschiebung (β) pro Feature.",
         "Gibt dem Netz die Möglichkeit, die Normalisierung teilweise rückgängig zu machen.",
@@ -209,7 +209,7 @@ class LayerNormConfig(BaseConfig):
 
 
 class RMSNormConfig(BaseConfig):
-    eps = Param(1e-6, min=0.0, level=Level.EXPERT, tooltip=_EPS_TIP)
+    eps = Param(1e-6, min=1e-12, level=Level.EXPERT, tooltip=_EPS_TIP)
     learnable = Param(True, level=Level.ADVANCED, tooltip=T(
         "Lernbare Skala pro Feature.", "Wie γ bei LayerNorm.", "Standard: an."))
     scale_offset = Param(False, level=Level.EXPERT, tooltip=T(
@@ -225,7 +225,7 @@ class RMSNormConfig(BaseConfig):
 
 
 class BatchNormConfig(BaseConfig):
-    eps = Param(1e-5, min=0.0, level=Level.EXPERT, tooltip=_EPS_TIP)
+    eps = Param(1e-5, min=1e-12, level=Level.EXPERT, tooltip=_EPS_TIP)
     momentum = Param(0.1, min=0.0, max=1.0, nullable=True, level=Level.ADVANCED, tooltip=T(
         "Gewicht neuer Batches im laufenden Mittelwert/Varianz.",
         "Klein = glattere, trägere Statistik; None = kumulativer Durchschnitt.",
@@ -246,19 +246,19 @@ class GroupNormConfig(BaseConfig):
         "CNNs mit kleinen Batches (Detektion, Segmentierung, Diffusions-U-Nets).",
         "Kanalanzahl muss durch num_groups teilbar sein – sonst wird automatisch der größte Teiler genommen.",
     ))
-    eps = Param(1e-5, min=0.0, level=Level.EXPERT, tooltip=_EPS_TIP)
+    eps = Param(1e-5, min=1e-12, level=Level.EXPERT, tooltip=_EPS_TIP)
     affine = Param(True, level=Level.ADVANCED, tooltip=T("Lernbare Skala/Verschiebung.", "Wie γ/β.", "Standard."))
 
 
 class InstanceNormConfig(BaseConfig):
-    eps = Param(1e-5, min=0.0, level=Level.EXPERT, tooltip=_EPS_TIP)
+    eps = Param(1e-5, min=1e-12, level=Level.EXPERT, tooltip=_EPS_TIP)
     affine = Param(False, tooltip=T("Lernbare Skala/Verschiebung.", "Wie γ/β.", "Stil-Transfer: oft an."))
     track_running_stats = Param(False, level=Level.EXPERT, tooltip=T(
         "Laufende Statistik mitführen.", "Normalerweise aus bei InstanceNorm.", "Selten."))
 
 
 class ScaleNormConfig(BaseConfig):
-    eps = Param(1e-5, min=0.0, level=Level.EXPERT, tooltip=_EPS_TIP)
+    eps = Param(1e-5, min=1e-12, level=Level.EXPERT, tooltip=_EPS_TIP)
 
 
 class DyTConfig(BaseConfig):

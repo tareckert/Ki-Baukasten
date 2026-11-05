@@ -33,8 +33,19 @@ Struktur               replace_activation, replace_norm, identity, quantize, lor
 Werte                  init, reset, copy_from (Übernahme von einem anderen Modul),
                        set_attr (beliebiges Attribut, z. B. Dropout.p, eps)
 Training               freeze, unfreeze
-Datenfluss (Hooks)     scale_output, output_noise, clamp_output, stop_gradient, record
+Datenfluss (Hooks)     scale_output, add_output, output_noise, output_dropout, clamp_output,
+                       stop_gradient, ablate, neuron_activation, record
 =====================  ===========================================================
+
+**Bis auf einzelne Neuronen:** Alle Datenfluss-Operationen außer ``record`` nehmen ``neurons`` (welche
+Ausgaben, z. B. ``"0:16"``, ``"5"``, ``"1,3,7"``, ``"0:8,12:16"``, ``"-4:"``) und ``dim`` (Achse der
+Neuronen: ``-1`` für Linear/Transformer, ``1`` für Conv-Kanäle). Ohne ``neurons`` wirkt die Operation auf
+die ganze Ausgabe. Beispiele::
+
+    {"target": "blocks.0.ffn.w1", "match": "exact", "op": {"name": "ablate", "neurons": "3,17"}}
+    {"target": "head", "op": {"name": "stop_gradient", "neurons": "0:2"}}
+    {"module_type": "GELU", "op": {"name": "neuron_activation", "activation": "tanh", "neurons": "0:32"}}
+    {"target": "features.0", "op": {"name": "scale_output", "factor": 0.0, "neurons": "5", "dim": 1}}
 
 Die Vorschau (``ModuleSurgeon.preview``) zeigt vorab, welche Module jede Regel trifft.
 """
@@ -139,18 +150,115 @@ class SetAttrConfig(BaseConfig):
         "Fehler, wenn das Attribut nicht existiert.", "Schützt vor Tippfehlern.", "an."), level=Level.EXPERT)
 
 
-class FactorConfig(BaseConfig):
+# ---------------------------------------------------------------- Auswahl einzelner Neuronen
+def _neuron_items(expr: str | None) -> list[int | slice] | None:
+    """Text → Liste aus Indizes/Bereichen (``None`` = alle Neuronen).
+
+    ``"0:16"`` · ``"5"`` · ``"1,3,7"`` · ``"0:8,12:16"`` · ``"-4:"`` · ``"::2"`` (jedes zweite)."""
+    text = "" if expr is None else str(expr).strip()
+    if text in ("", ":", "*", "alle"):
+        return None
+    items: list[int | slice] = []
+    for part in (x.strip() for x in text.split(",")):
+        if not part:
+            continue
+        try:
+            if ":" in part:
+                bits = [int(b) if b.strip() else None for b in part.split(":")]
+                if len(bits) > 3:
+                    raise ValueError
+                items.append(slice(*bits))
+            else:
+                items.append(int(part))
+        except ValueError:
+            raise ConfigError(f"Neuronen-Auswahl '{expr}' nicht lesbar – Beispiele: '0:16', '5', '1,3,7', "
+                              "'0:8,12:16', '-4:'.") from None
+    return items or None
+
+
+def _neuron_validator(value: str | None) -> str | None:
+    try:
+        _neuron_items(value)
+    except ConfigError as exc:
+        return str(exc)
+    return None
+
+
+def _resolve_neurons(items: list[int | slice], size: int, device: torch.device) -> slice | torch.Tensor:
+    """Auswahl für eine konkrete Achsenlänge auflösen (ein einzelner Bereich bleibt ein schneller Slice)."""
+    if len(items) == 1 and isinstance(items[0], slice):
+        if not range(size)[items[0]]:
+            raise ConfigError(f"Neuronen-Auswahl {items[0]} ist leer (die Ausgabe hat {size} Neuronen).")
+        return items[0]
+    idx: list[int] = []
+    for it in items:
+        if isinstance(it, slice):
+            idx.extend(range(size)[it])
+        else:
+            if not -size <= it < size:
+                raise ConfigError(f"Neuron {it} gibt es nicht – die Ausgabe hat {size} Neuronen (0…{size - 1}).")
+            idx.append(it % size)
+    return torch.tensor(sorted(set(idx)), dtype=torch.long, device=device)
+
+
+class NeuronSelectConfig(BaseConfig):
+    """Gemeinsame Auswahl für alle Datenfluss-Operationen: welche Neuronen (Ausgaben) betroffen sind."""
+
+    neurons = Param(None, type=str, nullable=True, validator=_neuron_validator, tooltip=T(
+        "Welche Neuronen/Kanäle der Ausgabe (None = alle): '0:16', '5', '1,3,7', '0:8,12:16', '-4:', '::2'.",
+        "Eingriffe bis auf einzelne Neuronen – nur diese Ausgaben werden verändert, der Rest bleibt exakt gleich.",
+        "Ablation einzelner Neuronen, Kanal-Experimente, Interpretierbarkeit.",
+        "Die Neuronen-Nummern zeigt der Probelauf bzw. 'aufbau' (Breite der Schicht)."))
+    dim = Param(-1, type=int, tooltip=T(
+        "Achse der Neuronen in der Ausgabe.", "Linear/Transformer: -1 (Merkmale); Conv: 1 (Kanäle).",
+        "-1; bei Conv-Schichten 1."), level=Level.ADVANCED)
+
+
+class FactorConfig(NeuronSelectConfig):
     factor = Param(1.0, tooltip=T("Faktor auf die Ausgabe.", "Dämpft/verstärkt den Beitrag des Moduls.", "0.5."))
 
 
-class NoiseConfig(BaseConfig):
+class AddConfig(NeuronSelectConfig):
+    value = Param(0.0, tooltip=T(
+        "Wert, der zur Ausgabe addiert wird.", "Verschiebt einzelne Neuronen (wie ein fester Zusatz-Bias).",
+        "Steuerung/Steering einzelner Merkmale, Experimente."))
+
+
+class NoiseConfig(NeuronSelectConfig):
     std = Param(0.01, min=0.0, tooltip=T("Standardabweichung.", "Stärke des Rauschens.", "0.01–0.1."))
     only_training = Param(True, tooltip=T("Nur im Training.", "Inferenz bleibt deterministisch.", "an."))
 
 
-class ClampConfig(BaseConfig):
+class OutputDropoutConfig(NeuronSelectConfig):
+    p = Param(0.1, min=0.0, max=1.0, tooltip=T(
+        "Ausfallwahrscheinlichkeit je Element.", "Dropout nur für die gewählten Neuronen (Rest unverändert).",
+        "0.05–0.3."))
+
+
+class ClampConfig(NeuronSelectConfig):
     min = Param(None, type=float, nullable=True, tooltip=T("Untergrenze.", "Begrenzt Aktivierungen.", "-10."))
     max = Param(None, type=float, nullable=True, tooltip=T("Obergrenze.", "Begrenzt Ausreißer.", "10."))
+
+
+class AblateConfig(NeuronSelectConfig):
+    mode = Param("null", choices={
+        "null": "Ausgabe = 0 (klassische Ablation)",
+        "wert": "Ausgabe = fester Wert ('value')",
+        "mittelwert": "Ausgabe = Mittelwert des Neurons über den Batch (Mean-Ablation – stört die Statistik weniger)",
+    }, tooltip=T("Wodurch die gewählten Neuronen ersetzt werden.", "Neuronen gezielt ausschalten.",
+                 "null; für Interpretierbarkeit oft mittelwert."))
+    value = Param(0.0, tooltip=T("Fester Wert (mode='wert').", "Ersatzwert.", "0."))
+
+
+class NeuronActivationConfig(NeuronSelectConfig):
+    activation = ComponentParam("activation", "tanh", tooltip=T(
+        "Aktivierung für die gewählten Neuronen.", "Jedes Neuron einer Schicht kann eine eigene Nichtlinearität haben.",
+        "tanh, sin, relu, gelu …"))
+    base = Param("auto", choices={
+        "auto": "Aktivierungs-Modul (Eingabe = Ausgabe-Form): aus der Eingabe neu rechnen; sonst auf die Ausgabe",
+        "eingabe": "aus der Modul-Eingabe neu rechnen (ersetzt die Aktivierung des Moduls je Neuron)",
+        "ausgabe": "zusätzlich auf die Modul-Ausgabe anwenden (z. B. Nichtlinearität für einzelne Linear-Neuronen)",
+    }, tooltip=T("Worauf die Aktivierung wirkt.", "Ersetzen oder ergänzen.", "auto."), level=Level.ADVANCED)
 
 
 class DtypeConfig(BaseConfig):
@@ -160,7 +268,7 @@ class DtypeConfig(BaseConfig):
 
 
 class QuantizeConfig(BaseConfig):
-    format = Param("int8", choices=["int8", "int4", "nf4", "pal4"], tooltip=T(
+    format = Param("int8", choices=["int8", "int4", "nf4", "pal4", "ternary"], tooltip=T(
         "Quantisierungsformat (eigene Implementierung).", "Speicher dieses Moduls verkleinern.", "int8."))
     group_size = Param(128, type=int, min=8, nullable=True, tooltip=T(
         "Gruppengröße (None = pro Kanal).", "Genauigkeit vs. Skalen-Speicher.", "128."))
@@ -205,6 +313,68 @@ def _output_hook(transform: Callable[[torch.Tensor, nn.Module], torch.Tensor]):
             return tuple(transform(o, module) if isinstance(o, torch.Tensor) else o for o in output)
         return output
     return _Hook(hook)
+
+
+def _neuron_hook(a: NeuronSelectConfig,
+                 fn: Callable[[torch.Tensor, nn.Module, torch.Tensor | None], torch.Tensor]):
+    """Forward-Hook, der ``fn`` nur auf die gewählten Neuronen der (ersten) Ausgabe anwendet.
+
+    ``fn(teil, modul, eingabe_teil)`` bekommt den Ausschnitt der Ausgabe und – wenn die Modul-Eingabe dieselbe Form
+    hat – den passenden Ausschnitt der Eingabe (sonst ``None``). Der Rest der Ausgabe bleibt bitgenau gleich; die
+    Zuweisung geschieht auf einer Kopie, damit Autograd korrekt bleibt."""
+    items = _neuron_items(a.neurons)
+    dim = int(a.dim)
+
+    def apply(out: torch.Tensor, module: nn.Module, inp: torch.Tensor | None) -> torch.Tensor:
+        if out.dim() == 0:
+            return out
+        if not -out.dim() <= dim < out.dim():
+            raise ConfigError(f"Neuronen-Achse dim={dim} passt nicht zur Ausgabe mit Form {tuple(out.shape)}.")
+        same = inp if (isinstance(inp, torch.Tensor) and inp.shape == out.shape) else None
+        if items is None:
+            return fn(out, module, same)
+        d = dim % out.dim()
+        sel = (slice(None),) * d + (_resolve_neurons(items, out.shape[d], out.device),)
+        result = out.clone()
+        result[sel] = fn(out[sel], module, same[sel] if same is not None else None).to(out.dtype)
+        return result
+
+    def hook(module, args, output):
+        inp = args[0] if args and isinstance(args[0], torch.Tensor) else None
+        if isinstance(output, torch.Tensor):
+            return apply(output, module, inp)
+        if isinstance(output, tuple) and output and isinstance(output[0], torch.Tensor):
+            return (apply(output[0], module, inp), *output[1:])          # nur die Hauptausgabe
+        return output
+    return _Hook(hook)
+
+
+def _ablate(a: AblateConfig):
+    def fn(part, module, _inp):
+        if a.mode == "mittelwert":                      # Mittelwert je Neuron über alle anderen Achsen
+            d = int(a.dim) % part.dim()
+            reduce = tuple(i for i in range(part.dim()) if i != d)
+            return part.mean(dim=reduce, keepdim=True).detach().expand_as(part).clone()
+        return torch.full_like(part, 0.0 if a.mode == "null" else float(a.value))
+    return _neuron_hook(a, fn)
+
+
+def _neuron_activation(a: NeuronActivationConfig):
+    act = build_activation(a.activation)
+
+    def fn(part, module, inp):
+        if a.base == "eingabe" and inp is None:
+            raise ConfigError("neuron_activation mit base='eingabe' braucht ein Modul, dessen Eingabe die Form der "
+                              f"Ausgabe hat (z. B. eine Aktivierung) – '{type(module).__name__}' passt nicht.")
+        use_input = a.base == "eingabe" or (a.base == "auto" and inp is not None and not any(True for _ in module.parameters()))
+        return act(inp if use_input else part)
+    return _neuron_hook(a, fn)
+
+
+def _clamp(a: ClampConfig):
+    if a.min is None and a.max is None:
+        raise ConfigError("clamp_output braucht 'min' oder 'max' (sonst begrenzt es nichts).")
+    return _neuron_hook(a, lambda o, m, i: o.clamp(a.min, a.max))
 
 
 def _record(out: torch.Tensor, module: nn.Module) -> torch.Tensor:
@@ -374,16 +544,35 @@ R("reset", lambda a: _reset, tooltip=T(
 R("copy_from", lambda a: _copy_from(a), config=CopyFromConfig, aliases=("uebernehmen",), tooltip=T(
     "Gewichte eines anderen Moduls gleicher Struktur übernehmen.",
     "Übernahme ganzer Schichten (alle Tensoren auf einmal).", "Schichten klonen, Block-Wiederholung."))
-R("scale_output", lambda a: _output_hook(lambda o, m: o * a.factor), config=FactorConfig, tooltip=T(
-    "Ausgabe mit Faktor multiplizieren (Hook).", "Beitrag einzelner Module dämpfen/verstärken.", "Ablationen."))
-R("output_noise", lambda a: _output_hook(
-    lambda o, m: o + torch.randn_like(o) * a.std if (m.training or not a.only_training) else o),
+R("scale_output", lambda a: _neuron_hook(a, lambda o, m, i: o * a.factor), config=FactorConfig, tooltip=T(
+    "Ausgabe mit Faktor multiplizieren (Hook) – ganz oder nur für einzelne Neuronen ('neurons').",
+    "Beitrag einzelner Module oder Neuronen dämpfen/verstärken.", "Ablationen, Steuerung einzelner Merkmale."))
+R("add_output", lambda a: _neuron_hook(a, lambda o, m, i: o + a.value), config=AddConfig, level=Level.ADVANCED,
+  tooltip=T("Festen Wert zur Ausgabe addieren (Hook), ganz oder je Neuron.",
+            "Verschiebt einzelne Neuronen gezielt.", "Steering, Experimente."))
+R("output_noise", lambda a: _neuron_hook(
+    a, lambda o, m, i: o + torch.randn_like(o) * a.std if (m.training or not a.only_training) else o),
   config=NoiseConfig, level=Level.ADVANCED, tooltip=T(
-      "Rauschen auf die Ausgabe (Hook).", "Robustheit, Regularisierung.", "Experimente."))
-R("clamp_output", lambda a: _output_hook(lambda o, m: o.clamp(a.min, a.max)), config=ClampConfig,
-  level=Level.ADVANCED, tooltip=T("Ausgabe begrenzen (Hook).", "Gegen Aktivierungsausreißer.", "Stabilisierung."))
-R("stop_gradient", lambda a: _output_hook(lambda o, m: o.detach()), level=Level.ADVANCED, tooltip=T(
-    "Gradient an der Ausgabe abschneiden (Hook).", "Alles davor lernt nicht über diesen Pfad.", "Experimente."))
+      "Rauschen auf die Ausgabe (Hook), ganz oder je Neuron.", "Robustheit, Regularisierung.", "Experimente."))
+R("output_dropout", lambda a: _neuron_hook(
+    a, lambda o, m, i: nn.functional.dropout(o, a.p, training=m.training)),
+  config=OutputDropoutConfig, level=Level.ADVANCED, tooltip=T(
+      "Dropout auf die Ausgabe (Hook) – auch nur für einzelne Neuronen.",
+      "Regularisierung genau dort, wo sie gebraucht wird.", "Experimente."))
+R("clamp_output", lambda a: _clamp(a), config=ClampConfig, level=Level.ADVANCED, tooltip=T(
+    "Ausgabe begrenzen (Hook), ganz oder je Neuron.", "Gegen Aktivierungsausreißer.", "Stabilisierung."))
+R("stop_gradient", lambda a: _neuron_hook(a, lambda o, m, i: o.detach()), config=NeuronSelectConfig,
+  level=Level.ADVANCED, tooltip=T(
+      "Gradient an der Ausgabe abschneiden (Hook) – ganz oder nur für einzelne Neuronen.",
+      "Alles davor lernt nicht über diesen Pfad bzw. über diese Neuronen.", "Experimente."))
+R("ablate", lambda a: _ablate(a), config=AblateConfig, aliases=("neuronen_aus",), tooltip=T(
+    "Neuronen ausschalten (Hook): Ausgabe auf 0, einen festen Wert oder den Batch-Mittelwert setzen.",
+    "Zeigt, wofür ein Neuron oder Kanal zuständig ist; schaltet Merkmale gezielt ab.",
+    "Interpretierbarkeit, Ablationsstudien, Pruning-Vorbereitung."))
+R("neuron_activation", lambda a: _neuron_activation(a), config=NeuronActivationConfig, level=Level.ADVANCED,
+  tooltip=T("Eigene Aktivierung für einzelne Neuronen (Hook).",
+            "Jedes Neuron einer Schicht kann eine andere Nichtlinearität bekommen (gemischte Aktivierungen).",
+            "Experimente mit periodischen/gesättigten Neuronen, Forschung."))
 R("record", lambda a: _output_hook(_record), tooltip=T(
     "Statistik der Ausgabe aufzeichnen (Mittelwert, Std, Max) → ModuleSurgeon.activation_report().",
     "Analyse: Wo explodieren oder verschwinden Aktivierungen?", "Debugging, Interpretierbarkeit."))

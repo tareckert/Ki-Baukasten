@@ -33,7 +33,8 @@ import math
 import torch
 from torch import nn
 
-from ..core import BaseConfig, ComponentListParam, Level, Param, T, create_registry
+from ..core import ConfigError, BaseConfig, ComponentListParam, Level, Param, T, create_registry
+from ..core.runtime import is_exporting
 
 POSITIONALS = create_registry(
     "positional",
@@ -56,7 +57,8 @@ class PositionalEncoding(nn.Module):
     def check_length(self, length: int) -> None:
         """Länge der Positionen prüfen (reine Python-Zahlen → keine Synchronisation, kein Export-Hindernis)."""
         if self.max_positions is not None and length > self.max_positions:
-            raise ValueError(f"Sequenz länger als max_seq_len={self.max_positions} der Positionskodierung.")
+            raise ConfigError(f"Sequenz ({length}) länger als max_seq_len={self.max_positions} der Positionskodierung – "
+                              "model.max_seq_len erhöhen oder kürzere Sequenzen verwenden.")
 
     def embed(self, x: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
         """Absolute Kodierung auf Embeddings ``x`` ``[B, T, D]``."""
@@ -147,6 +149,10 @@ class RotaryPositional(PositionalEncoding):
                 ratio = self.original_context / (2 * math.pi / inv)       # Umdrehungen im Originalkontext
                 keep = ((ratio - self.beta_slow) / (self.beta_fast - self.beta_slow)).clamp(0.0, 1.0)
                 inv = inv / self.factor * (1 - keep) + inv * keep
+            if type(inv) is not torch.Tensor or is_exporting():
+                # Beim Export/Tracing entstehen Platzhalter-Tensoren (Fake/Functional). Zwischengespeichert würden sie
+                # danach im normalen Betrieb benutzt und scheitern („FunctionalTensor on its own“, PyTorch 2.5).
+                return rot, inv
             self._cache[key] = inv
         return rot, self._cache[key]
 

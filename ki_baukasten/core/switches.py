@@ -85,6 +85,52 @@ ON_VALUES: dict[str, Any] = {
 }
 
 
+#: Einstellungen, deren „An“-Wert vom Rechner abhängt – nicht aus der festen Tabelle, sondern aus der Hardware.
+HARDWARE_VALUES = ("memory_budget_gb", "cpu_threads", "num_workers", "main_target", "max_memory_fraction")
+_hw_cache: dict[str, Any] | None = None
+
+
+def hardware_on_values(refresh: bool = False) -> dict[str, Any]:
+    """„An“-Werte, die aus dem erkannten Rechner folgen (leer, wenn die Erkennung nicht möglich ist)."""
+    global _hw_cache
+    if _hw_cache is not None and not refresh:
+        return _hw_cache
+    out: dict[str, Any] = {}
+    try:
+        from ..memory.hardware import detect
+
+        hw = detect()
+        budget = hw.memory_gb if hw.device == "cuda" and hw.memory_gb else (hw.ram_available_gb or hw.ram_gb)
+        if budget:
+            out["memory_budget_gb"] = round(max(0.5, budget * 0.85), 1)         # 15 % Reserve für System/Fragmentierung
+        out["cpu_threads"] = hw.threads
+        out["num_workers"] = max(0, min(4, hw.threads // 2 - 1))
+        if hw.device == "cuda":
+            gb = hw.memory_gb or 0
+            out["main_target"] = "rechenzentrum_gpu" if gb >= 32 else "gaming_gpu" if gb >= 8 else "laptop_gpu"
+        elif hw.device == "mps":
+            out["main_target"] = "apple_silicon"
+        else:
+            out["main_target"] = "server_cpu" if hw.threads >= 16 else "laptop_cpu"
+    except Exception:  # noqa: BLE001 - ohne Erkennung bleiben die Tabellenwerte
+        return {}
+    _hw_cache = out
+    return out
+
+
+def value_origin(param: Param) -> str:
+    """Woher stammen Aus-/An-Werte? ``deklariert`` (im Param festgelegt), ``hardware`` (aus dem Rechner),
+    ``tabelle`` (Namenstabelle) oder ``geraten`` (aus Typ/Name abgeleitet)."""
+    if param.on is not UNSET or param.off is not UNSET:
+        return "deklariert"
+    name = param.name or ""
+    if name in HARDWARE_VALUES and hardware_on_values().get(name) is not None:
+        return "hardware"
+    if name in ON_VALUES:
+        return "tabelle"
+    return "geraten"
+
+
 @dataclass
 class SwitchInfo:
     """Zustand einer Einstellung (Ergebnis von ``switch_table``)."""
@@ -98,6 +144,12 @@ class SwitchInfo:
     level: Level
     group: str | None
     what: str
+    origin: str = "deklariert"     # deklariert | hardware | tabelle | geraten (siehe value_origin)
+
+    @property
+    def guessed(self) -> bool:
+        """Sind Aus-/An-Wert abgeleitet statt ausdrücklich festgelegt?"""
+        return self.switchable and self.origin == "geraten"
 
     @property
     def label(self) -> str:
@@ -106,6 +158,10 @@ class SwitchInfo:
     def __str__(self) -> str:
         mark = {"an": "●", "aus": "○", "eigen": "◆"}[self.state]
         req = "" if self.switchable else "  [Pflicht]"
+        if self.guessed:
+            req += "  (Werte geraten)"
+        elif self.origin == "hardware" and self.switchable:
+            req += "  (An-Wert aus der Hardware)"
         return f"{mark} {STATES[self.state]:<5} {self.path} = {_show(self.value)}{req}"
 
 
@@ -186,6 +242,10 @@ def on_value(param: Param, memory: Any = UNSET) -> Any:
         return default
     if memory is not UNSET:
         return memory
+    if param.name in HARDWARE_VALUES:
+        hw = hardware_on_values().get(param.name, UNSET)
+        if hw is not UNSET:
+            return hw
     if param.name in ON_VALUES:
         return ON_VALUES[param.name]
     types = getattr(param, "types", ())
@@ -267,7 +327,7 @@ def switch_table(root: BaseConfig, pattern: str | None = None, state: str | None
         p = ref.param
         off = off_value(p)
         info = SwitchInfo(ref.path, state_of(p, ref.value), ref.value, off is not UNSET, off, on_value(p),
-                          ref.level, p.group, p.tooltip.short() if p.tooltip else "")
+                          ref.level, p.group, p.tooltip.short() if p.tooltip else "", value_origin(p))
         if only_switchable and not info.switchable:
             continue
         if want_state and info.state != want_state:

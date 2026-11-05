@@ -8,7 +8,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from ki_baukasten import Project, Trainer, TrainingConfig, build_model
-from ki_baukasten.analysis.export import fold_batchnorm, prepare_for_export
+from ki_baukasten.analysis.export import fold_batchnorm, prepare_for_export, torch_export
 from ki_baukasten.components.feedforward import MixtureOfExperts, MoEConfig
 from ki_baukasten.core.errors import ConfigError
 from ki_baukasten.training.data_utils import DictDataset, TensorBatchLoader, collate, make_loader, split_dataset
@@ -143,9 +143,13 @@ def test_lazy_and_mean_metrics():
 
 
 def test_fused_optimizer_chosen_automatically():
+    from ki_baukasten.training.optimizers import _fused_works
+
     m = build_model({"name": "mlp", "args": {"input_dim": 4, "output_dim": 2}})
     tr = Trainer(m, TrainingConfig(verbose=False))
-    assert tr.optimizers["main"].defaults.get("fused") is True
+    supported = _fused_works(torch.optim.AdamW, list(m.parameters()), {"lr": 1e-3})   # CPU erst ab PyTorch 2.4
+    assert bool(tr.optimizers["main"].defaults.get("fused")) is supported
+    tr.fit({"inputs": torch.randn(16, 4), "targets": torch.randint(0, 2, (16,))})      # rechnet in jedem Fall
     tr2 = Trainer(build_model({"name": "mlp", "args": {"input_dim": 4, "output_dim": 2}}),
                   TrainingConfig(verbose=False, optimizer={"name": "adamw", "fused": False}))
     assert not tr2.optimizers["main"].defaults.get("fused")
@@ -163,7 +167,7 @@ def test_moe_dispatch_and_export():
     ref = sum((i == e).any(-1, keepdim=True) * ex(flat) * (w * (i == e)).sum(-1, keepdim=True)
               for e, ex in enumerate(m.experts))
     assert torch.allclose(out.reshape(-1, 16), ref, atol=1e-5)
-    assert torch.allclose(torch.export.export(m, (x,)).module()(x), out, atol=1e-6)
+    assert torch.allclose(torch_export(m, (x,)).module()(x), out, atol=1e-6)
     m.cfg.capacity_factor = 0.1                          # Kapazität wirkt nur im Training
     assert torch.allclose(m(x), out, atol=1e-6)
 

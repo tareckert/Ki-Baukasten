@@ -162,7 +162,7 @@ class BaukastenGUI(tk.Tk):
             ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=2)
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
         ttk.Label(bar, text="Stufe:").pack(side="left")
-        lv = ttk.Combobox(bar, textvariable=self.level, values=[l[0] for l in _LEVELS], width=15, state="readonly")
+        lv = ttk.Combobox(bar, textvariable=self.level, values=[lv_[0] for lv_ in _LEVELS], width=15, state="readonly")
         lv.pack(side="left", padx=4)
         lv.bind("<<ComboboxSelected>>", lambda e: (self.refresh_tree(), self.select_path(self.current_path)))
         HoverTip(lv, lambda: "Erfahrungsstufe: blendet Einstellungen ein/aus.\nNichts ist gesperrt – "

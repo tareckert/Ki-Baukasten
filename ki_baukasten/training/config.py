@@ -51,6 +51,11 @@ class RegularizationConfig(BaseConfig):
     input_noise_std = Param(0.0, min=0.0, tooltip=T(
         "Gauß-Rauschen auf Eingaben im Training.", "Robustheit gegen Messrauschen.", "Sensor-/Tabellendaten."),
         level=Level.ADVANCED)
+    neftune_alpha = Param(0.0, min=0.0, tooltip=T(
+        "NEFTune: gleichverteiltes Rauschen auf die Einbettungen im Training, Stärke α/√(Länge·Dimension) (0 = aus).",
+        "Beim Feintuning von Sprachmodellen verbessert das Rauschen die Antwortqualität deutlich, ohne etwas zu kosten "
+        "(Jain et al. 2023). Nur im Training; bei Auswertung und Generierung aus.", "Instruction-Tuning (SFT): 5."),
+        level=Level.ADVANCED, on=5.0)
     gradient_noise_std = Param(0.0, min=0.0, tooltip=T(
         "Rauschen auf Gradienten (σ_t = σ/(1+t)^γ).", "Hilft aus schlechten Minima (Neelakantan et al.).",
         "Sehr tiefe/schwer trainierbare Netze."), level=Level.EXPERIMENTAL)
@@ -152,6 +157,10 @@ class StabilityConfig(BaseConfig):
         "skip": "Schritt überspringen (Gradienten verwerfen)",
         "rollback": "auf den letzten guten Stand zurückspringen und die Lernrate senken",
     }, tooltip=T("Reaktion auf eine Spitze.", "rollback hilft, wenn das Modell schon 'abgerutscht' ist.", "skip."))
+    spike_reset_after = Param(5, min=1, level=Level.ADVANCED, tooltip=T(
+        "Nach so vielen Spitzen in Folge gilt das höhere Verlustniveau als neue Normalität (Mittelwert neu gesetzt).",
+        "Nach Curriculum-Stufe, Auftauen oder Pruning steigt der Verlust dauerhaft – ohne Neukalibrierung sperrte "
+        "der Schutz jedes weitere Training aus.", "5."))
     rollback_every = Param(50, min=1, level=Level.ADVANCED, tooltip=T(
         "Alle n Schritte einen Sicherungsstand im RAM ablegen (rollback).", "Wie weit zurückgesprungen wird.",
         "Kostet eine Kopie von Modell + Optimierer im RAM."))
@@ -206,6 +215,19 @@ class AugmentationConfig(BaseConfig):
     token_noise = Param(0.0, min=0.0, max=0.5, tooltip=T(
         "Anteil der Eingabe-Tokens, die durch zufällige Tokens ersetzt werden (nur überwachte Aufgaben).",
         "Robust gegen Tippfehler und Rauschen.", "0.05–0.1."), level=Level.ADVANCED, on=0.05)
+    spec_freq_masks = Param(0, min=0, tooltip=T(
+        "SpecAugment: so viele Frequenzbänder pro Spektrogramm auf 0 setzen (0 = aus).",
+        "Standard-Augmentierung für Audio: das Modell lernt, mit fehlenden Frequenzen umzugehen (Park et al. 2019).",
+        "Audio-Spektrogramme [Batch, (Kanal,) Frequenz, Zeit]: 1–2."), level=Level.ADVANCED, on=2)
+    spec_freq_width = Param(8, min=1, tooltip=T(
+        "SpecAugment: größte Breite eines Frequenzbands (in Bins).", "Stärke der Frequenz-Maskierung.", "ca. 10–15 % der Bins."),
+        level=Level.ADVANCED)
+    spec_time_masks = Param(0, min=0, tooltip=T(
+        "SpecAugment: so viele Zeitabschnitte pro Spektrogramm auf 0 setzen (0 = aus).",
+        "Das Modell lernt, mit Aussetzern zu arbeiten.", "Audio-Spektrogramme: 1–2."), level=Level.ADVANCED, on=2)
+    spec_time_width = Param(20, min=1, tooltip=T(
+        "SpecAugment: größte Breite eines Zeitabschnitts (in Schritten).", "Stärke der Zeit-Maskierung.", "ca. 10–20 % der Länge."),
+        level=Level.ADVANCED)
 
 
 class AdversarialConfig(BaseConfig):
@@ -314,6 +336,31 @@ class TrainingConfig(BaseConfig):
         "ignore": "nichts tun (nicht empfohlen)",
     }, group="Stabilität", level=Level.ADVANCED, tooltip=T(
         "Verhalten bei NaN/Inf in Verlust oder Gradienten.", "Schützt vor Zerstörung der Gewichte.", "skip."))
+    max_skipped_steps = Param(100, type=int, min=1, nullable=True, group="Stabilität", level=Level.ADVANCED,
+                              tooltip=T(
+        "Abbruch nach so vielen aufeinanderfolgenden Schritten ohne erfolgreiche Aktualisierung (NaN/Inf, "
+        "Verlust-Spitzen) – mit Ursache in der Meldung (None = nie abbrechen).",
+        "Ohne Grenze liefe ein Training, in dem kein Schritt mehr gelingt, mit max_steps endlos weiter (z. B. in "
+        "einer nächtlichen Suche).", "100."), off=None, on=100)
+    max_minutes = Param(None, type=float, min=0.0, nullable=True, group="Ablauf", tooltip=T(
+        "Wanduhr-Grenze für das Training in Minuten – geprüft nach jedem Batch, auch wenn Schritte misslingen "
+        "(None = keine).", "Feste Zeitbudgets; das Training endet sauber mit dem bis dahin Gelernten.",
+        "Cluster-Zeitslots, Suchen über Nacht."), on=60.0)
+    final_weights = Param("auto", choices={
+        "auto": "beste bewertete (Early Stopping restore_best) > SWA > EMA > letzte",
+        "beste": "beste Gewichte laut Early Stopping",
+        "swa": "SWA-Mittel",
+        "ema": "EMA-Gewichte",
+        "letzte": "Gewichte nach dem letzten Schritt",
+    }, group="Ablauf", level=Level.ADVANCED, tooltip=T(
+        "Welche Gewichte das Modell nach dem Training hat, wenn mehrere Verfahren sie bestimmen wollen (EMA, SWA, "
+        "Early Stopping) – festgelegt statt Zufall der Callback-Reihenfolge; die Wahl wird protokolliert.",
+        "Ohne feste Rangfolge überschreiben sich die Verfahren gegenseitig.", "auto."))
+    frozen_norms_eval = Param(True, group="Stabilität", level=Level.ADVANCED, tooltip=T(
+        "BatchNorm-Schichten, deren Gewichte eingefroren sind (z. B. vortrainiertes Rückgrat, LoRA-Basis), im "
+        "Auswertungsmodus lassen – ihre Laufstatistiken bleiben dann wirklich unverändert.",
+        "Sonst ändern sich die Statistiken eines 'eingefrorenen' Rückgrats trotzdem mit jedem Batch.",
+        "an (Standard beim Feintuning)."))
     curriculum = NestedParam(CurriculumConfig, group="Daten", level=Level.ADVANCED)
 
     # --- Ablauf ---------------------------------------------------------------
@@ -372,7 +419,9 @@ class TrainingConfig(BaseConfig):
         "Misst Generalisierung während des Trainings.", "0.1–0.2."))
     validation_strategy = Param("zufall", group="Daten", choices={
         "zufall": "zufällige Auswahl", "stratifiziert": "Klassenanteile in Training und Validierung gleich",
-        "zeitlich": "die letzten Beispiele als Validierung (Zeitreihen: keine Zukunft im Training)"}, tooltip=T(
+        "zeitlich": "die letzten Beispiele als Validierung (Zeitreihen: keine Zukunft im Training)",
+        "gruppe": "ganze Gruppen (Datenfeld 'groups', z. B. Patient, Kunde, Dokument) entweder ins Training oder in die Validierung"},
+        tooltip=T(
         "Wie Validierungs- und Testdaten abgeteilt werden.",
         "Falsche Aufteilung führt zu geschönten Ergebnissen (z. B. Zukunftsdaten im Training bei Zeitreihen).",
         "Klassifikation: stratifiziert; Zeitreihen/Prognosen: zeitlich."))
@@ -381,6 +430,16 @@ class TrainingConfig(BaseConfig):
         "Validierung steuert das Training (Early Stopping, Suche) und ist dadurch leicht geschönt – nur eine nie "
         "benutzte Testmenge zeigt die echte Qualität (Project.test()).", "0.1–0.2 bei genug Daten."), on=0.15)
     shuffle = Param(True, group="Daten", tooltip=T("Daten jede Epoche mischen.", "Verhindert Reihenfolge-Effekte.", "an."))
+    steps_per_epoch = Param(None, type=int, min=1, nullable=True, group="Daten", level=Level.ADVANCED, tooltip=T(
+        "Optimierungsschritte je „Epoche“ (None = ein Durchlauf durch die Daten). Pflicht bei Datenströmen ohne Länge "
+        "(IterableDataset): der Strom läuft über Epochen hinweg weiter.",
+        "Sehr große oder endlose Datenquellen haben kein Ende, an dem eine Epoche enden könnte; kürzere Epochen "
+        "bewerten und sichern außerdem häufiger.", "Datenströme: 500–5000."), on=1000)
+    max_tokens_per_batch = Param(None, type=int, min=1, nullable=True, group="Daten", level=Level.ADVANCED, tooltip=T(
+        "Token-Budget je Batch statt fester Batchgröße (None = feste Größe): Beispiele ähnlicher Länge werden so "
+        "gruppiert, dass Länge × Anzahl das Budget nicht überschreitet.",
+        "Bei stark schwankenden Längen bleibt der Speicherbedarf je Schritt gleich und wenig Rechenzeit geht an "
+        "Auffüllung verloren.", "Sprachmodelle/Übersetzung mit unterschiedlich langen Texten: 4096–32768."), on=8192)
     drop_last = Param(False, group="Daten", level=Level.ADVANCED, tooltip=T(
         "Letzten unvollständigen Batch verwerfen.", "Gleich große Batches (wichtig für BatchNorm).", "BatchNorm: an."))
     num_workers = Param(0, min=0, group="Daten", level=Level.ADVANCED, tooltip=T(

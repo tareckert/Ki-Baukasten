@@ -12,7 +12,7 @@ kombinieren, trainieren und speichern lassen – mit einer **Erklärung zu jeder
   fusionierter Optimierer, Grouped-Query-Attention ohne KV-Kopien, eine GPU-Synchronisation je Schritt
 - **Export ohne Ballast**: Trainings-Hüllen entfernt, EMA übernommen, LoRA exakt eingerechnet, BatchNorm gefaltet,
   ungenutzte Gewichte/Puffer entfernt, Ausgabe gegen das Original geprüft – jeder Schritt schaltbar
-- **Über 1.550 einzeln dokumentierte Einstellungen** (alle Parameter aller 280 Konfigurationsklassen) – jede mit
+- **Über 1.900 einzeln dokumentierte Einstellungen** (alle Parameter aller 338 Konfigurationsklassen) – jede mit
   Tooltip: *Was ist das? Warum/Nutzen? Wofür wichtig? Tipp* – und jede mit Schalter **An · Aus · Eigen**
 - **Anforderungs-Katalog & Perfektions-Check**: 56 Anforderungen, die eine KI je nach Anwendung (Tabellen, Bilder,
   Segmentierung, Sprache, Generierung, Zeitreihen, Audio, RL, Entscheidungen über Menschen …) und Phase (Daten →
@@ -20,21 +20,21 @@ kombinieren, trainieren und speichern lassen – mit einer **Erklärung zu jeder
   Projekt, was **aktiv**, **eingebaut**, **ausgeschaltet**, **offen** oder **nicht vorhanden** ist (mit Punktzahl),
   `apply_perfection()` schaltet alles Empfohlene ein – siehe [`docs/ANFORDERUNGEN.md`](docs/ANFORDERUNGEN.md)
 - **Übersichtlich in drei Ebenen**: **Ziel-Assistent** (Zweck und Prioritäten angeben → passende Modelle werden
-  empfohlen, unpassende abgeraten), **Techniken-Katalog** (114 Verfahren aus Community, Forschung und Industrie in
+  empfohlen, unpassende abgeraten), **Techniken-Katalog** (134 Verfahren aus Community, Forschung und Industrie in
   14 Kategorien, je mit einem Häkchen an/aus) und **Einstellungen** (jede einzeln, mit Ansichtsfilter)
-- **399 austauschbare Komponenten** in 27 Registries (Aktivierungen, Normen, Attention-Kernel, Mixer, FFN/MoE/KAN,
+- **455 austauschbare Komponenten** in 27 Registries (Aktivierungen, Normen, Attention-Kernel, Mixer, FFN/MoE/KAN,
   Modelle, Optimierer, Zeitpläne, Verluste, **Metriken**, Belohnungen, Tensor- und Modul-Operationen, Kompressions-
   Schritte …) – alle per Name überall einsetzbar; Gesamtübersicht in [`docs/MOEGLICHKEITEN.md`](docs/MOEGLICHKEITEN.md)
 - **20 Modelle** (inkl. **U-Net** und **Import fremder Modelle**), beliebig kombinierbar und verschachtelbar
-- **13 Trainings-Paradigmen** inkl. Reinforcement Learning mit frei kombinierbaren Belohnungen und gradientenfreien
+- **16 Trainings-Paradigmen** inkl. Reinforcement Learning mit frei kombinierbaren Belohnungen und gradientenfreien
   **Evolution Strategies**
-- **37 Vorlagen** für 12 Anwendungsgebiete – sofort lauffähig ohne Downloads; **27 kommentierte Beispiele**
+- **37 Vorlagen** für 12 Anwendungsgebiete – sofort lauffähig ohne Downloads; **33 kommentierte Beispiele**
 - **Eigene Daten ohne Code**: CSV mit Kategorien, fehlenden Werten und Skalierung (leckfrei nur auf Trainingszeilen
   gelernt), Texte mit Labels (Tokenizer Zeichen/Wort/**BPE**), Bildordner, Segmentierungs-Masken, **Audio (WAV →
   Log-Mel-Spektrogramm)**, Frage-Antwort-Paare fürs **Instruction-Tuning**; Aufteilung zufällig/**stratifiziert**/
   **zeitlich** und zurückgehaltene **Testmenge**; **Datenprüfung** (Lecks, Duplikate, Klassen, NaN, Skalen) und
   **Drift-Bericht** (PSI, KS, Vorhersage-Drift)
-- **Ehrlich messen**: 27 Metriken (F1, AUROC, Kalibrierungsfehler, MCC, RMSE, R², Perplexität, BLEU, IoU, Dice …)
+- **Ehrlich messen**: 43 Metriken (F1, AUROC, Kalibrierungsfehler, MCC, RMSE, R², Perplexität, BLEU, IoU, Dice …)
   automatisch je Aufgabe über alle Beispiele, Early Stopping/Suche auf jeder Metrik (Richtung automatisch),
   Klassengewichte, Vergleich mit einer **Basis**, **Fehleranalyse** (Konfusionsmatrix, sicherste Fehler)
 - **Vertrauen**: Temperature Scaling, optimale Schwelle, **Enthaltung** („unsicher“), **Conformal Prediction**
@@ -43,6 +43,7 @@ kombinieren, trainieren und speichern lassen – mit einer **Erklärung zu jeder
   Active Learning und Pseudo-Labeling
 - **Einsatz**: Modellkarte und Umgebungsdaten beim Speichern, Vorverarbeitung wird mitgespeichert (laden und Rohdaten
   vorhersagen ohne die Trainingsdaten), **HTTP-Dienst** aus der Standardbibliothek, Fortsetzen vom Checkpoint
+- **Bis zum einzelnen Neuron und ohne Code**: Eingriffe je Neuron/Kanal (ausschalten, eigene Aktivierung, Gradient stoppen, Lernrate je Gewicht) und **Formel-Bausteine** für Aktivierungen, Verluste, Zeitpläne, Metriken, Initialisierungen – neue Bausteine ohne eine Zeile Python, auch als **Erweiterungspaket** (Plugins)
 - **Jede Schicht darf anders sein** (schichtweise Overrides mit **Übernahme** von anderen Schichten), **jedes gebaute
   Modul** (Modul-Chirurgie) und **jeder Tensor-Ausschnitt** (Tensor-Chirurgie) ist einzeln steuerbar – jeweils mit
   Geltungsbereich **für alle / nur bestimmte / nur genau einen / alle außer**
@@ -85,7 +86,8 @@ Es gibt keine „verbotenen“ Einstellungen: auch experimentelle, exotische ode
 ## Inhalt
 
 1. [Installation](#installation)
-2. [Schnellstart](#schnellstart) – Python, Kommandozeile, GUI
+2. [Schnellstart](#schnellstart) – Python, Kommandozeile, GUI, [Browser-Editor](#ki-editor-im-browser--modern-mit-drag-and-drop)
+   · [Neu in Version 1.8](#neu-in-version-18) · [Neu in Version 1.7](#neu-in-version-17)
 3. [Ziele, Techniken, Schalter – die drei Ebenen](#ziele-techniken-schalter--die-drei-ebenen)
 4. [Perfektions-Check: was braucht meine KI?](#perfektions-check-was-braucht-meine-ki)
 5. [Daten, Metriken & Bewertung](#daten-metriken--bewertung)
@@ -105,12 +107,41 @@ Es gibt keine „verbotenen“ Einstellungen: auch experimentelle, exotische ode
 19. [Fremde Modelle importieren & Probelauf](#fremde-modelle-importieren--probelauf)
 20. [Aufbau, Ratgeber & Export](#aufbau-ratgeber--export)
 21. [Reinforcement Learning & Belohnungen](#reinforcement-learning--belohnungen)
-22. [Eigene Komponenten](#eigene-komponenten)
+22. [Eigene Komponenten](#eigene-komponenten) – auch [ohne Code per Formel](#formel-bausteine-neues-ohne-code), [bis zum einzelnen Neuron](#bis-zum-einzelnen-neuron) und als [Erweiterungspaket](#erweiterungen-plugins)
 23. [Projektstruktur](#projektstruktur)
 24. [Tests](#tests)
 25. [Ehrliche Grenzen](#ehrliche-grenzen)
 
 Ausführliche Erklärung des inneren Aufbaus und aller Eingriffspunkte: [`docs/ARCHITEKTUR.md`](docs/ARCHITEKTUR.md).
+
+## Neu in Version 1.8
+
+| Bereich | Neu |
+|---|---|
+| **Bis zum einzelnen Neuron** | Modul-Regeln wirken auf ausgewählte Neuronen/Kanäle (`neurons`): skalieren, verschieben, Rauschen, Dropout, begrenzen, Gradient stoppen, **ausschalten** (`ablate`: 0, Wert, Mittelwert) und **eigene Aktivierung je Neuron**; Tensor-Regeln `lr_scale`/`weight_decay` gelten mit `index` exakt für einzelne Zeilen/Gewichte (bei jedem Optimierer), `unfreeze` mit `index` taut nur den Ausschnitt auf |
+| **Neues ohne Code** | **Formel-Bausteine** (`"formel"`) für Aktivierung (mit lernbaren Konstanten, auch je Neuron), Verlust, Lernraten-Zeitplan, Metrik, Initialisierung, Tensor-Funktion, Zusammenführung und Funktionsschicht – sicher ausgewertet, ohne `eval` |
+| **Erweiterungen** | Eigene Bausteine als installierbares Paket (Entry Point `ki_baukasten.plugins`), geladen nur über die Freigabeliste `runtime.plugins`; `registry_scope()` für isolierte Registrierungen; CLI `plugins` |
+| **Fallstricke beseitigt** | Ein Einstellungs-Fuzzer hat jede Einstellung von neun Vorlagen umgestellt und trainiert (≈ 6.500 Läufe). Behoben u. a.: float32-Hauptgewichte ignorierten Masken/Beschränkungen/Rücksprung, GAN/Diffusion im 16-Bit-Training, GAN mit eigenem Generator, Fusion, CNN mit geraden Kerneln, `drop_path = 1`, Kalibrierung bei seq2seq, globale torch-Schalter nach dem Training, parallele Anfragen im Editor |
+| **Verständliche Fehler** | Scheitert der erste Trainingsschritt an einer unpassenden Zusammenstellung, erklärt `CompositionError` Modell, Paradigma, Formen/Datentypen und gibt Hinweise; Zusammenführungen prüfen Formen schon beim Bauen; das freie Netz passt Eingang und Ausgabe an die Daten an |
+| **Übersichtlicher Code** | `Project` ist in zehn thematische Teile aufgeteilt (`ki_baukasten/project_parts/`), jede Datei mit Erklärung; die Schnittstelle ist unverändert |
+
+## Neu in Version 1.7
+
+Alles unten ist einzeln einstellbar, mit Erklärung im Editor/in der GUI und per `Project.set(...)`; nichts davon ist
+Pflicht – die Vorlagen verhalten sich wie zuvor.
+
+| Bereich | Neu |
+|---|---|
+| **Sicherheit & Betrieb** | **Offline-Modus** (`runtime.offline`, Standard an) + harte **Netzwerksperre** (`runtime.network_guard`); Registries melden Fehler mit Vorschlag statt still zu überschreiben; Schema-Versionen mit kontrollierter Migration alter Dateien; **atomare Checkpoints** mit Manifest und Prüfsumme, sichere Ladepfade (`safe_load`), gehärteter HTTP-Dienst (Token/Bearer, Größenlimits); `python -m ki_baukasten doctor` prüft Installation, Hardware, Ordner und führt ein kleines Probe-Training aus |
+| **Hardware & Modelle vor Ort** | `katalog`: lokale Modelle (safetensors/GGUF/PyTorch) **lesen ohne zu laden** (Größe, Architektur, Genauigkeit, Vollständigkeit, Prüfsumme); `ressourcen`: passt Modell × Kontext × Batch auf diesen Rechner (gemessener KV-Bedarf, echte Kerne/RAM/Befehlssätze)?; `kompatibel`: Einstellungen gegen die echte Hardware prüfen und eindeutige Fehler korrigieren; `rezepte`: Präzisionsrezepte (bf16/fp16 mit Loss-Scaling, fp32-Inseln, `strict_precision`) |
+| **Optimierer, Verluste, Mixer** | Prodigy, **Schedule-Free**, LAMB, LARS, Adan, AdaBelief, AdEMAMix, Signum, GaLore; neue Verluste und Metriken (mit Bootstrap-Konfidenzintervallen); **Differential Attention**, **Retention (RetNet)**, **Hyena**; fp32-**Hauptgewichte** für reines bf16/fp16; fusionierter, blockweiser Ausgabekopf + Verlust |
+| **Präferenzen & Feintuning** | DPO (Referenz per LoRA-Abschalten, vorberechnet oder blockweise), **ORPO, SimPO, KTO**; **LoRA+**, **rsLoRA**, **VeRA**, DoRA, QLoRA; **Adapter-Verwaltung** (`AdapterManager`: mehrere benannte Adapter, wechseln, speichern/laden, gewichtet mischen, verschmelzen) |
+| **Zusammenführen & Quantisieren** | `zusammenfuehren`: linear, Task-Arithmetik, TIES, DARE, SLERP; `upcycling`: dichtes Modell → Mixture-of-Experts; `quantisieren`: **GPTQ, AWQ**, Clip-Suche, ternär (BitNet-Art), **gemischte Bitbreiten** nach Empfindlichkeit, Embedding-Quantisierung |
+| **Inferenz** | Sampling-Steuerung (top-k/p, min-p, typical, Strafen, Seed), `generate_stream`, **Cache-Rollback**, **Präfix-Cache**, **spekulatives Dekodieren** (Entwurfsmodell oder Prompt-Lookup, verteilungstreu), `InferenceEngine` (Warteschlange, Streaming, Abbruch), **OpenAI-kompatible `/v1`-Schnittstelle** (SSE), `benchmark`, Beam Search mit Cache; Masken je Vorwärtslauf nur einmal gebaut, MLA mit erweitertem Cache |
+| **Suche** | **TPE, CMA-ES, ASHA/Successive Halving, Hyperband, NSGA-II (Pareto-Front), Inselmodell, MAP-Elites**; **Journal** (JSONL) mit Wiederaufnahme, Zeitlimit je Versuch, **Finalisten mit mehreren Seeds** (Mittelwert, 95-%-Intervall), keine stillschweigend ersetzte Metrik, PBT mit erhaltenem Optimierer-/EMA-Zustand |
+| **Experimente & Ablauf** | **Experiment-Datenbank** (SQLite; Logger-Ziel `sqlite`): Läufe vergleichen, das Beste finden, Konfigurationsunterschiede sehen, Artefakte mit Prüfsumme; **Ereignisbus** (`projekt.events`) + JSONL-Protokoll; `Project.run()` mit **Stufen-Journal** (Wiederaufnahme nach Abbruch); **Fingerabdruck der Daten** je Lauf |
+| **Daten** | Tokenizer **Byte-BPE** (jeder Text darstellbar, Spezial-Tokens, Chat-Vorlagen, Import von `vocab.json` + `merges.txt`); **Dubletten** (exakt + MinHash), Token-Zwischenspeicher; **Sequenz-Packing** mit Dokument-Masken (Verlust und Attention bleiben im Dokument), Datensätze `packed_text` und `memmap_tokens` (Token-Datei per Memory-Map), **Datenströme** (`steps_per_epoch`), **Token-Budget** je Batch, **NEFTune**, **SpecAugment**, Aufteilung nach **Gruppen**, Kreuzvalidierung mit Vorverarbeitung je Fold |
+| **Oberfläche** | **KI-Editor im Browser** (`python -m ki_baukasten editor`, siehe oben) |
 
 ---
 
@@ -122,6 +153,7 @@ pip install -e .             # dieses Paket (optional: .[yaml,rl,dev])
 ```
 
 Optional: `pyyaml` (Konfiguration als YAML), `gymnasium` (Standard-RL-Umgebungen), `pytest`.
+Ältere PyTorch-Versionen (2.3–2.5) werden in der CI mitgeprüft. Dort fehlen nur wenige Dinge: FSDP (`fully_shard`) gibt es erst ab 2.6 (klare Meldung), der fusionierte Optimierer auf der CPU erst ab 2.4 (dann automatisch die nächstschnellere Ausführung).
 Die grafische Oberfläche nutzt Tkinter (in Python enthalten; unter Debian/Ubuntu ggf. `sudo apt install python3-tk`).
 
 ---
@@ -251,6 +283,35 @@ python -m ki_baukasten gui sprachmodell_mini
 
 ---
 
+### KI-Editor im Browser – modern, mit Drag-and-drop
+
+```bash
+python -m ki_baukasten editor                  # öffnet den Browser (Adresse mit einmaligem Zugangs-Token)
+python -m ki_baukasten editor meine_projekte --port 9000 --ohne-browser
+```
+
+Ein vollständiger Editor ohne Zusatzpakete (reine Standardbibliothek, **keine** Schriften/Skripte aus dem Internet,
+Hell/Dunkel, auch am Handy bedienbar):
+
+| Bereich | Was geht |
+|---|---|
+| **Start** | Galerie aller Vorlagen nach Anwendungsgebiet (mit Suche), gespeicherte Projekte, Schritte „Daten → Netz → Einstellungen → Training → Einsatz“ |
+| **Daten** | Dateien **hineinziehen** (CSV/TSV/Text/Bilder/Audio/NumPy); CSV-Vorschau mit Spaltentypen, **Zielspalte wählen**, Trennzeichen und Dezimalkomma werden erkannt; oder eingebauten Datensatz wählen |
+| **Netz-Editor** | Schichten aus der **Palette auf die Fläche ziehen** (auf eine Verbindung gezogen wird die Schicht **eingefügt**), per Anschluss verbinden (Zweige, Überbrückungen, Zusammenführen: concat/add/mul/…), Wiederholen, Gewichte teilen, Eingänge/Ausgänge; Inspektor mit **allen Einstellungen der Schicht**; laufende Prüfung mit Form je Knoten und Parameterzahl; Rückgängig/Wiederholen (Strg+Z/Y), Zoom, Verschieben, Auto-Anordnung |
+| **Einstellungen** | **jede** Einstellung des Projekts: passendes Eingabeelement, **Erklär-Tooltip** (Was/Warum/Wofür/Tipp), Schalter **An · Aus · Eigen**, „Standard“-Knopf, Stufen (Basis … Alles), Suche (Taste `/`) |
+| **Training** | Starten/Stoppen, **Live-Kurve** jeder Messgröße, Protokoll, Schnelleinstellungen |
+| **Analyse** | Hardware (Kerne, Befehlssätze, RAM), Speicher-Auslastung, Kompatibilitäts-Prüfung (mit „automatisch beheben“), Ratgeber (Vorschläge ankreuzen und anwenden), **Techniken-Katalog** (114 Bausteine, an/aus) |
+| **Einsatz** | Ausprobieren (Text erzeugen bzw. Vorhersage mit Wahrscheinlichkeiten), Export (torch.export, TorchScript, ONNX, Gewichte), Modellkarte, Zielsysteme |
+| **Modelle** | Lokale Modelle (safetensors, GGUF, PyTorch) hineinziehen und prüfen: Größe, Parameter, Genauigkeit, Vollständigkeit |
+
+Sicherheit: hört nur auf `127.0.0.1`; jeder Aufruf braucht das **Token** (Cookie `HttpOnly`/`SameSite=Strict`);
+`Host`-, `Origin`- und `X-Requested-With`-Prüfung (Schutz vor DNS-Rebinding und fremden Webseiten); strenge
+Content-Security-Policy; Uploads nur mit erlaubtem Dateityp, begrenzter Größe und bereinigtem Namen im Arbeitsordner;
+Änderungen sind während eines Trainings gesperrt. `--host 0.0.0.0` öffnet den Editor bewusst fürs lokale Netz (mit
+Warnung) – nie ins Internet stellen. Der Editor schaltet den **Offline-Modus** ein: er lädt nichts von selbst nach.
+
+---
+
 ## Ziele, Techniken, Schalter – die drei Ebenen
 
 Trotz über tausend Einstellungen bleibt es übersichtlich, weil man auf drei Ebenen arbeiten kann:
@@ -258,7 +319,7 @@ Trotz über tausend Einstellungen bleibt es übersichtlich, weil man auf drei Eb
 | Ebene | Wofür | Python | CLI | GUI |
 |---|---|---|---|---|
 | **1. Ziele** | Zweck, wichtige Punkte, Zielgerät → Modell wird empfohlen, Unpassendes abgeraten | `Project.from_goals`, `set_goals`, `goal_check` | `ziele` | ✚ Neue KI nach Zielen |
-| **2. Techniken** | 114 bewährte Verfahren in 14 Kategorien mit einem Häkchen | `enable`, `disable`, `techniques` | `techniken` | Techniken |
+| **2. Techniken** | 134 bewährte Verfahren in 14 Kategorien mit einem Häkchen | `enable`, `disable`, `techniques` | `techniken` | Techniken |
 | **3. Einstellungen** | jede einzelne: An (empfohlen) · Aus · Eigen | `switch`, `set(…, "aus")`, `switches` | `schalter` | Formular + Ansicht |
 
 **Ziel-Assistent** – Beispiel `evaluate_goals({"description": "Pflanzenkrankheiten per Handykamera in Echtzeit",
@@ -968,41 +1029,97 @@ Umgebungen, Belohnungen, Tensor-Operationen, Datensätze und Vorlagen. Ohne Sche
 `register(..., free_args=True)` reicht beliebige Argumente durch. Für Ad-hoc-Experimente hat jedes Modell
 außerdem ein freies `extras`-dict.
 
+### Formel-Bausteine: Neues ohne Code
+
+Wo eine Komponente gewählt wird, gibt es `"formel"` – der Text wird zerlegt und nur Zahlen, Variablen, Rechenzeichen,
+Vergleiche, `a if bedingung else b` und freigegebene Funktionen (sin, exp, sigmoid, relu, clamp, where, min, max,
+mean …) sind erlaubt. Attribute, Indizes, Zeichenketten oder Importe werden abgelehnt.
+
+```python
+p.set("model.layer.activation", {"name": "formel", "expression": "x * sigmoid(a * x)", "learnable": "a=1.0",
+                                 "per_neuron": 64})                     # Swish-β, jedes Neuron lernt sein eigenes a
+p.set("training.losses", [{"name": "formel", "expression": "-(1 - prob) ** 2 * logp"}])          # Focal Loss
+p.set("training.scheduler", {"name": "formel",
+                             "expression": "min(1, (step + 1) / warmup) * 0.5 * (1 + cos(pi * progress))"})
+p.set("training.metrics", ["accuracy", {"name": "formel", "expression": "1 - mean(correct)", "label": "fehlerrate"}])
+```
+
+| Registry | Variablen |
+|---|---|
+| `activation`, `function` | `x` (+ lernbare Konstanten) |
+| `loss`, `metric` | Regression: `pred`, `target`, `error` · Klassifikation (auch Sprachmodell, Segmentierung): `logp`, `prob`, `logit`, `correct`, `entropy`, `target` |
+| `scheduler` | `step`, `total`, `progress`, `warmup` |
+| `initializer`, `tensor_function` | `i`, `j`, `n`, `rows`, `cols`, `fan_in`, `fan_out`, `normal`, `uniform` (bzw. `w` = bisherige Werte) |
+| `merge` | `a`, `b`, `c`, `d` (Eingänge eines Knotens im freien Netz) |
+
+### Bis zum einzelnen Neuron
+
+```python
+p.set("module_rules", [
+    {"target": "blocks.0.ffn.w1", "match": "exact", "op": {"name": "ablate", "neurons": "3,17"}},       # ausschalten
+    {"module_type": "GELU", "op": {"name": "neuron_activation", "activation": "tanh", "neurons": "0:32"}},
+    {"target": "head", "op": {"name": "stop_gradient", "neurons": "0:2"}},
+])
+p.set("tensor_rules", [
+    {"target": "head.weight", "index": "0, :", "op": {"name": "lr_scale", "factor": 0.0}},  # Neuron 0 lernt nicht
+    {"target": "blocks.1.ffn.w2.weight", "index": ":, 5", "op": {"name": "weight_decay", "value": 0.1}},
+])
+```
+
+`neurons` nimmt `"0:16"`, `"5"`, `"1,3,7"`, `"0:8,12:16"`, `"-4:"`; `dim` wählt die Achse (−1 Merkmale, 1 Conv-Kanäle).
+
+### Erweiterungen (Plugins)
+
+Ein Paket meldet Bausteine über einen Entry Point an (`[project.entry-points."ki_baukasten.plugins"]
+meine_bausteine = "meine_bausteine:registrieren"`); geladen wird nur, was in `runtime.plugins` steht. Projekte mit
+solchen Bausteinen lassen sich speichern und wieder laden – die Erweiterung wird dabei zuerst geladen. Python-Module
+ohne Entry Point lädt ausschließlich `load_plugins([...], allow_modules=True)`, nie eine Projektdatei.
+
 ---
 
 ## Projektstruktur
 
 ```
 ki_baukasten/
-├── core/          Param, BaseConfig, Tooltip/Level, Registry, ComponentSpec, Selektoren, Schalter, Fehler
-├── components/    activations, normalization, initializers, positional, attention, feedforward, mixers, layers,
-│                  scan (schnelle lineare Rekurrenzen), cache (KV-/Zustands-Cache)
+├── core/          Param, BaseConfig, Tooltip/Level, Registry, ComponentSpec, Selektoren, Schalter, Fehler,
+│                  events (Ereignisbus), offline (Offline-Modus, Netzwächter), safeio (atomar speichern, sicher laden),
+│                  migrations (Schema-Versionen), catalog (Modellkatalog), runtime, tensorfile (safetensors/GGUF lesen)
+├── components/    activations, normalization, initializers, positional, attention (Masken-Teilen, Dokument-Masken, MLA),
+│                  feedforward, mixers (+ mixers_extra), layers, scan (schnelle lineare Rekurrenzen), cache (KV-/Zustands-Cache)
 ├── models/        base, mlp, cnn, rnn, transformer (+ssm/hybrid, Beam Search), autoencoder, generative
 │                  (gan/diffusion), gnn, rl_nets, graph (freies Netz), composite (ensemble/pipeline/fusion/mixture/
 │                  multitask), unet (Segmentierung), external (Import fremder Modelle)
-├── training/      config, trainer, paradigms (+ Evolution Strategies), optimizers, schedulers, losses, metrics,
-│                  callbacks (+ LISA, SWA), data_utils, continual, distributed (DDP/ZeRO-1/FSDP), logger, lr_finder
+├── training/      config, trainer, paradigms (+ Evolution Strategies, Präferenzverfahren), optimizers (+ optim_extra),
+│                  schedulers, losses (+ losses_extra), metrics (+ metrics_extra), callbacks (+ LISA, SWA), data_utils
+│                  (Aufteilungen, Token-Budget), continual, distributed (DDP/ZeRO-1/FSDP), logger (Konsole … SQLite,
+│                  Ereignisse), lr_finder
 │   └── rl/        environments, rewards, algorithms (ppo/a2c/reinforce/dqn)
-├── memory/        config, manager, streaming (RAM-/SSD-Training), offload (Swapping, device_map), quant
-│                  (int8/int4/nf4), lora (LoRA/DoRA/QLoRA), estimator, execution (stückweise, OOM-Teilung)
-├── tensor/        surgery (Tensor-Chirurgie), modules (Modul-Chirurgie), selection (Geltungsbereiche)
+├── memory/        config, manager, streaming (RAM-/SSD-Training), offload (Swapping, device_map), quant (int8/int4/nf4)
+│                  + quant_extra (GPTQ/AWQ/HQQ/ternär), lora (LoRA/DoRA/QLoRA, rsLoRA, LoRA+, VeRA), adapters (benannte
+│                  Adapter), precision (Rezepte), hardware, resources (Ressourcenplan), estimator, execution
+├── tensor/        surgery (Tensor-Chirurgie), modules (Modul-Chirurgie), selection (Geltungsbereiche), merge
+│                  (Modell-Merging), upcycle (Dense → MoE)
 ├── compress/      structure, methods (Pruning, Low-Rank, Sparsity), pipeline (Rezepte + Messung)
 ├── analysis/      architecture, advisor, export, benchmark (Größe/MACs/Latenz), targets (Zielsysteme), probe,
 │                  fallback (Notfall-Ausführung), goals (Ziel-Assistent), datacheck, drift, inference
-│                  (Kalibrierung/Conformal/Unsicherheit), explain, fairness, robustness, modelcard
-├── workflow/      config (Ablauf), search (Zufall/Gitter/Evolution/PSO/PBT), federated (FedAvg/FedProx, Model
-│                  Soup), active (Active Learning, Pseudo-Labeling)
+│                  (Kalibrierung/Conformal/Unsicherheit), explain, fairness, robustness, modelcard, compat
+│                  (Kompatibilitäts-Engine), doctor, diagnosis, effects
+├── workflow/      config (Ablauf), search (Zufall/Gitter/Evolution/PSO/PBT) + search_extra (TPE, CMA-ES, ASHA/Hyperband,
+│                  NSGA-II, Inselmodell, MAP-Elites), journal (Wiederaufnahme), experiments (SQLite-Experimentverwaltung),
+│                  federated (FedAvg/FedProx, Model Soup), active (Active Learning, Pseudo-Labeling)
 ├── techniques.py  Techniken-Katalog (an/aus, Status)
 ├── requirements.py Anforderungs-Katalog + Perfektions-Check
 ├── data/          datasets (synthetisch), files (CSV-Vorverarbeitung, Texte, Bildordner, Aufteilungen), tokenizers
-│                  (Zeichen/Wort/BPE), domains (Segmentierung, Audio, Anweisungen), artifacts (Vorverarbeitung
-│                  speichern, Rohdaten → Eingaben)
+│                  (Zeichen/Wort/BPE/Byte-BPE), domains (Segmentierung, Audio, Anweisungen), artifacts (Vorverarbeitung
+│                  speichern, Rohdaten → Eingaben), dedup (MinHash), token_cache, packing, lm_data (Memory-Map, Ströme),
+│                  specaugment, fingerprint (Daten-Fingerabdruck)
 ├── presets/       Vorlagen je Anwendungsgebiet, Speicherprofile
 ├── ui/            cli, gui (Tkinter), assistant (Ziel-Assistent, Techniken-Fenster), inspector (Probelauf-Fenster),
-│                  docs (Referenz + Möglichkeiten-Katalog), serve (HTTP-Dienst)
+│                  docs (Referenz + Möglichkeiten-Katalog), serve (HTTP-Dienst), openai_api (OpenAI-kompatibel)
+│   └── editor/    KI-Editor im Browser: service (Dienstschicht), server (Token, Host-/CSRF-Schutz), static/ (UI)
 └── project.py     Project-Fassade
-examples/          28 ausführlich kommentierte Beispiele + Beispiel-Konfigurationsdatei
-tests/             ~580 Tests (pytest), CI per GitHub Actions (Python 3.10 und 3.12)
+examples/          33 ausführlich kommentierte Beispiele + Beispiel-Konfigurationsdatei
+tests/             ~940 Tests (pytest, inkl. Browser-Test mit Chromium), CI per GitHub Actions (Python 3.10 und 3.12)
 docs/              ARCHITEKTUR.md, MOEGLICHKEITEN.md (Katalog), PARAMETER_REFERENZ.md, ANFORDERUNGEN.md
                    (die letzten drei automatisch erzeugt)
 ```
@@ -1030,6 +1147,10 @@ docs/              ARCHITEKTUR.md, MOEGLICHKEITEN.md (Katalog), PARAMETER_REFERE
 | `27_einsatz_und_domaenen.py` | Speichern mit Modellkarte, Laden ohne Daten, HTTP-Dienst, Segmentierung, Audio, SFT + Beam Search |
 | `28_auto_hardware_export.py` | `Project.auto` aus einer CSV, Hardware-Bericht, Tempo-Vergleich mit reinem PyTorch, schlanker Export |
 | `29_diagnose_verbessern.py` | Diagnose nach dem Training, `improve` (nur Besseres bleibt), wirkungslose Einstellungen, Technik-Konflikte |
+| `30_suche_experimente_adapter.py` | TPE-Suche mit Journal (Wiederaufnahme ohne Neuberechnung), Ereignisse, SQLite-Experimentverwaltung, LoRA-Varianten, benannte Adapter |
+| `31_daten_fuer_sprachmodelle.py` | Byte-BPE (verlustfrei), Dubletten, Packing mit Dokument-Masken, Token-Budget, NEFTune |
+| `32_editor_per_skript.py` | KI-Editor im Browser starten – oder dieselbe Sitzung per Skript über die HTTP-Schnittstelle (Graph bearbeiten, trainieren, vorhersagen) |
+| `33_neuronen_formeln_erweiterungen.py` | Formel-Aktivierung (je Neuron lernbar), Formel-Verlust/-Zeitplan/-Metrik, Neuronen ausschalten, Lernrate 0 für ein Neuron, Erstschritt-Diagnose, Erweiterungen |
 
 Konvention: **Code-Bezeichner englisch** (wie in PyTorch und Fachliteratur), **alle Erklärungen,
 Kommentare, Tooltips und Ausgaben deutsch**.
@@ -1040,7 +1161,8 @@ Kommentare, Tooltips und Ausgaben deutsch**.
 
 ```bash
 pip install pytest
-pytest            # ~580 Tests, ca. 100–130 s auf CPU
+pytest            # ~940 Tests, ca. 6 Minuten auf einer 4-Kern-CPU
+pytest -m "not slow"   # ohne den Browser-Test (der braucht Node + Playwright + Chromium, sonst wird er übersprungen)
 ```
 
 Geprüft werden u. a.: jede Komponente jeder Registry, jedes Modell vorwärts/rückwärts, Kausalität aller Mixer und
@@ -1078,6 +1200,31 @@ nimmt Verschlechterungen zurück). Für diese Runde liefen außerdem: eine Mitsc
 über die ganze Testsuite, ein Wirkungstest (jede Trainings-/Speicher-Einstellung umgestellt, Training verglichen),
 alle Technik-Paare auf Überschreibungen und jede Komponente jeder Registry (Verlust, Optimierer, Planer, Schicht,
 Zusammenführung, Metrik, Callback im echten Training).
+Runde 7: Registry-Sicherheit (ein Alias verdeckt keine echte Komponente, der Autoload findet jeden Baustein), torch-freier
+Kern, Schema-Versionen mit Migrationen, Offline-Modus mit Netzwächter für die ganze Testsuite, atomares Speichern mit
+Prüfsummen und sicheres Laden; Modellkatalog (safetensors/GGUF lesen ohne zu laden), Ressourcenplan, Kompatibilitäts-
+Engine, Präzisionsrezepte; neue Optimierer, Verluste, Metriken und Mixer, Präferenzverfahren, Modell-Merging, Upcycling;
+GPTQ/AWQ/HQQ, ternäre und gemischte Quantisierung; Inferenz (Sampling, Paged-KV, Prefix-Cache, spekulatives Dekodieren =
+normales Greedy, OpenAI-API, Benchmark); Daten (Byte-BPE verlustfrei, Dubletten, Token-Cache, Packing mit
+Dokument-Masken, Memory-Map, Datenströme, Token-Budget, NEFTune, SpecAugment, Gruppen-Aufteilung, Kreuzvalidierung ohne
+Leck); Suche (TPE schlägt Zufall, CMA-ES, ASHA/Hyperband, NSGA-II mit Pareto-Front, Inselmodell, MAP-Elites,
+Journal-Wiederaufnahme auch nach einem Absturz, Mehrfach-Seeds mit Konfidenzintervall, Zeitlimit je Versuch, PBT behält
+Trainer und Optimierer-Zustand); Experiment-Datenbank, Ereignisbus, Ablauf-Wiederaufnahme, Daten-Fingerabdruck;
+rsLoRA/LoRA+/VeRA (exakt verschmelzbar) und benannte Adapter; gemeinsame Attention-Masken und MLA-Cache gleich der
+Neuberechnung, Exporte bleiben dynamisch. Der **KI-Editor** wird auf zwei Ebenen geprüft: Dienstschicht und HTTP-Server
+(Token, Host-/Origin-Schutz, Upload-Grenzen, jede Einstellung, Graph prüfen/speichern, Training als Auftrag mit
+Ereignisstrom, Vorhersage, Export) und ein Browser-Test in echtem Chromium (Drag-and-drop aus der Palette, Einfügen auf
+einer Verbindung, Verbinden, Rückgängig/Wiederholen, Training mit Live-Kurven, Handy-Breite).
+Runde 8: Tensor-Regeln je Ausschnitt exakt (`lr_scale`/`weight_decay` mit SGD und Adam gegen die Referenz,
+festgehaltenes Neuron bleibt über mehrere Schritte gleich, Teil-Auftauen), float32-Hauptgewichte bekommen
+Beschränkungen und Rücksprung ab, Neuron-Operationen (Ablation auch als Mittelwert und für Conv-Kanäle, Gradient je
+Neuron, Aktivierung je Neuron, klare Meldungen bei falscher Auswahl), Formel-Bausteine (Angriffe wie `__import__`,
+Attribute, Indizes werden abgelehnt; Formel-Verluste gleich Kreuzentropie/Focal/MSE, Zeitplan, Metrik,
+Initialisierung, Zusammenführung; Projekt mit Formel-Teilen trainiert, speichert, lädt mit gleicher Ausgabe und
+exportiert), Erweiterungen (nur freigegebene Entry Points, Module nur ausdrücklich, Laden eines Projekts mit
+Erweiterungs-Baustein), parallele Editor-Anfragen, Struktur der Fassade (keine doppelten Methoden, alles dokumentiert).
+Dazu lief ein **Einstellungs-Fuzzer** außerhalb der Suite: jede Einstellung von neun Vorlagen einzeln umgestellt und
+trainiert (≈ 6.500 Läufe); die gefundenen Fehler sind behoben bzw. durch klare Meldungen ersetzt.
 
 ---
 
@@ -1116,8 +1263,9 @@ Zusammenführung, Metrik, Callback im echten Training).
   passen sich automatisch an) und Umfang/Lernrate anpassen.
 - **Nicht enthalten** (der Perfektions-Check sagt es ehrlich): Objekterkennung mit Bounding Boxes (YOLO/DETR) und
   Empfehlungssysteme (Matrixfaktorisierung/Two-Tower); ebenso Spracherkennung (CTC), Video und Retrieval/RAG.
-- **Tokenizer** sind eigene, einfache Implementierungen (BPE auf Zeichenebene, nicht byte-basiert; unbekannte
-  Zeichen werden `<unk>`); zu Hugging-Face-Tokenizern sind sie nicht kompatibel.
+- **Tokenizer** sind eigene Implementierungen ohne Zusatzpaket: `zeichen`, `wort`, `bpe` (Zeichenebene, unbekannte Zeichen
+  werden `<unk>`) und `bytebpe` (Byte-Ebene, kein `<unk>`, liest `vocab.json` + `merges.txt` im GPT-2-Format). Die
+  Vorzerlegung ist eine Näherung der GPT-2-Regel ohne `\p{L}`; tiktoken/SentencePiece-Dateien werden nicht gelesen.
 - **Conformal Prediction** garantiert die Abdeckung nur, wenn neue Daten wie die Kalibrierungsdaten verteilt sind
   (Austauschbarkeit) – bei Drift nicht. **MC-Dropout** braucht Dropout im Modell; **Erklärungen** (Gradienten,
   Occlusion, Permutation) sind Näherungen, keine kausalen Aussagen; der **Fairness-Bericht** beschreibt Unterschiede,
@@ -1137,3 +1285,29 @@ Zusammenführung, Metrik, Callback im echten Training).
   Version; für exakt eingefrorene Konfigurationen `compact_config=False`.
 - Ändert man eine Einstellung unter `training.*`, `model.*`, `memory.*` oder `data.*`, wird beim nächsten `train()`
   neu gebaut und von vorn trainiert (reproduzierbar); Weitertrainieren: `continue_training(...)`.
+- **Dokument-Masken** (Packing) wirken in allen Softmax-Attention-Kernen. Linear-Attention und rekurrente Mixer (SSM,
+  RetNet, Hyena) tragen ihren Zustand über Dokumentgrenzen; dort wird nur der Verlust an den Grenzen ausgeblendet.
+  Positionen gelten je Batch, nicht je Zeile (bei linksgepolsterten Batches und **absoluten** Positionen verschoben;
+  RoPE/ALiBi sind relativ und davon nicht betroffen).
+- **Streaming mit CPU-Optimierer** (`offload.mode = "stream"`) kopiert Gradienten synchron zurück; auf einem
+  Vierkerner bleibt der CPU-Optimierer die Bremse (asynchrone Kopien mit gepinntem Speicher sind nicht eingebaut).
+- **Suche**: ASHA/Hyperband trainieren je Stufe von vorn (kein Fortsetzen des Zwischenstands); das Zeitlimit je Versuch
+  wirkt kooperativ (`training.max_minutes`), ein im Treiber hängender Schritt wird nicht von außen abgebrochen. PBT-Mitglieder
+  liegen im Speicher (nicht auf der Platte) und werden nicht journalisiert wiederaufgenommen.
+- **Experiment-Datenbank & Ereignisbus** sind für einen Rechner gedacht (SQLite-Datei, ein Prozess-Bus) – keine
+  Mehrbenutzer-Server. Das **Stufen-Journal** von `Project.run()` stellt Modell und Suche aus einem Zwischenstand
+  wieder her; Test, Basis, Robustheit, Kompression und Export werden bei jedem Aufruf neu gerechnet.
+- **KI-Editor**: nur ein aktives Projekt je Editor-Prozess, Änderungen sind während eines Trainings gesperrt; die
+  Netz-Ansicht kann nur das Modell „graph“ (freies Netz) bearbeiten – andere Modelle werden als Baum gezeigt und lassen sich
+  in ein freies Netz umwandeln (Gewichte gehen dabei verloren). Der Browser-Test läuft nur, wenn `node` und das
+  Node-Paket `playwright` samt Chromium vorhanden sind (sonst wird er übersprungen).
+- **`Project`** ist in thematische Teilmodule aufgeteilt (`project_parts/`); die Fassade bündelt bewusst weiterhin
+  alle Funktionen an einer Stelle (ein Objekt für alles), ihre Methoden greifen auf gemeinsamen Zustand zu.
+- **Formel-Bausteine** rechnen mit gewöhnlichen torch-Operationen (keine eigenen Kernel); Formel-Metriken gelten als
+  „kleiner ist besser“ (für „größer ist besser“ die Formel negieren). `neuron_activation`/`ablate` arbeiten über
+  Hooks auf der Ausgabe und kosten etwas Zeit; `lr_scale` mit `index` setzt Optimierer voraus, deren Zustand nicht
+  von der Lernrate abhängt (das gilt für alle eingebauten).
+- Die **Erstschritt-Diagnose** erkennt typische Fehlerbilder an der PyTorch-Meldung; bei unbekannten Fehlern bleibt
+  es beim allgemeinen Hinweis – die Originalmeldung hängt immer als Ursache an.
+- Der **Einstellungs-Fuzzer** prüft jede Einstellung einzeln (nicht alle Kombinationen); viele verbleibende Meldungen
+  sind gewollte Ablehnungen unpassender Kombinationen (z. B. Diffusionsmodell im Paradigma `supervised`).

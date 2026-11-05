@@ -175,7 +175,7 @@ def model_soup(project: Any, runs: int = 4, mode: str = "greedy") -> dict[str, A
     else:
         chosen = [results[0][1]]
         best = results[0][0]
-        for score, state, q in results[1:]:
+        for _score, state, q in results[1:]:
             trial = average_state_dicts(chosen + [state])
             q.model.load_state_dict(trial)
             new = q.evaluate().get("val_loss", float("inf"))

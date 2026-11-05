@@ -34,7 +34,9 @@ Phase           Operationen
 ==============  ==============================================================
 Aufbau          init, scale, add, set, noise, clamp, prune, low_rank,
                 orthogonalize, load, copy, custom, tie, freeze, unfreeze
-Optimierer      lr_scale, weight_decay (eigene Parametergruppen)
+Optimierer      lr_scale, weight_decay (eigene Parametergruppen; mit ``index`` exakt je Ausschnitt:
+                die Änderung des Optimierers wird für den Ausschnitt skaliert bzw. eine zusätzliche
+                entkoppelte Gewichtsabnahme abgezogen – das gilt für jeden Optimierer, bis zum einzelnen Gewicht)
 Gradient        grad_scale, grad_clip, grad_noise, grad_mask (+ prune, freeze-Ausschnitt)
 nach jedem      constraint (max_norm, unit_norm, non_negative, clip, orthogonal),
 Schritt         prune (Maske halten), freeze mit Ausschnitt (Werte festhalten)
@@ -130,8 +132,12 @@ class TensorOp:
         """Optimierer-Einstellungen für den Parameter (lr_scale, weight_decay)."""
         return None
 
+    def pre_step(self, t: torch.Tensor, key: int, lr: float) -> None:
+        """Unmittelbar vor dem Optimierungsschritt (nur wenn ``has_pre``); ``lr`` = aktuelle Lernrate der Gruppe."""
+
     has_grad = False
     has_post = False
+    has_pre = False
 
 
 class FreezeOp(TensorOp):
@@ -212,6 +218,10 @@ class LoadConfig(BaseConfig):
     path = Param("gewichte.pt", tooltip=T(
         "Datei mit Werten (.pt: Tensor oder dict; .npy: NumPy-Array).", "Übernimmt externe Gewichte.", "Transfer."))
     key = Param(None, type=str, tooltip=T("Schlüssel im dict (.pt).", "Welcher Tensor.", "Bei dict-Dateien."))
+    allow_pickle = Param(False, level=Level.EXPERT, tooltip=T(
+        "Die Datei auch dann laden, wenn sie beliebige Python-Objekte enthält (Pickle – kann beim Laden Code "
+        "ausführen).", "Standardmäßig wird nur geladen, was keinen Code ausführen kann (weights_only).",
+        "Nur bei Dateien aus vertrauenswürdiger Quelle."))
 
 
 class CopyConfig(BaseConfig):
@@ -416,7 +426,9 @@ def _load(a: LoadConfig):
 
             value = torch.from_numpy(np.load(path))
         else:
-            value = torch.load(path, map_location="cpu", weights_only=False)
+            from ..core.safeio import safe_load
+
+            value = safe_load(path, "cpu", a.allow_pickle, "Gewichtsdatei")
             if isinstance(value, dict):
                 if a.key is None:
                     raise ConfigError(f"{path} enthält ein dict – bitte 'key' angeben.")
@@ -438,11 +450,67 @@ class _GradOp(TensorOp):
 
 
 class _GroupOp(TensorOp):
+    """lr_scale/weight_decay für ganze Parameter: eigene Parametergruppe im Optimierer."""
+
     def __init__(self, override: dict[str, float]):
         self.override = override
 
     def group_override(self):
         return dict(self.override)
+
+
+class _SliceGroupOp(TensorOp):
+    """lr_scale/weight_decay für einen **Ausschnitt** (bis zum einzelnen Gewicht).
+
+    Parametergruppen gelten nur für ganze Tensoren. Für Ausschnitte wird deshalb vor dem Schritt der alte Wert gemerkt
+    und danach die Änderung des Optimierers skaliert: ``neu = alt + Faktor·(neu − alt)``. Das entspricht exakt einer
+    Lernrate ``lr·Faktor`` für diesen Ausschnitt – bei jedem Optimierer, dessen Zustand nicht von der Lernrate abhängt
+    (SGD, Adam/AdamW, Lion, RMSprop …). ``weight_decay`` zieht zusätzlich ``lr·Wert·alt`` ab (entkoppelte
+    Gewichtsabnahme wie bei AdamW, zusätzlich zu der der Gruppe)."""
+
+    has_pre = True
+    has_post = True
+
+    def __init__(self, override: dict[str, float]):
+        self.factor = float(override.get("lr_scale", 1.0))
+        self.decay = float(override.get("weight_decay", 0.0) or 0.0)
+        self._old: dict[int, torch.Tensor] = {}
+        self._lr: dict[int, float] = {}
+
+    def pre_step(self, t, key, lr):
+        self._old[key] = t.detach().clone()
+        self._lr[key] = lr
+
+    def apply(self, t: torch.Tensor, key: int) -> None:
+        old = self._old.pop(key, None)
+        if old is None:                       # dieser Schritt betraf den Parameter nicht (anderer Optimierer)
+            return
+        old = old.to(t.device, t.dtype)
+        if torch.equal(t, old):               # Schritt übersprungen (z. B. GradScaler bei inf) → nichts tun
+            return
+        if self.factor != 1.0:
+            t.copy_(old + self.factor * (t - old))
+        if self.decay:
+            t.sub_(old * (self._lr.get(key, 0.0) * self.decay))
+
+
+class _ComplementFreezeOp(TensorOp):
+    """``unfreeze`` mit ``index``: nur der Ausschnitt lernt, der Rest des Tensors bleibt exakt, wie er ist."""
+
+    has_grad = True
+    has_post = True
+
+    def __init__(self, param: torch.Tensor, index: tuple):
+        self.mask = torch.zeros(param.shape, dtype=torch.bool, device=param.device)
+        self.mask[index] = True
+        self.snapshot = param.detach().clone()
+
+    def grad(self, g):
+        return g * self.mask.to(g.device)
+
+    def post_step(self, t):
+        keep = ~self.mask.to(t.device)
+        t[keep] = self.snapshot.to(t.device, t.dtype)[keep]
 
 
 class TieOp(TensorOp):
@@ -455,7 +523,8 @@ R("freeze", lambda a: FreezeOp(), tooltip=T(
     "Einfrieren: nicht mehr trainieren (mit index: nur der Ausschnitt).",
     "Schützt vortrainiertes Wissen, spart Rechenzeit und Speicher.", "Transfer-Learning, Adapter-Training."))
 R("unfreeze", lambda a: UnfreezeOp(), tooltip=T(
-    "Auftauen: wieder trainierbar machen.", "Hebt ein früheres freeze auf (Regeln wirken in Reihenfolge).",
+    "Auftauen: wieder trainierbar machen (mit index: nur der Ausschnitt lernt, der Rest bleibt fest).",
+    "Hebt ein früheres freeze auf (Regeln wirken in Reihenfolge).",
     "'Alles einfrieren außer ...'."))
 R("init", lambda a: InitOp(a), config=InitConfig, tooltip=T(
     "Neu initialisieren mit beliebigem Initialisierer.", "Gezielte Startwerte einzelner Tensoren.",
@@ -488,10 +557,13 @@ R("copy", lambda a: _Simple(_copy(a)), config=CopyConfig, aliases=("kopieren", "
 R("tie", lambda a: TieOp(a), config=TieConfig, level=Level.ADVANCED, tooltip=T(
     "Gewichte mit anderem Parameter teilen (gleiches Tensor-Objekt).", "Weight Tying.", "Kopplung von Schichten."))
 R("lr_scale", lambda a: _GroupOp({"lr_scale": a.factor}), config=FactorConfig, tooltip=T(
-    "Eigene Lernrate (Faktor auf die Basis-Lernrate).", "Langsameres/schnelleres Lernen einzelner Teile.",
-    "Kleine LR für Embeddings, große für neue Köpfe."))
+    "Eigene Lernrate (Faktor auf die Basis-Lernrate) – für ganze Tensoren oder mit index für einzelne "
+    "Neuronen/Gewichte (exakt bei jedem Optimierer).", "Langsameres/schnelleres Lernen einzelner Teile.",
+    "Kleine LR für Embeddings, große für neue Köpfe; 0 für einzelne Neuronen = festhalten."))
 R("weight_decay", lambda a: _GroupOp({"weight_decay": a.value}), config=WeightDecayConfig, tooltip=T(
-    "Eigener Weight-Decay.", "Individuelle Regularisierung.", "Feintuning."))
+    "Eigener Weight-Decay. Ganzer Tensor: ersetzt den Wert der Gruppe; mit index: zusätzliche entkoppelte "
+    "Gewichtsabnahme nur für den Ausschnitt.", "Individuelle Regularisierung bis zum einzelnen Gewicht.",
+    "Feintuning."))
 R("grad_scale", lambda a: _GradOp(lambda g: g * a.factor), config=FactorConfig, tooltip=T(
     "Gradienten skalieren.", "Wie lr_scale, aber unabhängig vom Optimierer-Zustand.", "Experimente."))
 R("grad_clip", lambda a: _GradOp(lambda g: g * torch.clamp(a.max_norm / g.norm().clamp_min(1e-12), max=1.0)),
@@ -516,6 +588,34 @@ FN("normalize_rows", lambda a: (lambda t: t / t.reshape(t.shape[0], -1).norm(dim
 FN("flip", lambda a: (lambda t: t.flip(0)), tooltip=T("Reihenfolge umkehren (Achse 0).", "Permutation.", "Ablationen."))
 FN("shuffle", lambda a: (lambda t: t.flatten()[torch.randperm(t.numel())].reshape(t.shape)), tooltip=T(
     "Werte zufällig permutieren (Verteilung bleibt, Struktur geht verloren).", "Kontrollexperiment.", "Ablationen."))
+
+
+class FormulaTensorConfig(BaseConfig):
+    __title__ = "Formel-Tensorfunktion"
+    expression = Param("w", tooltip=T(
+        "Neue Werte als Formel: w (bisherige Werte), i (Zeile), j (Spalte), n (laufende Nummer), normal, uniform.",
+        "Jeder Eingriff in einzelne Gewichte ohne Programmieren (über die Tensor-Operation 'custom').",
+        "w * (abs(w) > 0.01) (kleine Gewichte auf 0), w + 0.01 * normal, sign(w) * sqrt(abs(w))."))
+
+
+def _formula_tensor(a: FormulaTensorConfig):
+    from ..core.formula import compile_formula
+
+    formula = compile_formula(a.expression, ["w", "i", "j", "n", "normal", "uniform"])
+
+    def fn(t: torch.Tensor) -> torch.Tensor:
+        cols = int(t[0].numel()) if t.dim() >= 2 else 1
+        flat = torch.arange(t.numel(), device=t.device, dtype=torch.float32).reshape(t.shape)
+        env = {"w": t, "n": flat, "i": torch.div(flat, cols, rounding_mode="floor"), "j": flat % cols,
+               "normal": torch.randn_like(t, dtype=torch.float32), "uniform": torch.rand_like(t, dtype=torch.float32)}
+        out = formula.evaluate({k: v for k, v in env.items() if k in formula.used})
+        return torch.as_tensor(out, dtype=t.dtype, device=t.device).expand(t.shape)
+    return fn
+
+
+FN("formel", _formula_tensor, config=FormulaTensorConfig, aliases=("formula",), tooltip=T(
+    "Werte eines Tensors per Formel neu berechnen (mit Index und Zufall).",
+    "Bis zum einzelnen Gewicht festlegen, was passiert – ohne Code.", "Experimente, Pruning-Regeln, Rauschen."))
 
 
 # ===========================================================================
@@ -635,7 +735,17 @@ class TensorSurgeon:
             if not hits:
                 raise ConfigError(f"Tensor-Regel '{rule.label or rule.target}' trifft keinen Parameter.")
             index = parse_index(rule.index)
+            if index is not None and isinstance(op, TieOp):
+                raise ConfigError(f"Tensor-Regel '{rule.label or rule.target}': 'tie' verbindet nur ganze Parameter – "
+                                  "'index' weglassen (für Ausschnitte 'copy' nutzen).")
+            if index is not None and isinstance(op, _GroupOp):
+                op = _SliceGroupOp(op.override)             # Parametergruppen kennen keine Ausschnitte
             for name, p in hits:
+                if isinstance(op, UnfreezeOp) and index is not None:
+                    p.requires_grad_(True)                    # ganzer Tensor trainierbar, der Rest wird festgehalten
+                    self.bindings.append(_Binding(rule, _ComplementFreezeOp(p.data, index), name, p, None,
+                                                  key=len(self.bindings)))
+                    continue
                 b = _Binding(rule, op, name, p, index, key=len(self.bindings))
                 if isinstance(op, TieOp):
                     self._tie(name, op.a.source)
@@ -707,6 +817,25 @@ class TensorSurgeon:
                     out.update(o)
         return out
 
+    @property
+    def needs_pre_step(self) -> bool:
+        """True, wenn eine Regel den Zustand unmittelbar vor dem Schritt braucht (lr_scale/weight_decay je Ausschnitt)."""
+        return any(b.op.has_pre for b in self.bindings)
+
+    @torch.no_grad()
+    def pre_step(self, optimizer: torch.optim.Optimizer | None = None) -> None:
+        """Unmittelbar vor ``optimizer.step()``: Ausschnitte merken (nur Parameter dieses Optimierers)."""
+        lrs: dict[int, float] = {}
+        if optimizer is not None:
+            for group in optimizer.param_groups:
+                for q in group["params"]:
+                    lrs[id(q)] = float(group.get("lr", 0.0))
+        for b in self.bindings:
+            if not b.op.has_pre or (optimizer is not None and id(b.param) not in lrs):
+                continue
+            view = b.param.data[b.index] if b.index is not None else b.param.data
+            b.op.pre_step(view, b.key, lrs.get(id(b.param), 0.0))
+
     @torch.no_grad()
     def post_step(self) -> None:
         """Nach jedem Optimierungsschritt: Masken, Beschränkungen, festgehaltene Ausschnitte."""
@@ -715,7 +844,9 @@ class TensorSurgeon:
             if not b.op.has_post or b.param.numel() == 0:
                 continue
             view = b.param.data[b.index] if b.index is not None else b.param.data
-            if isinstance(b.op, PruneOp):
+            if isinstance(b.op, _SliceGroupOp):
+                b.op.apply(view, b.key)
+            elif isinstance(b.op, PruneOp):
                 view.mul_(b.op.mask_for(b.key).to(view.device, view.dtype))
             elif isinstance(b.op, FreezeOp):
                 if b.index is not None:

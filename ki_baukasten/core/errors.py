@@ -80,6 +80,18 @@ class TrainingError(KIBaukastenError, RuntimeError):
     """Fehler während des Trainings (z. B. NaN-Verluste, fehlende Daten)."""
 
 
+class CompositionError(TrainingError, ValueError):
+    """Modell, Daten und Paradigma passen nicht zusammen – erkannt beim ersten Trainingsschritt.
+
+    Die Meldung beschreibt Modell, Paradigma, Formen/Datentypen der Daten und gibt Hinweise; die ursprüngliche
+    PyTorch-Ausnahme hängt als Ursache (``__cause__``) daran. Erbt zusätzlich von ``ValueError``, damit bestehende
+    ``except ValueError``-Stellen weiter greifen."""
+
+
+class MissingDependencyError(KIBaukastenError, ImportError):
+    """Eine gewählte Einstellung braucht ein Zusatzpaket, das nicht installiert ist (Meldung nennt Paket und Ersatz)."""
+
+
 def suggest(name: str, candidates: Iterable[str], n: int = 3) -> str:
     """Liefert die ähnlichsten Kandidaten als lesbaren Text (für "Meinten Sie ...?").
 

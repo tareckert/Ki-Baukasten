@@ -480,14 +480,16 @@ def compute_metrics(specs: list, pred: torch.Tensor, target: torch.Tensor, prefi
     """
     out = {}
     for spec in specs:
+        # Eigener Name (z. B. bei Formel-Metriken), sonst der Komponentenname – so überschreiben sich zwei Formeln nicht.
+        name = getattr(getattr(spec, "args", None), "label", "") or spec.name
         try:
             value = spec.build()(pred, target)
         except Exception:  # noqa: BLE001 - Metrik passt nicht zur Aufgabe → weglassen
             if skipped is not None:
-                skipped.append(spec.name)
+                skipped.append(name)
             continue
         if value is not None and not (isinstance(value, float) and math.isnan(value)):
-            out[f"{prefix}{spec.name}"] = float(value)
+            out[f"{prefix}{name}"] = float(value)
     return out
 
 

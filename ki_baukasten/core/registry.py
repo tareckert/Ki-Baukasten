@@ -43,7 +43,10 @@ Kontext (z. B. bei Normalisierungen die Anzahl der Features). Welcher Kontext
 
 from __future__ import annotations
 
+import contextlib
 import importlib
+import importlib.util
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Iterator
 
@@ -66,10 +69,36 @@ class Component:
     aliases: tuple[str, ...] = ()
     source: str = "builtin"
     extra: dict[str, Any] = field(default_factory=dict)
+    #: Version der Komponente (z. B. bei geändertem Verhalten erhöhen; steht in Modellkarten/Cache-Schlüsseln).
+    version: str = "1"
+    #: Optionale Python-Pakete, die die Komponente braucht (werden nie nachinstalliert – siehe ``missing``).
+    requires: tuple[str, ...] = ()
+    #: Fähigkeiten: ``devices`` (leer = alle), ``dtypes``, ``exportable``, ``trainable`` … – frei erweiterbar.
+    capabilities: dict[str, Any] = field(default_factory=dict)
 
     def build(self, args: BaseConfig | None = None, *context: Any, **context_kw: Any) -> Any:
         """Baut die Komponente (Standard-Argumente, falls ``args`` fehlt)."""
         return self.factory(args if args is not None else self.config_cls(), *context, **context_kw)
+
+    def missing(self) -> list[str]:
+        """Benötigte, aber nicht installierte Pakete (nichts wird je automatisch nachgeladen)."""
+        out = []
+        for pkg in self.requires:
+            try:
+                if importlib.util.find_spec(pkg.split(".")[0]) is None:
+                    out.append(pkg)
+            except (ImportError, ValueError):
+                out.append(pkg)
+        return out
+
+    @property
+    def available(self) -> bool:
+        return not self.missing()
+
+    def supports(self, device: str | None = None, dtype: str | None = None) -> bool:
+        """Kann die Komponente auf diesem Gerät / mit diesem Datentyp laufen? (leere Angabe = ja)"""
+        devices, dtypes = self.capabilities.get("devices"), self.capabilities.get("dtypes")
+        return (not devices or device is None or device in devices) and (not dtypes or dtype is None or dtype in dtypes)
 
 
 class Registry:
@@ -98,6 +127,9 @@ class Registry:
         override: bool = False,
         free_args: bool = False,
         source: str = "builtin",
+        version: str = "1",
+        requires: Iterable[str] = (),
+        capabilities: dict[str, Any] | None = None,
         **extra: Any,
     ) -> Any:
         """Registriert eine Komponente – direkt oder als Dekorator.
@@ -113,46 +145,91 @@ class Registry:
             aliases:   alternative Namen (z. B. "swish" für "silu").
             override:  vorhandenen Eintrag ersetzen erlauben.
             free_args: Argumente ohne Schema erlauben (``FreeConfig``).
+            version:   Version der Komponente.
+            requires:  benötigte optionale Pakete (Fehlen → ``Component.missing()``).
+            capabilities: Fähigkeiten, z. B. ``{"devices": ["cpu", "cuda"], "dtypes": ["float32"]}``.
+
+        Namen und Aliase müssen eindeutig sein: ein Alias darf weder einen echten Komponentennamen noch den
+        Alias einer anderen Komponente verdecken (``RegistryError``).
         """
         if factory is None:
             def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
                 self.register(
                     name, fn, config=config, tooltip=tooltip, level=level, tags=tags,
-                    aliases=aliases, override=override, free_args=free_args, source=source, **extra,
+                    aliases=aliases, override=override, free_args=free_args, source=source,
+                    version=version, requires=requires, capabilities=capabilities, **extra,
                 )
                 return fn
 
             return decorator
 
         key = name.lower()
-        if key in self._entries and not override:
-            raise RegistryError(
-                f"'{name}' ist in Registry '{self.kind}' bereits registriert (override=True zum Ersetzen)."
-            )
+        alias_keys = tuple(dict.fromkeys(a.lower() for a in aliases if a.lower() != key))
+        self._check_registration(key, alias_keys, override)
         cfg_cls = FreeConfig if free_args else (config or EmptyConfig)
         entry = Component(
             name=key, registry=self.kind, factory=factory, config_cls=cfg_cls,
             tooltip=tooltip or NO_TOOLTIP, level=Level.parse(level), tags=tuple(tags),
-            aliases=tuple(a.lower() for a in aliases), source=source, extra=dict(extra),
+            aliases=alias_keys, source=source, extra=dict(extra), version=str(version),
+            requires=tuple(requires), capabilities=dict(capabilities or {}),
         )
+        if key in self._entries:                       # Ersetzen: alte Aliase dieses Eintrags entfernen
+            self._drop_aliases(key)
+        self._aliases.pop(key, None)                   # ein Alias gleichen Namens (nur mit override) wird zum Namen
         self._entries[key] = entry
-        for alias in entry.aliases:
+        for alias in alias_keys:
             self._aliases[alias] = key
         return factory
 
+    def _check_registration(self, key: str, aliases: tuple[str, ...], override: bool) -> None:
+        """Name und Aliase müssen eindeutig sein – ein Alias darf nie eine echte Komponente verdecken."""
+        if key in self._entries and not override:
+            raise RegistryError(
+                f"'{key}' ist in Registry '{self.kind}' bereits registriert (override=True zum Ersetzen)."
+            )
+        owner = self._aliases.get(key)
+        if owner is not None and owner != key and not override:
+            raise RegistryError(f"'{key}' ist in Registry '{self.kind}' bereits Alias von '{owner}'.")
+        for alias in aliases:
+            if alias in self._entries:
+                raise RegistryError(
+                    f"Alias '{alias}' von '{key}' würde die Komponente '{alias}' in Registry '{self.kind}' verdecken.")
+            other = self._aliases.get(alias)
+            if other is not None and other != key:
+                raise RegistryError(f"Alias '{alias}' gehört in Registry '{self.kind}' bereits zu '{other}'.")
+
+    def _drop_aliases(self, key: str) -> None:
+        for alias in [a for a, target in self._aliases.items() if target == key]:
+            del self._aliases[alias]
+
     def unregister(self, name: str) -> None:
         key = self._resolve_key(name)
-        entry = self._entries.pop(key)
-        for alias in entry.aliases:
-            self._aliases.pop(alias, None)
+        self._entries.pop(key)
+        self._drop_aliases(key)                        # nur die eigenen Aliase – fremde bleiben unberührt
+
+    @contextlib.contextmanager
+    def isolated(self) -> Iterator["Registry"]:
+        """Änderungen (Registrieren, Ersetzen, Entfernen) gelten nur innerhalb des Blocks – ideal für Tests und
+        Erweiterungen, die sich gegenseitig nicht beeinflussen sollen."""
+        entries, aliases = dict(self._entries), dict(self._aliases)
+        try:
+            yield self
+        finally:
+            self._entries.clear()
+            self._entries.update(entries)
+            self._aliases.clear()
+            self._aliases.update(aliases)
 
     # ------------------------------------------------------------ Nachschlagen
+    def _lookup(self, key: str) -> str:
+        """Echte Komponentennamen haben Vorrang vor Aliasen."""
+        return key if key in self._entries else self._aliases.get(key, key)
+
     def _resolve_key(self, name: str) -> str:
-        key = str(name).lower()
-        key = self._aliases.get(key, key)
+        key = self._lookup(str(name).lower())
         if key not in self._entries:
             _autoload()
-            key = self._aliases.get(key, key)
+            key = self._lookup(key)
         if key not in self._entries:
             hint = suggest(key, list(self._entries) + list(self._aliases))
             msg = f"Komponente '{name}' ist in Registry '{self.kind}' ({self.title}) nicht registriert."
@@ -229,20 +306,36 @@ _BUILTIN_MODULES = (
     "ki_baukasten.training.rl",
     "ki_baukasten.memory",
     "ki_baukasten.tensor",
+    "ki_baukasten.compress",
     "ki_baukasten.data",
     "ki_baukasten.presets",
 )
 _autoloaded = False
+_loading = False
+_LOAD_LOCK = threading.RLock()
 
 
 def _autoload() -> None:
-    """Importiert einmalig alle eingebauten Module (füllt die Registries)."""
-    global _autoloaded
+    """Importiert alle eingebauten Module (füllt die Registries).
+
+    * Als erledigt gilt der Ladevorgang erst, wenn **alle** Module importiert sind – scheitert einer, bleibt der
+      Zustand „nicht geladen“ und der nächste Aufruf versucht es erneut (mit dem echten Fehler).
+    * Eine Sperre schützt vor gleichzeitigem Laden aus mehreren Threads; ruft ein Modul beim Import selbst eine
+      Registry auf (derselbe Thread), kehrt der verschachtelte Aufruf sofort zurück.
+    """
+    global _autoloaded, _loading
     if _autoloaded:
         return
-    _autoloaded = True
-    for mod in _BUILTIN_MODULES:
-        importlib.import_module(mod)
+    with _LOAD_LOCK:
+        if _autoloaded or _loading:
+            return
+        _loading = True
+        try:
+            for mod in _BUILTIN_MODULES:
+                importlib.import_module(mod)
+            _autoloaded = True
+        finally:
+            _loading = False
 
 
 def create_registry(kind: str, title: str, tooltip: Tooltip, context_doc: str = "") -> Registry:
@@ -268,6 +361,29 @@ def all_registries() -> dict[str, Registry]:
     """Alle Registries (nach dem Laden aller eingebauten Module)."""
     _autoload()
     return dict(_REGISTRIES)
+
+
+@contextlib.contextmanager
+def registry_scope() -> Iterator[None]:
+    """Namensraum für Registrierungen: alles, was innerhalb angemeldet, ersetzt oder entfernt wird, ist danach
+    wieder wie vorher – in **allen** Registries.
+
+    Für Tests, Experimente und Erweiterungen, die sich nicht dauerhaft im Prozess festsetzen sollen::
+
+        with registry_scope():
+            register("activation", "probe", lambda a: nn.Identity())
+            ...                                   # nur hier verfügbar
+    """
+    _autoload()
+    with contextlib.ExitStack() as stack:
+        for reg in list(_REGISTRIES.values()):
+            stack.enter_context(reg.isolated())
+        known = set(_REGISTRIES)
+        try:
+            yield
+        finally:
+            for kind in set(_REGISTRIES) - known:  # neu angelegte Registries ebenfalls wieder entfernen
+                _REGISTRIES.pop(kind, None)
 
 
 def register(kind: str, name: str, factory: Callable[..., Any] | None = None, **kwargs: Any) -> Any:

@@ -42,6 +42,7 @@ import warnings
 import torch
 from torch import nn
 import torch.nn.functional as F
+from ..core.errors import MissingDependencyError
 
 # NormalFloat-4-Codebuch (Dettmers et al. 2023, QLoRA): Quantile einer Normalverteilung, auf [-1, 1] normiert.
 NF4_CODE = torch.tensor([
@@ -56,12 +57,13 @@ FORMATS = {
     "int4": "4 Bit symmetrisch (½ Byte/Gewicht)",
     "nf4": "4 Bit NormalFloat (½ Byte/Gewicht, QLoRA)",
     "pal4": "4-Bit-Palette: 16 per k-means gelernte Werte je Matrix (½ Byte/Gewicht, Apple-'Palettization')",
+    "ternary": "ternär {−1, 0, +1}·Skala (BitNet b1.58; ¼ Byte/Gewicht gespeichert, ≈ 1,58 Bit Information)",
 }
 
 
 def _kmeans_1d(values: torch.Tensor, k: int, iters: int = 12) -> torch.Tensor:
     """Eindimensionales k-means (Lloyd) – Zuordnung per Sortierung/Bucketize, sehr schnell."""
-    sample = values if values.numel() <= 2 ** 20 else values[torch.randperm(values.numel())[: 2 ** 20]]
+    sample = values if values.numel() <= 2 ** 20 else values[:: values.numel() // 2 ** 20 + 1]   # deterministisch, kein globaler RNG
     cent = torch.quantile(sample, torch.linspace(0, 1, k, device=sample.device))
     for _ in range(iters):
         cent = cent.sort().values
@@ -95,6 +97,19 @@ def _unpack4(p: torch.Tensor, n: int) -> torch.Tensor:
     return out[..., :n]
 
 
+def _pack2(q: torch.Tensor) -> torch.Tensor:
+    """Vier 2-Bit-Werte (0…2) pro Byte."""
+    q = q.to(torch.uint8)
+    if q.shape[-1] % 4:
+        q = F.pad(q, (0, 4 - q.shape[-1] % 4))
+    return q[..., 0::4] | (q[..., 1::4] << 2) | (q[..., 2::4] << 4) | (q[..., 3::4] << 6)
+
+
+def _unpack2(p: torch.Tensor, n: int) -> torch.Tensor:
+    out = torch.stack([p & 3, (p >> 2) & 3, (p >> 4) & 3, p >> 6], -1).flatten(-2)
+    return out[..., :n]
+
+
 def quantize_weight(w: torch.Tensor, fmt: str, group_size: int | None) -> dict[str, torch.Tensor]:
     """Quantisiert eine Gewichtsmatrix ``[out, in]``; liefert die zu speichernden Tensoren."""
     w = w.detach().float()
@@ -110,6 +125,9 @@ def quantize_weight(w: torch.Tensor, fmt: str, group_size: int | None) -> dict[s
     elif fmt == "int4":
         scale = absmax / 7.0
         q = _pack4((grouped / scale).round().clamp(-8, 7) + 8)
+    elif fmt == "ternary":
+        scale = grouped.abs().mean(-1, keepdim=True).clamp_min(1e-8)           # BitNet b1.58: Skala = Mittel |w|
+        q = _pack2((grouped / scale).round().clamp(-1, 1) + 1)
     elif fmt == "nf4":
         scale = absmax
         code = NF4_CODE.to(w.device)
@@ -129,6 +147,8 @@ def dequantize_weight(qweight: torch.Tensor, scales: torch.Tensor, fmt: str, sha
     s = scales.to(dtype).unsqueeze(-1)
     if fmt == "int8":
         w = qweight.to(dtype) * s
+    elif fmt == "ternary":
+        w = (_unpack2(qweight, g).to(dtype) - 1) * s
     else:
         idx = _unpack4(qweight, g)
         w = (idx.to(dtype) - 8) * s if fmt == "int4" else NF4_CODE.to(qweight.device, dtype)[idx.long()] * s
@@ -153,6 +173,14 @@ class QuantLinear(nn.Module):
         self.register_buffer("scales", empty["scales"])
         self.pad = int(empty["pad"])
         self.bias = nn.Parameter(torch.zeros(out_features)) if bias else None
+        #: optionale Kanalskalierung der Eingänge (AWQ): y = (x / s) · Ŵᵀ – die Gewichte wurden mit s vorskaliert
+        self.register_buffer("input_scale", None)
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        key = prefix + "input_scale"
+        if key in state_dict and self.input_scale is None:           # Modell mit AWQ-Skalierung wieder aufbauen
+            self.input_scale = state_dict[key].clone()
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     @classmethod
     def from_linear(cls, linear: nn.Linear, fmt: str = "int8", group_size: int | None = 128,
@@ -164,10 +192,14 @@ class QuantLinear(nn.Module):
             q.bias = nn.Parameter(linear.bias.detach().clone(), requires_grad=linear.bias.requires_grad)
         return q
 
-    def dequantize(self, dtype: torch.dtype = torch.float32) -> torch.Tensor:
-        """Entpackte Gewichtsmatrix ``[out, in]``."""
+    def _raw(self, dtype: torch.dtype) -> torch.Tensor:
         return dequantize_weight(self.qweight, self.scales, self.fmt, (self.out_features, self.in_features),
                                  self.pad, dtype)
+
+    def dequantize(self, dtype: torch.dtype = torch.float32) -> torch.Tensor:
+        """Entpackte **wirksame** Gewichtsmatrix ``[out, in]`` (``F.linear(x, W)`` entspricht dem Forward)."""
+        w = self._raw(dtype)
+        return w if self.input_scale is None else w / self.input_scale.to(dtype)
 
     @property
     def weight(self) -> torch.Tensor:  # Kompatibilität (z. B. für Analyse-Werkzeuge, DoRA)
@@ -176,14 +208,57 @@ class QuantLinear(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         dtype = self.compute_dtype or autocast_dtype(x)
         bias = self.bias.to(dtype) if self.bias is not None else None
-        return F.linear(x.to(dtype), self.dequantize(dtype), bias)
+        x = x.to(dtype)
+        if self.input_scale is not None:
+            x = x / self.input_scale.to(dtype)
+        return F.linear(x, self._raw(dtype), bias)
 
     def nbytes(self) -> int:
-        return self.qweight.numel() * self.qweight.element_size() + self.scales.numel() * self.scales.element_size()
+        extra = self.input_scale.numel() * self.input_scale.element_size() if self.input_scale is not None else 0
+        return self.qweight.numel() * self.qweight.element_size() + self.scales.numel() * self.scales.element_size() + extra
 
     def extra_repr(self) -> str:
         return (f"in_features={self.in_features}, out_features={self.out_features}, bias={self.bias is not None}, "
                 f"format={self.fmt}, group_size={self.group_size}")
+
+
+class QuantEmbedding(nn.Module):
+    """Embedding mit int8-Zeilen und einer Skala je Zeile: ¼ des Speichers; beim Nachschlagen werden nur die gebrauchten
+    Zeilen entpackt. Vokabular × Breite ist bei kleineren Modellen oft der größte Einzelposten."""
+
+    def __init__(self, num_embeddings: int, embedding_dim: int, padding_idx: int | None = None,
+                 compute_dtype: torch.dtype | None = None):
+        super().__init__()
+        self.num_embeddings, self.embedding_dim, self.padding_idx = num_embeddings, embedding_dim, padding_idx
+        self.compute_dtype = compute_dtype
+        self.register_buffer("qweight", torch.zeros(num_embeddings, embedding_dim, dtype=torch.int8))
+        self.register_buffer("scales", torch.ones(num_embeddings, dtype=torch.float16))
+
+    @classmethod
+    def from_embedding(cls, emb: nn.Embedding, compute_dtype: torch.dtype | None = None) -> "QuantEmbedding":
+        q = cls(emb.num_embeddings, emb.embedding_dim, emb.padding_idx, compute_dtype)
+        w = emb.weight.detach().float()
+        scale = w.abs().amax(1).clamp_min(1e-12) / 127.0
+        q.qweight = (w / scale[:, None]).round().clamp(-127, 127).to(torch.int8).to(emb.weight.device)
+        q.scales = scale.to(torch.float16).to(emb.weight.device)
+        return q
+
+    def dequantize(self, dtype: torch.dtype = torch.float32) -> torch.Tensor:
+        return self.qweight.to(dtype) * self.scales.to(dtype)[:, None]
+
+    @property
+    def weight(self) -> torch.Tensor:
+        return self.dequantize(self.compute_dtype or torch.float32)
+
+    def forward(self, ids: torch.Tensor) -> torch.Tensor:
+        dtype = self.compute_dtype or torch.float32
+        return self.qweight[ids].to(dtype) * self.scales[ids].to(dtype).unsqueeze(-1)
+
+    def nbytes(self) -> int:
+        return self.qweight.numel() + self.scales.numel() * self.scales.element_size()
+
+    def extra_repr(self) -> str:
+        return f"{self.num_embeddings}, {self.embedding_dim}, int8"
 
 
 def autocast_dtype(x: torch.Tensor) -> torch.dtype:
@@ -203,6 +278,31 @@ def autocast_dtype(x: torch.Tensor) -> torch.dtype:
 def _set(root: nn.Module, name: str, module: nn.Module) -> None:
     parent, _, attr = name.rpartition(".")
     setattr(root.get_submodule(parent) if parent else root, attr, module)
+
+
+def quantize_embeddings(model: nn.Module, skip: str | None = None, only: str | None = None,
+                        compute_dtype: torch.dtype | None = None) -> tuple[list[str], list[str]]:
+    """Ersetzt ``nn.Embedding`` durch ``QuantEmbedding`` (int8, Skala je Zeile).
+
+    Eingabe-Embeddings, die mit dem Ausgabekopf **geteilt** sind (Weight Tying), bleiben unverändert – sonst bliebe die
+    volle Matrix über den Kopf im Speicher und beide Seiten würden auseinanderlaufen.
+    Rückgabe: (quantisierte Namen, wegen Weight Tying übersprungene Namen).
+    """
+    rx_skip = re.compile(skip) if skip else None
+    rx_only = re.compile(only) if only else None
+    shared = {id(m.weight) for n, m in model.named_modules() if isinstance(m, nn.Linear)}
+    done, tied = [], []
+    for name, module in list(model.named_modules()):
+        if type(module) is not nn.Embedding:
+            continue
+        if (rx_skip and rx_skip.search(name)) or (rx_only and not rx_only.search(name)):
+            continue
+        if id(module.weight) in shared:
+            tied.append(name)
+            continue
+        _set(model, name, QuantEmbedding.from_embedding(module, compute_dtype))
+        done.append(name)
+    return done, tied
 
 
 def quantize_model(model: nn.Module, fmt: str = "int8", group_size: int | None = 128, skip: str | None = "lm_head",
@@ -236,7 +336,7 @@ def quantize_torchao(model: nn.Module, fmt: str = "int8", group_size: int | None
     try:
         import torchao.quantization as tq  # type: ignore
     except ImportError as exc:
-        raise ImportError("Backend 'torchao' benötigt 'pip install torchao'. Alternative ohne Zusatzpaket: "
+        raise MissingDependencyError("Backend 'torchao' benötigt 'pip install torchao'. Alternative ohne Zusatzpaket: "
                           "memory.quantization = 'int8' / 'int4' / 'nf4' (eigene Implementierung).") from exc
     if fmt == "int8":
         cfg = tq.Int8WeightOnlyConfig() if hasattr(tq, "Int8WeightOnlyConfig") else tq.int8_weight_only()
@@ -257,4 +357,7 @@ def quantized_bytes(model: nn.Module) -> tuple[int, int]:
         if isinstance(m, QuantLinear):
             q += m.nbytes()
             full += m.in_features * m.out_features * 4
+        elif isinstance(m, QuantEmbedding):
+            q += m.nbytes()
+            full += m.num_embeddings * m.embedding_dim * 4
     return q, full

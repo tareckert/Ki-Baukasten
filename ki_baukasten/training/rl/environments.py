@@ -170,11 +170,11 @@ class CartPole(Env):
         f = a.force if int(action) == 1 else -a.force
         if a.noise:
             f += self.rng.gauss(0, a.noise)
-        mc, mp, l, dt = 1.0, 0.1, a.pole_length, 0.02
+        mc, mp, length, dt = 1.0, 0.1, a.pole_length, 0.02
         total = mc + mp
-        tmp = (f + mp * l * thd ** 2 * math.sin(th)) / total
-        thacc = (a.gravity * math.sin(th) - math.cos(th) * tmp) / (l * (4 / 3 - mp * math.cos(th) ** 2 / total))
-        xacc = tmp - mp * l * thacc * math.cos(th) / total
+        tmp = (f + mp * length * thd ** 2 * math.sin(th)) / total
+        thacc = (a.gravity * math.sin(th) - math.cos(th) * tmp) / (length * (4 / 3 - mp * math.cos(th) ** 2 / total))
+        xacc = tmp - mp * length * thacc * math.cos(th) / total
         x, xd = x + dt * xd, xd + dt * xacc
         th, thd = th + dt * thd, thd + dt * thacc
         self.state = [x, xd, th, thd]

@@ -84,7 +84,7 @@ def _read_gray(path: Path, size: list[int], channels: int) -> torch.Tensor:
 
 
 def load_segmentation(a: SegmentationDataConfig) -> Any:
-    from .datasets import DatasetBundle
+    from .types import DatasetBundle
 
     if a.images:
         if not a.masks:
@@ -209,7 +209,7 @@ def _synthetic_audio(a: AudioDataConfig) -> tuple[torch.Tensor, list[int]]:
 
 
 def load_audio(a: AudioDataConfig) -> Any:
-    from .datasets import DatasetBundle
+    from .types import DatasetBundle
 
     n = int(a.sample_rate * a.duration)
     if a.path:
@@ -311,7 +311,7 @@ def _read_pairs(a: InstructionDataConfig) -> list[tuple[str, str]]:
 
 
 def load_instructions(a: InstructionDataConfig) -> Any:
-    from .datasets import DatasetBundle
+    from .types import DatasetBundle
 
     pairs = _read_pairs(a) if a.path else _demo_instructions(a.n_samples, a.seed)
     train_idx, val_idx = split_indices(len(pairs), a.val_fraction, "zufall", None, a.seed)

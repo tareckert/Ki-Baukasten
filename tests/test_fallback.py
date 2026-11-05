@@ -10,6 +10,7 @@ from ki_baukasten.analysis.fallback import best_option, execution_options
 from ki_baukasten.memory import MemoryManager
 from ki_baukasten.memory.execution import concat_outputs, is_oom, run_chunked, split_batch
 
+OOM = getattr(torch, "OutOfMemoryError", None) or torch.cuda.OutOfMemoryError   # torch.OutOfMemoryError ab 2.4
 SPEC = {"name": "transformer", "args": {"vocab_size": 40, "d_model": 32, "n_layers": 3}}
 DATA = {"inputs": torch.randint(0, 40, (32, 10))}
 
@@ -75,7 +76,7 @@ def test_oom_splits_batch_and_keeps_result():
 
         def limited(trainer, batch):
             if batch["inputs"].shape[0] > 2:
-                raise torch.OutOfMemoryError("CUDA out of memory (simuliert)")
+                raise OOM("CUDA out of memory (simuliert)")
             calls.append(batch["inputs"].shape[0])
             return original(trainer, batch)
 
@@ -85,7 +86,7 @@ def test_oom_splits_batch_and_keeps_result():
 
     tr = run(MemoryConfig())
     assert tr._split == 4 and tr.global_step == 3 and set(calls) == {2}
-    with pytest.raises(torch.OutOfMemoryError):
+    with pytest.raises(OOM):
         run(MemoryConfig(oom_strategy="fehler"))
 
 

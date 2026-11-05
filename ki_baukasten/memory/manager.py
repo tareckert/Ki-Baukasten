@@ -21,6 +21,7 @@ Zur Laufzeit liefert der Manager den passenden ``autocast()``-Kontext
 from __future__ import annotations
 
 import contextlib
+import os
 import warnings
 from typing import Iterator
 
@@ -157,15 +158,31 @@ class MemoryManager:
         c = self.cfg
         if c.cpu_threads:
             torch.set_num_threads(c.cpu_threads)
+        elif self.device.type == "cpu" and not (os.environ.get("OMP_NUM_THREADS") or os.environ.get("MKL_NUM_THREADS")):
+            # Automatik: Matrixrechnung profitiert nicht von Hyper-Threading – echte Kerne nutzen (ausdrückliche
+            # Nutzerangaben per cpu_threads bzw. OMP_NUM_THREADS gewinnen immer).
+            from .hardware import _physical_cores
+
+            phys = _physical_cores()
+            if phys and torch.get_num_threads() > phys:
+                torch.set_num_threads(phys)
         from .hardware import resolve
 
         #: aufgelöste ``auto``-Einstellungen {name: (wert, begründung)} – siehe ``memory.hardware``
         self.resolved = resolve(c, self.device)
-        torch.set_float32_matmul_precision(self.resolved["matmul_precision"][0])
-        if c.cudnn_benchmark:
-            torch.backends.cudnn.benchmark = True
+        self.apply_numerics()
         if c.max_memory_fraction and self.device.type == "cuda":
             torch.cuda.set_per_process_memory_fraction(c.max_memory_fraction, self.device)
+
+    def apply_numerics(self) -> None:
+        """Prozessweite Numerik-Schalter setzen (Matmul-Präzision, cuDNN-Benchmark).
+
+        Der Trainer setzt sie vor jedem Training erneut und stellt danach den vorherigen Zustand wieder her
+        (``core.runtime.torch_numerics``) – so wirken sie nicht in fremden Code hinein, der später im selben Prozess
+        läuft."""
+        torch.set_float32_matmul_precision(self.resolved["matmul_precision"][0])
+        if self.cfg.cudnn_benchmark:
+            torch.backends.cudnn.benchmark = True
 
     @property
     def precision(self) -> str:
@@ -183,6 +200,13 @@ class MemoryManager:
                 type(m).__name__ == "QuantLinear" for m in model.modules()):
             compute = None if c.quant_compute_dtype == "auto" else DTYPES[c.quant_compute_dtype]
             done = quantize_model(model, c.quantization, c.quant_group_size, c.quant_skip, c.quant_only, compute)
+            if c.quant_embeddings:
+                from .quant import quantize_embeddings
+
+                emb, tied = quantize_embeddings(model, c.quant_skip, c.quant_only, compute)
+                if tied and not emb:
+                    warnings.warn("quant_embeddings: Die Embeddings sind mit dem Ausgabekopf geteilt (Weight Tying) und "
+                                  "bleiben unverändert.")
             if not done:
                 warnings.warn("Quantisierung: keine passende lineare Schicht gefunden.")
             elif training and not c.lora.enabled:
@@ -196,7 +220,12 @@ class MemoryManager:
 
     def prepare_model(self, model: nn.Module, training: bool = True) -> nn.Module:
         c = self.cfg
-        model = model.to(dtype=DTYPES[c.param_dtype]) if c.param_dtype != "float32" else model
+        if c.param_dtype != "float32":
+            model = model.to(dtype=DTYPES[c.param_dtype])
+            if DTYPES[c.param_dtype].itemsize == 2 and c.keep_fp32 != "none":
+                from .precision import fp32_islands
+
+                fp32_islands(model, DTYPES[c.param_dtype], c.keep_fp32)
         model = self.apply_structure(model, training)
         if c.quantization == "fake_quant":
             apply_fake_quant(model, c.quant_bits, c.quant_targets == "linear_conv")

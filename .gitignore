@@ -8,3 +8,6 @@ ausgaben/
 *.pt
 training_log.*
 logs/
+
+# Node-Pakete für den Browser-Test (npm install --no-save playwright)
+node_modules/

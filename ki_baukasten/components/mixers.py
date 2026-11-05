@@ -73,6 +73,7 @@ def _mask_padding(x: torch.Tensor, key_padding_mask: torch.Tensor | None) -> tor
 
 class AttentionMixer(nn.Module):
     supports_cache = True
+    croppable_cache = True         # positionsweiser KV-Cache: die letzten Positionen lassen sich wieder entfernen
 
     def __init__(self, d_model: int, cfg: AttentionConfig):
         super().__init__()
@@ -363,6 +364,7 @@ class FourierMixer(nn.Module):
 
 class NoMixer(nn.Module):
     supports_cache = True
+    croppable_cache = True
 
     def forward(self, x, key_padding_mask=None, positional=None, positions=None, causal=False, cache=None):
         return torch.zeros_like(x)

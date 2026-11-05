@@ -60,7 +60,7 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `model.input_dropout` | Kommazahl | `0.0` | Bereich 0.0 … 1.0 | Fortgeschritten | **Was:** Dropout direkt auf die Eingabe.<br>**Nutzen:** Robustheit gegen fehlende/verrauschte Features.<br>**Wofür:** Tabellendaten, Denoising. |
 | `model.output_activation` | Komponente aus Registry 'activation' | `identity` | Auswahl: relu \| leaky_relu \| prelu \| rrelu \| elu \| celu \| selu \| gelu \| quick_gelu \| silu \| swish \| mish \| tanh \| sigmoid \| … | Basis | **Was:** Aktivierung der Ausgabeschicht.<br>**Nutzen:** identity für Logits/Regression; tanh/sigmoid für begrenzte Ausgaben.<br>**Wofür:** Klassifikation: identity (Softmax steckt im Verlust). Generatoren: tanh. |
 | `model.output_bias` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Bias der Ausgabeschicht.<br>**Nutzen:** Verschiebung der Ausgabe.<br>**Wofür:** Standard. |
-| `data` | Komponente aus Registry 'dataset' | `classification` | Auswahl: multimodal \| classification \| regression \| sequence_classification \| text \| seq2seq_toy \| time_series \| shapes \| graphs \| distribution_2d \| … | Basis | **Was:** Datenquelle (synthetisch oder eigene Datei).<br>**Nutzen:** Woraus gelernt wird.<br>**Wofür:** Siehe 'python -m ki_baukasten komponenten dataset'. |
+| `data` | Komponente aus Registry 'dataset' | `classification` | Auswahl: multimodal \| classification \| regression \| sequence_classification \| text \| packed_text \| memmap_tokens \| seq2seq_toy \| time_series \| … | Basis | **Was:** Datenquelle (synthetisch oder eigene Datei).<br>**Nutzen:** Woraus gelernt wird.<br>**Wofür:** Siehe 'python -m ki_baukasten komponenten dataset'. |
 | `data.n_samples` | Ganzzahl | `1000` | ≥ 2 | Basis | **Was:** Anzahl Beispiele.<br>**Nutzen:** Mehr Daten = bessere Generalisierung.<br>**Wofür:** 500–10000. |
 | `data.seed` | Ganzzahl | `0` |  | Fortgeschritten | **Was:** Seed der Datenerzeugung.<br>**Nutzen:** Reproduzierbare Daten.<br>**Wofür:** 0. |
 | `data.kind` | Text | `'spirals'` | Auswahl: blobs \| xor \| spirals \| moons \| rings | Basis | **Was:** Form der Klassen.<br>**Nutzen:** Steuert die Schwierigkeit (blobs leicht, spirals schwer).<br>**Wofür:** spirals für Nichtlinearität. |
@@ -76,7 +76,7 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `training.batch_size` | Ganzzahl | `32` | ≥ 1 | Basis | **Was:** Beispiele pro Schritt.<br>**Nutzen:** Größer = stabilere Gradienten, mehr Speicher.<br>**Wofür:** 8–512. |
 | `training.eval_batch_size` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Batchgröße für Evaluierung (None = batch_size).<br>**Nutzen:** Evaluierung braucht weniger Speicher.<br>**Wofür:** 2× batch_size. |
 | `training.gradient_accumulation_steps` | Ganzzahl | `1` | ≥ 1 | Basis | **Was:** Gradienten über n Mikro-Batches sammeln vor einem Schritt.<br>**Nutzen:** Simuliert große Batches mit wenig Speicher (effektive Batchgröße = batch_size · n).<br>**Wofür:** Große Modelle auf kleinen GPUs. |
-| `training.optimizer` | Komponente aus Registry 'optimizer' | `adamw` | Auswahl: sgd \| adam \| adamw \| nadam \| radam \| adamax \| adagrad \| adadelta \| rmsprop \| adafactor \| lion \| adamw8bit \| muon | Basis | **Was:** Optimierer.<br>**Nutzen:** Wie Gradienten zu Updates werden.<br>**Wofür:** adamw (Standard), sgd (CNNs), lion/muon (experimentell). |
+| `training.optimizer` | Komponente aus Registry 'optimizer' | `adamw` | Auswahl: sgd \| adam \| adamw \| nadam \| radam \| adamax \| adagrad \| adadelta \| rmsprop \| adafactor \| lion \| adamw8bit \| muon \| prodigy \| … | Basis | **Was:** Optimierer.<br>**Nutzen:** Wie Gradienten zu Updates werden.<br>**Wofür:** adamw (Standard), sgd (CNNs), lion/muon (experimentell). |
 | `training.optimizer.lr` | Kommazahl | `0.001` | ≥ 0.0 | Basis | **Was:** Lernrate – Schrittweite der Gewichtsänderungen.<br>**Nutzen:** Wichtigster Hyperparameter: zu groß → Divergenz, zu klein → quälend langsam.<br>**Wofür:** Jedes Training.<br>**Tipp:** Adam/AdamW: 1e-4…1e-3 (Transformer 3e-4); SGD: 0.01…0.1; Feintuning: 1e-5. |
 | `training.optimizer.weight_decay` | Kommazahl | `0.01` | ≥ 0.0 | Basis | **Was:** Entkoppelter Gewichtsverfall (AdamW).<br>**Nutzen:** Korrekte Regularisierung für adaptive Optimierer – der Grund, AdamW statt Adam zu nehmen.<br>**Wofür:** 0.01…0.1 (LLMs 0.1). |
 | `training.optimizer.betas` | Liste[Kommazahl] | `[0.9, 0.999]` | Bereich 0.0 … 1.0 · Länge 2 | Fortgeschritten | **Was:** Abklingraten für 1. Moment (Richtung) und 2. Moment (Skalierung).<br>**Nutzen:** β₂ kleiner (0.95) stabilisiert große Modelle; β₁ steuert die Glättung.<br>**Wofür:** LLMs: [0.9, 0.95]; Standard: [0.9, 0.999]. |
@@ -84,7 +84,7 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `training.optimizer.amsgrad` | Ja/Nein | `False` |  | Experte | **Was:** AMSGrad-Variante (monotones 2. Moment).<br>**Nutzen:** Theoretische Konvergenzgarantie, praktisch selten besser.<br>**Wofür:** Experimente. |
 | `training.optimizer.fused` | Ja/Nein (oder None) | `None` |  | Experte | **Was:** Fusionierte Implementierung (None = automatisch: fusioniert, wenn das Gerät es kann – CPU/GPU; False = Standard).<br>**Nutzen:** Ein Kernel für alle Parameter – auf CPU und GPU deutlich schneller.<br>**Wofür:** None lassen. |
 | `training.optimizer_overrides` | Zuordnung (dict) | `{}` |  | Fortgeschritten | **Was:** Abweichende Optimierer je Optimierungsgruppe des Paradigmas, z. B. {'discriminator': {'name': 'adam', 'lr': 4e-4}}.<br>**Nutzen:** GANs brauchen oft getrennte Lernraten für Generator/Diskriminator (TTUR).<br>**Wofür:** GAN-Training. |
-| `training.scheduler` | Komponente aus Registry 'scheduler' | `warmup_cosine` | Auswahl: constant \| linear \| warmup_cosine \| cosine_restarts \| polynomial \| exponential \| step \| inverse_sqrt \| one_cycle \| wsd \| cyclic \| plateau | Basis | **Was:** Lernraten-Zeitplan.<br>**Nutzen:** Warmup + Abklingen.<br>**Wofür:** warmup_cosine (Standard), constant (Debug). |
+| `training.scheduler` | Komponente aus Registry 'scheduler' | `warmup_cosine` | Auswahl: constant \| linear \| warmup_cosine \| cosine_restarts \| polynomial \| exponential \| step \| inverse_sqrt \| one_cycle \| wsd \| cyclic \| … | Basis | **Was:** Lernraten-Zeitplan.<br>**Nutzen:** Warmup + Abklingen.<br>**Wofür:** warmup_cosine (Standard), constant (Debug). |
 | `training.scheduler.warmup_steps` | Ganzzahl (oder None) | `None` | ≥ 0 | Basis | **Was:** Anzahl Aufwärmschritte (überschreibt warmup_ratio).<br>**Nutzen:** Lernrate steigt langsam an – schützt vor Divergenz am Anfang.<br>**Wofür:** Transformer: 1–5 % der Schritte bzw. 500–2000 Schritte. |
 | `training.scheduler.warmup_ratio` | Kommazahl | `0.05` | Bereich 0.0 … 1.0 | Basis | **Was:** Aufwärmphase als Anteil aller Schritte.<br>**Nutzen:** Skaliert automatisch mit der Trainingslänge.<br>**Wofür:** 0.01–0.1. |
 | `training.scheduler.warmup_type` | Text | `'linear'` | Auswahl: linear \| cosine \| exponential | Experte | **Was:** Form des Anstiegs.<br>**Nutzen:** Feinheit; linear ist Standard.<br>**Wofür:** Selten zu ändern. |
@@ -99,6 +99,7 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `training.regularization.orthogonality` | Kommazahl | `0.0` | ≥ 0.0 | Experte | **Was:** Strafe für Abweichung von Orthogonalität der Gewichtsmatrizen ‖WᵀW − I‖².<br>**Nutzen:** Hält Signale normerhaltend, stabilisiert tiefe Netze und GANs.<br>**Wofür:** BigGAN, tiefe Netze. |
 | `training.regularization.mixup_alpha` | Kommazahl | `0.0` | ≥ 0.0 | Fortgeschritten | **Was:** Mixup: Beispiele und Ziele linear mischen (λ ~ Beta(α, α)); 0 = aus.<br>**Nutzen:** Glattere Entscheidungsgrenzen, bessere Kalibrierung.<br>**Wofür:** Bildklassifikation: 0.2–0.4.<br>**Tipp:** Nur für Eingaben mit Gleitkommazahlen; Ziele werden zu weichen Labels. |
 | `training.regularization.input_noise_std` | Kommazahl | `0.0` | ≥ 0.0 | Fortgeschritten | **Was:** Gauß-Rauschen auf Eingaben im Training.<br>**Nutzen:** Robustheit gegen Messrauschen.<br>**Wofür:** Sensor-/Tabellendaten. |
+| `training.regularization.neftune_alpha` | Kommazahl | `0.0` | ≥ 0.0 | Fortgeschritten | **Was:** NEFTune: gleichverteiltes Rauschen auf die Einbettungen im Training, Stärke α/√(Länge·Dimension) (0 = aus).<br>**Nutzen:** Beim Feintuning von Sprachmodellen verbessert das Rauschen die Antwortqualität deutlich, ohne etwas zu kosten (Jain et al. 2023). Nur im Training; bei Auswertung und Generierung aus.<br>**Wofür:** Instruction-Tuning (SFT): 5. |
 | `training.regularization.gradient_noise_std` | Kommazahl | `0.0` | ≥ 0.0 | Experimentell | **Was:** Rauschen auf Gradienten (σ_t = σ/(1+t)^γ).<br>**Nutzen:** Hilft aus schlechten Minima (Neelakantan et al.).<br>**Wofür:** Sehr tiefe/schwer trainierbare Netze. |
 | `training.regularization.gradient_noise_decay` | Kommazahl | `0.55` | ≥ 0.0 | Experimentell | **Was:** Abklingexponent γ des Gradientenrauschens.<br>**Nutzen:** Rauschen nimmt über die Zeit ab.<br>**Wofür:** 0.55. |
 | `training.regularization.flooding_level` | Kommazahl (oder None) | `None` | ≥ 0.0 | Experimentell | **Was:** Flooding: Verlust wird um diesen Pegel gespiegelt (\|L−b\|+b).<br>**Nutzen:** Verhindert, dass der Trainingsverlust gegen 0 geht – wirkt gegen Überanpassung.<br>**Wofür:** Kleine Datensätze (Ishida et al. 2020). |
@@ -110,6 +111,10 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `training.augmentation.random_erasing` | Kommazahl | `0.0` | Bereich 0.0 … 1.0 | Basis | **Was:** Wahrscheinlichkeit, ein zufälliges Rechteck im Bild zu löschen (Cutout).<br>**Nutzen:** Robust gegen Verdeckungen.<br>**Wofür:** 0.25. |
 | `training.augmentation.cutmix_alpha` | Kommazahl | `0.0` | ≥ 0.0 | Basis | **Was:** CutMix: Bildausschnitt eines anderen Beispiels einsetzen, Ziele anteilig mischen (0 = aus).<br>**Nutzen:** Stärker als Mixup bei Bildern; mit Mixup kombiniert wird pro Batch zufällig gewählt.<br>**Wofür:** 1.0. |
 | `training.augmentation.token_noise` | Kommazahl | `0.0` | Bereich 0.0 … 0.5 | Fortgeschritten | **Was:** Anteil der Eingabe-Tokens, die durch zufällige Tokens ersetzt werden (nur überwachte Aufgaben).<br>**Nutzen:** Robust gegen Tippfehler und Rauschen.<br>**Wofür:** 0.05–0.1. |
+| `training.augmentation.spec_freq_masks` | Ganzzahl | `0` | ≥ 0 | Fortgeschritten | **Was:** SpecAugment: so viele Frequenzbänder pro Spektrogramm auf 0 setzen (0 = aus).<br>**Nutzen:** Standard-Augmentierung für Audio: das Modell lernt, mit fehlenden Frequenzen umzugehen (Park et al. 2019).<br>**Wofür:** Audio-Spektrogramme [Batch, (Kanal,) Frequenz, Zeit]: 1–2. |
+| `training.augmentation.spec_freq_width` | Ganzzahl | `8` | ≥ 1 | Fortgeschritten | **Was:** SpecAugment: größte Breite eines Frequenzbands (in Bins).<br>**Nutzen:** Stärke der Frequenz-Maskierung.<br>**Wofür:** ca. 10–15 % der Bins. |
+| `training.augmentation.spec_time_masks` | Ganzzahl | `0` | ≥ 0 | Fortgeschritten | **Was:** SpecAugment: so viele Zeitabschnitte pro Spektrogramm auf 0 setzen (0 = aus).<br>**Nutzen:** Das Modell lernt, mit Aussetzern zu arbeiten.<br>**Wofür:** Audio-Spektrogramme: 1–2. |
+| `training.augmentation.spec_time_width` | Ganzzahl | `20` | ≥ 1 | Fortgeschritten | **Was:** SpecAugment: größte Breite eines Zeitabschnitts (in Schritten).<br>**Nutzen:** Stärke der Zeit-Maskierung.<br>**Wofür:** ca. 10–20 % der Länge. |
 | `training.adversarial` | Unter-Konfiguration Adversariales Training (Robustheit) | ⟶ AdversarialConfig |  | Fortgeschritten | **Was:** Trainiert zusätzlich auf gezielt gestörten Eingaben, die das Modell am stärksten täuschen (FGSM/PGD).<br>**Nutzen:** Winzige, unsichtbare Änderungen können ungeschützte Netze komplett täuschen – adversariales Training macht sie robust (Madry et al. 2018). Wirkt auch als starke Regularisierung.<br>**Wofür:** Sicherheitskritische Bild-/Sensormodelle, Betrugserkennung, Robustheit gegen Rauschen. |
 | `training.adversarial.method` | Text | `'keine'` | Auswahl: keine \| fgsm \| pgd | Fortgeschritten | **Was:** Angriffsverfahren zum Erzeugen der Trainingsbeispiele.<br>**Nutzen:** pgd ist der Standard für echte Robustheit.<br>**Wofür:** Einstieg: fgsm; ernsthaft: pgd. |
 | `training.adversarial.epsilon` | Kommazahl | `0.03` | ≥ 0.0 | Fortgeschritten | **Was:** Maximale Störung je Eingabewert (L∞).<br>**Nutzen:** Größer = robuster, aber oft etwas ungenauer auf sauberen Daten.<br>**Wofür:** Bilder in [0,1]: 8/255 ≈ 0.03; standardisierte Tabellen: 0.05–0.2. |
@@ -128,6 +133,7 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `training.stability.spike_window` | Kommazahl | `0.98` | Bereich 0.0 … 0.9999 | Fortgeschritten | **Was:** Glättung des gleitenden Mittels (näher an 1 = längeres Gedächtnis).<br>**Nutzen:** Robuste Referenz.<br>**Wofür:** 0.95–0.99. |
 | `training.stability.spike_warmup` | Ganzzahl | `20` | ≥ 0 | Fortgeschritten | **Was:** Erst nach so vielen Schritten prüfen (Anfangsverluste schwanken stark).<br>**Nutzen:** Keine Fehlalarme am Start.<br>**Wofür:** 20–100. |
 | `training.stability.spike_action` | Text | `'skip'` | Auswahl: skip \| rollback | Fortgeschritten | **Was:** Reaktion auf eine Spitze.<br>**Nutzen:** rollback hilft, wenn das Modell schon 'abgerutscht' ist.<br>**Wofür:** skip. |
+| `training.stability.spike_reset_after` | Ganzzahl | `5` | ≥ 1 | Fortgeschritten | **Was:** Nach so vielen Spitzen in Folge gilt das höhere Verlustniveau als neue Normalität (Mittelwert neu gesetzt).<br>**Nutzen:** Nach Curriculum-Stufe, Auftauen oder Pruning steigt der Verlust dauerhaft – ohne Neukalibrierung sperrte der Schutz jedes weitere Training aus.<br>**Wofür:** 5. |
 | `training.stability.rollback_every` | Ganzzahl | `50` | ≥ 1 | Fortgeschritten | **Was:** Alle n Schritte einen Sicherungsstand im RAM ablegen (rollback).<br>**Nutzen:** Wie weit zurückgesprungen wird.<br>**Wofür:** Kostet eine Kopie von Modell + Optimierer im RAM. |
 | `training.stability.rollback_lr_factor` | Kommazahl | `0.5` | Bereich 0.0 … 1.0 | Fortgeschritten | **Was:** Lernrate nach einem Rücksprung mit diesem Faktor multiplizieren.<br>**Nutzen:** Verhindert den gleichen Absturz.<br>**Wofür:** 0.5. |
 | `training.optimizer_extras` | Unter-Konfiguration Optimierer-Erweiterungen | ⟶ OptimizerExtrasConfig |  | Fortgeschritten | **Was:** Zusätze, die mit jedem Optimierer kombinierbar sind (Lookahead, Gradient Centralization, Grokfast).<br>**Nutzen:** Verbessern Stabilität bzw. Generalisierung, ohne den Optimierer zu wechseln.<br>**Wofür:** Experimente, schwer trainierbare Modelle. |
@@ -145,6 +151,10 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `training.ema.apply_at_end` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Am Ende des Trainings die EMA-Gewichte ins Modell übernehmen.<br>**Nutzen:** Vorhersage, Speichern und Export nutzen dann genau das Modell, dessen Werte in der Validierung angezeigt wurden.<br>**Wofür:** an (aus: letzte Trainingsgewichte behalten). |
 | `training.ema.warmup` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Abklingrate anfangs kleiner: min(decay, (1+n)/(10+n)).<br>**Nutzen:** Ohne Aufwärmen enthält die EMA nach kurzen Läufen fast nur die zufälligen Startgewichte.<br>**Wofür:** an. |
 | `training.nan_policy` | Text | `'skip'` | Auswahl: raise \| skip \| ignore | Fortgeschritten | **Was:** Verhalten bei NaN/Inf in Verlust oder Gradienten.<br>**Nutzen:** Schützt vor Zerstörung der Gewichte.<br>**Wofür:** skip. |
+| `training.max_skipped_steps` | Ganzzahl (oder None) | `100` | ≥ 1 | Fortgeschritten | **Was:** Abbruch nach so vielen aufeinanderfolgenden Schritten ohne erfolgreiche Aktualisierung (NaN/Inf, Verlust-Spitzen) – mit Ursache in der Meldung (None = nie abbrechen).<br>**Nutzen:** Ohne Grenze liefe ein Training, in dem kein Schritt mehr gelingt, mit max_steps endlos weiter (z. B. in einer nächtlichen Suche).<br>**Wofür:** 100. |
+| `training.max_minutes` | Kommazahl (oder None) | `None` | ≥ 0.0 | Basis | **Was:** Wanduhr-Grenze für das Training in Minuten – geprüft nach jedem Batch, auch wenn Schritte misslingen (None = keine).<br>**Nutzen:** Feste Zeitbudgets; das Training endet sauber mit dem bis dahin Gelernten.<br>**Wofür:** Cluster-Zeitslots, Suchen über Nacht. |
+| `training.final_weights` | Text | `'auto'` | Auswahl: auto \| beste \| swa \| ema \| letzte | Fortgeschritten | **Was:** Welche Gewichte das Modell nach dem Training hat, wenn mehrere Verfahren sie bestimmen wollen (EMA, SWA, Early Stopping) – festgelegt statt Zufall der Callback-Reihenfolge; die Wahl wird protokolliert.<br>**Nutzen:** Ohne feste Rangfolge überschreiben sich die Verfahren gegenseitig.<br>**Wofür:** auto. |
+| `training.frozen_norms_eval` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** BatchNorm-Schichten, deren Gewichte eingefroren sind (z. B. vortrainiertes Rückgrat, LoRA-Basis), im Auswertungsmodus lassen – ihre Laufstatistiken bleiben dann wirklich unverändert.<br>**Nutzen:** Sonst ändern sich die Statistiken eines 'eingefrorenen' Rückgrats trotzdem mit jedem Batch.<br>**Wofür:** an (Standard beim Feintuning). |
 | `training.curriculum` | Unter-Konfiguration Curriculum Learning | ⟶ CurriculumConfig |  | Fortgeschritten | **Was:** Unter-Konfiguration 'Curriculum Learning'. |
 | `training.curriculum.strategy` | Text | `'none'` | Auswahl: none \| length \| key | Fortgeschritten | **Was:** Curriculum-Strategie.<br>**Nutzen:** Leicht → schwer kann Training beschleunigen und stabilisieren.<br>**Wofür:** Sprachmodelle (kurz → lang), Robotik, Mathe-Aufgaben. |
 | `training.curriculum.start_fraction` | Kommazahl | `0.2` | Bereich 0.01 … 1.0 | Fortgeschritten | **Was:** Anteil der leichtesten Daten zu Beginn.<br>**Nutzen:** Startumfang des Curriculums.<br>**Wofür:** 0.1–0.3. |
@@ -155,7 +165,7 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `training.verbose` | Ja/Nein | `True` |  | Basis | **Was:** Fortschritt ausgeben.<br>**Nutzen:** Konsolenausgabe.<br>**Wofür:** Standard: an. |
 | `training.logging` | Unter-Konfiguration Logging (Protokolle) | ⟶ LoggingConfig |  | Basis | **Was:** Wohin, wie ausführlich und was beim Training protokolliert wird.<br>**Nutzen:** Konsole, Dateien und Dashboards (TensorBoard, W&B, MLflow) – oder ein eigener Logger.<br>**Wofür:** Jedes Training; für Vergleiche und Fehlersuche unverzichtbar. |
 | `training.logging.level` | Text | `'normal'` | Auswahl: still \| minimal \| normal \| ausfuehrlich \| debug | Basis | **Was:** Umfang der Protokolle.<br>**Nutzen:** Mehr Details helfen bei der Fehlersuche, kosten aber Übersicht und etwas Zeit.<br>**Wofür:** Normal; debug bei Problemen, minimal für lange Läufe. |
-| `training.logging.backends` | Liste von Komponenten aus Registry 'log_backend' | 1 Elemente | Elemente: console \| datei \| jsonl \| csv \| python \| tensorboard \| wandb \| mlflow | Basis | **Was:** Logger-Ziele (beliebig kombinierbar, jedes mit eigenen Einstellungen).<br>**Nutzen:** Gleichzeitig in Konsole, Datei und Dashboard protokollieren.<br>**Wofür:** z. B. ['console', 'jsonl', 'tensorboard']. |
+| `training.logging.backends` | Liste von Komponenten aus Registry 'log_backend' | 1 Elemente | Elemente: console \| datei \| jsonl \| csv \| python \| tensorboard \| wandb \| sqlite \| events \| mlflow | Basis | **Was:** Logger-Ziele (beliebig kombinierbar, jedes mit eigenen Einstellungen).<br>**Nutzen:** Gleichzeitig in Konsole, Datei und Dashboard protokollieren.<br>**Wofür:** z. B. ['console', 'jsonl', 'tensorboard']. |
 | `training.logging.backends.0` | beliebig | `log_backend:console()` |  | Basis | **Was:** Ausgabe im Terminal.<br>**Nutzen:** Fortschritt direkt sehen.<br>**Wofür:** Standard. |
 | `training.logging.backends.0.level` | Text (oder None) | `None` | Auswahl: still \| minimal \| normal \| ausfuehrlich \| debug | Basis | **Was:** Eigene Stufe für dieses Ziel (None = Stufe des Loggers).<br>**Nutzen:** z. B. Konsole knapp, Datei ausführlich.<br>**Wofür:** None. |
 | `training.logging.directory` | Text | `'logs'` |  | Basis | **Was:** Basisordner für Protokolldateien (je Lauf ein Unterordner).<br>**Nutzen:** Ordnung bei vielen Läufen.<br>**Wofür:** logs. |
@@ -182,9 +192,11 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `training.auto_batch_size` | Ja/Nein | `False` |  | Basis | **Was:** Auf GPUs die größte Batchgröße wählen, die sicher in den Gerätespeicher passt (Lernrate √-skaliert).<br>**Nutzen:** Nutzt die Hardware voll aus – gleiche Rechenzeit, mehr Daten je Schritt.<br>**Wofür:** GPU-Training; auf der CPU ohne Wirkung. |
 | `training.resume_from` | Text (oder None) | `None` |  | Basis | **Was:** Training aus einem Checkpoint fortsetzen (Pfad zu einer .pt-Datei oder 'auto' = neuester Checkpoint im Checkpoint-Ordner).<br>**Nutzen:** Nach Abbruch, Stromausfall oder Zeitlimit weitermachen – mit Optimierer-, Zeitplan- und Schrittstand.<br>**Wofür:** Lange Läufe, Cluster mit Zeitslots. |
 | `training.validation_split` | Kommazahl | `0.1` | Bereich 0.0 … 0.9 | Basis | **Was:** Anteil der Trainingsdaten als Validierung (wenn keine eigenen Validierungsdaten übergeben werden).<br>**Nutzen:** Misst Generalisierung während des Trainings.<br>**Wofür:** 0.1–0.2. |
-| `training.validation_strategy` | Text | `'zufall'` | Auswahl: zufall \| stratifiziert \| zeitlich | Basis | **Was:** Wie Validierungs- und Testdaten abgeteilt werden.<br>**Nutzen:** Falsche Aufteilung führt zu geschönten Ergebnissen (z. B. Zukunftsdaten im Training bei Zeitreihen).<br>**Wofür:** Klassifikation: stratifiziert; Zeitreihen/Prognosen: zeitlich. |
+| `training.validation_strategy` | Text | `'zufall'` | Auswahl: zufall \| stratifiziert \| zeitlich \| gruppe | Basis | **Was:** Wie Validierungs- und Testdaten abgeteilt werden.<br>**Nutzen:** Falsche Aufteilung führt zu geschönten Ergebnissen (z. B. Zukunftsdaten im Training bei Zeitreihen).<br>**Wofür:** Klassifikation: stratifiziert; Zeitreihen/Prognosen: zeitlich. |
 | `training.test_split` | Kommazahl | `0.0` | Bereich 0.0 … 0.5 | Basis | **Was:** Anteil, der als Testmenge ganz zurückgehalten wird (0 = keine).<br>**Nutzen:** Validierung steuert das Training (Early Stopping, Suche) und ist dadurch leicht geschönt – nur eine nie benutzte Testmenge zeigt die echte Qualität (Project.test()).<br>**Wofür:** 0.1–0.2 bei genug Daten. |
 | `training.shuffle` | Ja/Nein | `True` |  | Basis | **Was:** Daten jede Epoche mischen.<br>**Nutzen:** Verhindert Reihenfolge-Effekte.<br>**Wofür:** an. |
+| `training.steps_per_epoch` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Optimierungsschritte je „Epoche“ (None = ein Durchlauf durch die Daten). Pflicht bei Datenströmen ohne Länge (IterableDataset): der Strom läuft über Epochen hinweg weiter.<br>**Nutzen:** Sehr große oder endlose Datenquellen haben kein Ende, an dem eine Epoche enden könnte; kürzere Epochen bewerten und sichern außerdem häufiger.<br>**Wofür:** Datenströme: 500–5000. |
+| `training.max_tokens_per_batch` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Token-Budget je Batch statt fester Batchgröße (None = feste Größe): Beispiele ähnlicher Länge werden so gruppiert, dass Länge × Anzahl das Budget nicht überschreitet.<br>**Nutzen:** Bei stark schwankenden Längen bleibt der Speicherbedarf je Schritt gleich und wenig Rechenzeit geht an Auffüllung verloren.<br>**Wofür:** Sprachmodelle/Übersetzung mit unterschiedlich langen Texten: 4096–32768. |
 | `training.drop_last` | Ja/Nein | `False` |  | Fortgeschritten | **Was:** Letzten unvollständigen Batch verwerfen.<br>**Nutzen:** Gleich große Batches (wichtig für BatchNorm).<br>**Wofür:** BatchNorm: an. |
 | `training.num_workers` | Ganzzahl | `0` | ≥ 0 | Fortgeschritten | **Was:** Hintergrundprozesse zum Datenladen.<br>**Nutzen:** Schneller bei aufwendigem Laden.<br>**Wofür:** 0 (einfach) bis CPU-Kerne. |
 | `training.pin_memory` | Ja/Nein (oder None) | `None` |  | Experte | **Was:** Gepinnter Speicher für schnellere GPU-Übertragung (None = automatisch an auf CUDA).<br>**Nutzen:** Schneller bei CUDA.<br>**Wofür:** None lassen. |
@@ -204,6 +216,8 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `memory` | Unter-Konfiguration Speicher & Präzision | ⟶ MemoryConfig |  | Basis | **Was:** Einstellungen für Speicherbedarf, numerische Präzision und Geschwindigkeit.<br>**Nutzen:** Entscheiden, ob ein Modell überhaupt in den Speicher passt und wie schnell es läuft.<br>**Wofür:** Große Modelle, kleine GPUs, CPU-Training, Inferenz-Optimierung. |
 | `memory.device` | Text | `'auto'` |  | Basis | **Was:** Rechengerät: 'auto', 'cpu', 'cuda', 'cuda:1', 'mps' (Apple).<br>**Nutzen:** GPUs sind für Training meist 10–100× schneller.<br>**Wofür:** 'auto' wählt die beste verfügbare Option. |
 | `memory.param_dtype` | Text | `'float32'` | Auswahl: float32 \| bfloat16 \| float16 \| float64 | Basis | **Was:** Datentyp der Gewichte.<br>**Nutzen:** 16 Bit halbiert den Speicher für Gewichte und Gradienten.<br>**Wofür:** Reines bf16-Training großer Modelle; sonst float32 + mixed_precision. |
+| `memory.keep_fp32` | Text | `'auto'` | Auswahl: auto \| none \| norms \| norms_head \| alle | Fortgeschritten | **Was:** Welche empfindlichen Schichten bei reinem 16-Bit-Training (param_dtype) in float32 bleiben.<br>**Nutzen:** Normen, Ausgabekopf und Embeddings verlieren in 16 Bit am meisten Genauigkeit; sie kosten in float32 kaum Speicher.<br>**Wofür:** auto; 'norms_head' für Sprachmodelle mit großem Vokabular.<br>**Tipp:** Wirkt nur, wenn param_dtype float16/bfloat16 ist. |
+| `memory.strict_precision` | Ja/Nein | `False` |  | Fortgeschritten | **Was:** Streng: eine fest gewählte Präzision, die das Gerät nicht kann (z. B. bf16 auf Turing-GPUs), ist ein Fehler.<br>**Nutzen:** Verhindert, dass ein Lauf unbemerkt emuliert, langsam oder anders als gedacht rechnet.<br>**Wofür:** Reproduzierbare Experimente und Benchmarks; aus für 'läuft einfach'. |
 | `memory.mixed_precision` | Text | `'auto'` | Auswahl: auto \| none \| bf16 \| fp16 | Basis | **Was:** Gemischte Präzision (autocast).<br>**Nutzen:** Halbiert Aktivierungsspeicher und beschleunigt auf Tensor-Core-GPUs deutlich.<br>**Wofür:** auto (wählt pro Gerät das Schnellste); fest: bf16 (Ampere+), fp16 (ältere GPUs), none (volle Präzision). |
 | `memory.grad_scaler` | Text | `'auto'` | Auswahl: auto \| on \| off | Experte | **Was:** Dynamisches Loss-Scaling.<br>**Nutzen:** Verhindert Unterlauf kleiner fp16-Gradienten.<br>**Wofür:** auto. |
 | `memory.gradient_checkpointing` | Ja/Nein | `False` |  | Basis | **Was:** Aktivierungen der Blöcke nicht speichern, sondern im Backward neu berechnen.<br>**Nutzen:** Spart bei tiefen Netzen oft 60–80 % Aktivierungsspeicher – kostet ~30 % mehr Rechenzeit.<br>**Wofür:** Große Modelle / lange Sequenzen, wenn der Speicher knapp ist. |
@@ -221,6 +235,8 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `memory.offload.keep_resident` | Ganzzahl | `1` | ≥ 0 | Fortgeschritten | **Was:** Wie viele zuletzt genutzte Blöcke auf dem Gerät bleiben dürfen.<br>**Nutzen:** Mehr = weniger Nachladen, mehr Speicher.<br>**Wofür:** 1–2. |
 | `memory.quantization` | Text | `'none'` | Auswahl: none \| int8 \| int4 \| nf4 \| pal4 \| fake_quant \| torchao_int8 \| torchao_int4 \| dynamic_int8 | Fortgeschritten | **Was:** Quantisierung der Gewichte linearer Schichten.<br>**Nutzen:** int8 braucht ¼, int4/nf4 ⅛ des float32-Gewichtsspeichers – Inferenz großer Modelle und QLoRA-Feintuning; fake_quant bereitet ein Modell auf echte Quantisierung vor.<br>**Wofür:** Inferenz/Edge: int8; Feintuning großer Modelle: nf4 + memory.lora (QLoRA).<br>**Tipp:** int8/int4/nf4 sind eine eigene Implementierung in reinem PyTorch – unabhängig von torch.ao. |
 | `memory.quant_bits` | Ganzzahl | `8` | Bereich 2 … 16 | Fortgeschritten | **Was:** Bitbreite für fake_quant.<br>**Nutzen:** Weniger Bits = kleiner, ungenauer.<br>**Wofür:** 8 (sicher), 4 (aggressiv). |
+| `memory.quant_embeddings` | Ja/Nein | `False` |  | Fortgeschritten | **Was:** Auch Embedding-Tabellen als int8 speichern (eine Skala je Zeile).<br>**Nutzen:** Vokabular × Breite ist bei kleineren Modellen oft der größte Einzelposten; int8 spart ¾ davon. Mit dem Ausgabekopf geteilte Embeddings (Weight Tying) bleiben unverändert.<br>**Wofür:** Inferenz/Edge mit großem Vokabular.<br>**Tipp:** Wirkt nur zusammen mit einer Gewichts-Quantisierung (int8/int4/nf4/pal4). |
+| `memory.master_weights` | Text | `'auto'` | Auswahl: auto \| an \| aus | Fortgeschritten | **Was:** Hält bei reinem 16-Bit-Training eine float32-Kopie der Gewichte, auf der der Optimierer rechnet.<br>**Nutzen:** bf16 hat nur ~3 Dezimalstellen: Updates, die kleiner als 1/256 des Gewichts sind, verschwinden sonst vollständig. Mit Hauptgewichten lernt das Modell wie in float32 – bei halbem Speicher für Aktivierungen und Gewichte im Vorwärtslauf.<br>**Wofür:** auto lassen; aus nur zum Speichersparen. |
 | `memory.quant_group_size` | Ganzzahl (oder None) | `128` | ≥ 8 | Fortgeschritten | **Was:** Gruppengröße: so viele Gewichte einer Zeile teilen sich eine Skala (None = eine Skala pro Ausgabekanal).<br>**Nutzen:** Kleinere Gruppen = genauer (wichtig bei 4 Bit), minimal mehr Speicher für Skalen.<br>**Wofür:** int8: None oder 128; int4/nf4: 32–128. |
 | `memory.quant_skip` | Text (oder None) | `'lm_head'` |  | Fortgeschritten | **Was:** Regex: Module, die NICHT quantisiert werden.<br>**Nutzen:** Ausgabeschicht und empfindliche Teile in voller Genauigkeit halten.<br>**Wofür:** 'lm_head', 'lm_head\|router'. |
 | `memory.quant_only` | Text (oder None) | `None` |  | Experte | **Was:** Regex: nur diese Module quantisieren (None = alle linearen Schichten).<br>**Nutzen:** Gezielt nur große Schichten (z. B. FFN) komprimieren.<br>**Wofür:** 'ffn', 'blocks\.(1[0-9])'. |
@@ -235,9 +251,14 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `memory.lora.layers` | Text | `'*'` |  | Fortgeschritten | **Was:** Nur in diesen Blöcken (Selektor wie bei layer_overrides; nur mit targets='auto').<br>**Nutzen:** Z. B. nur die oberen Schichten anpassen.<br>**Wofür:** '*', '-4:' (letzte vier Blöcke). |
 | `memory.lora.exclude` | Text (oder None) | `'lm_head'` |  | Fortgeschritten | **Was:** Regex: diese Module nie mit Adaptern versehen.<br>**Nutzen:** Ausgabeschicht bleibt meist unverändert.<br>**Wofür:** lm_head. |
 | `memory.lora.freeze_base` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Alle Nicht-Adapter-Parameter einfrieren.<br>**Nutzen:** Der eigentliche Speichervorteil von LoRA.<br>**Wofür:** an. |
-| `memory.lora.train_also` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Regex: diese Parameter trotz freeze_base trainieren (z. B. Normen, Ausgabekopf).<br>**Nutzen:** Kleine Zusatzteile trainieren oft spürbar besser mit.<br>**Wofür:** 'norm', 'lm_head\|head'. |
+| `memory.lora.train_also` | Text (oder None) | `'auto'` |  | Fortgeschritten | **Was:** Regex: diese Parameter trotz freeze_base trainieren (z. B. Normen, Ausgabekopf). 'auto' = neu angelegte Köpfe (Klassifikations-/Regressionskopf, importierte Köpfe ohne Gewichte). None/'' = nur Adapter.<br>**Nutzen:** Ein frisch initialisierter Kopf bliebe sonst auf seinen Zufallswerten eingefroren und würde nur über Adapter angepasst.<br>**Wofür:** 'auto'; zusätzlich z. B. 'norm' oder 'norm\|lm_head'. |
 | `memory.lora.init` | Text | `'kaiming'` | Auswahl: kaiming \| gaussian \| pissa | Experte | **Was:** Initialisierung der Adapter.<br>**Nutzen:** Bestimmt den Startpunkt.<br>**Wofür:** kaiming; pissa für schnelleres Lernen. |
 | `memory.lora.use_dora` | Ja/Nein | `False` |  | Experimentell | **Was:** DoRA: zusätzlicher lernbarer Betrag pro Ausgabekanal.<br>**Nutzen:** Oft näher an vollem Feintuning, etwas teurer.<br>**Wofür:** Wenn LoRA zu schwach ist. |
+| `memory.lora.rslora` | Ja/Nein | `False` |  | Fortgeschritten | **Was:** rsLoRA: Skalierung α/√r statt α/r.<br>**Nutzen:** Bei hohem Rang (≥ 32) lernt klassisches LoRA zu langsam, weil α/r mit dem Rang schrumpft; rsLoRA bleibt stabil.<br>**Wofür:** an bei rank ≥ 16. |
+| `memory.lora.plus_ratio` | Kommazahl (oder None) | `None` | ≥ 1.0 | Fortgeschritten | **Was:** LoRA+: Lernrate von B = plus_ratio × Lernrate von A (None = gleiche).<br>**Nutzen:** A und B profitieren von verschiedenen Lernraten; 16 beschleunigt die Konvergenz deutlich – ohne Mehrspeicher.<br>**Wofür:** 16 (Hayou et al. 2024). |
+| `memory.lora.vera` | Ja/Nein | `False` |  | Experimentell | **Was:** VeRA: A und B sind gemeinsame, eingefrorene Zufallsmatrizen; trainiert werden nur zwei kleine Vektoren je Schicht.<br>**Nutzen:** Deutlich weniger trainierbare Parameter (oft 10×) bei ähnlicher Qualität; A/B werden nicht gespeichert, sondern aus dem Seed neu erzeugt.<br>**Wofür:** Sehr viele Adapter oder sehr wenig Speicher; rank 64–256. |
+| `memory.lora.vera_seed` | Ganzzahl | `0` | ≥ 0 | Experimentell | **Was:** Seed der gemeinsamen Zufallsmatrizen (VeRA). Muss beim Laden gleich sein.<br>**Nutzen:** Aus Seed und Form entstehen A und B jedes Mal identisch.<br>**Wofür:** 0. |
+| `memory.lora.vera_d_init` | Kommazahl | `0.1` | ≥ 0.0 | Experimentell | **Was:** Startwert des Vektors d (VeRA).<br>**Nutzen:** Klein halten – b startet bei 0, der Start entspricht dem Basismodell.<br>**Wofür:** 0.1. |
 | `memory.channels_last` | Ja/Nein (oder None) | `None` |  | Experte | **Was:** Speicherlayout NHWC für Faltungsnetze (None = automatisch: an bei Faltungsnetz + NVIDIA + 16 Bit).<br>**Nutzen:** Schneller auf Tensor-Core-GPUs.<br>**Wofür:** None lassen. |
 | `memory.compile` | Ja/Nein | `False` |  | Fortgeschritten | **Was:** Modell mit torch.compile übersetzen.<br>**Nutzen:** Oft 1.3–2× schneller nach Aufwärmzeit.<br>**Wofür:** Lange Trainings auf GPU. |
 | `memory.compile_mode` | Text | `'default'` | Auswahl: default \| reduce-overhead \| max-autotune | Experte | **Was:** Modus von torch.compile.<br>**Nutzen:** Mehr Optimierung = längeres Kompilieren.<br>**Wofür:** default. |
@@ -252,7 +273,7 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `module_rules` | Liste von Modul-Regel | 0 Elemente |  | Fortgeschritten | **Was:** Regeln für Eingriffe in ganze Schichten (ersetzen, entfernen, LoRA/Quantisierung einzeln, Hooks …).<br>**Nutzen:** Jede Schicht jeder Art anpassen – für alle, nur bestimmte oder genau eine (scope).<br>**Wofür:** Ablationen, gezieltes Feintuning, Präzision pro Schicht, Analyse. Wirken vor den Tensor-Regeln. |
 | `tensor_rules` | Liste von Tensor-Regel | 0 Elemente |  | Fortgeschritten | **Was:** Regeln für Eingriffe in einzelne Tensoren (Einfrieren, Pruning, Kopieren, eigene LR …).<br>**Nutzen:** Feinste Kontrolle bis auf einzelne Gewichte – für alle, nur bestimmte oder genau einen (scope).<br>**Wofür:** Transfer-Learning, Kompression, Experimente. |
 | `compression` | Unter-Konfiguration Kompression (Modell eindampfen) | ⟶ CompressionConfig |  | Fortgeschritten | **Was:** Rezept zum Verkleinern eines (trainierten) Modells: Schritte + Messung.<br>**Nutzen:** Kleinere, schnellere Modelle für schwächere Zielsysteme – mit Vorher/Nachher-Bericht.<br>**Wofür:** Deployment; Project.compress() bzw. Project.reduce_for(ziel). |
-| `compression.steps` | Liste von Komponenten aus Registry 'compress_step' | 0 Elemente | Elemente: prune_ffn \| prune_heads \| drop_layers \| prune_mlp \| low_rank \| sparsify \| heal \| finetune \| quantize \| dtype \| merge_lora | Fortgeschritten | **Was:** Kompressions-Schritte in Reihenfolge.<br>**Nutzen:** Freie Kombination aller Verfahren.<br>**Wofür:** z. B. prune_heads → prune_ffn → heal → quantize. |
+| `compression.steps` | Liste von Komponenten aus Registry 'compress_step' | 0 Elemente | Elemente: prune_ffn \| prune_heads \| drop_layers \| prune_mlp \| low_rank \| sparsify \| heal \| finetune \| quantize \| quantize_mixed \| dtype \| merge_lora | Fortgeschritten | **Was:** Kompressions-Schritte in Reihenfolge.<br>**Nutzen:** Freie Kombination aller Verfahren.<br>**Wofür:** z. B. prune_heads → prune_ffn → heal → quantize. |
 | `compression.calibration_batches` | Ganzzahl | `8` | ≥ 0 | Fortgeschritten | **Was:** Anzahl Trainingsbatches zur Kalibrierung (Wichtigkeit, Block-Einfluss).<br>**Nutzen:** Mehr = stabilere Auswahl.<br>**Wofür:** 4–32. |
 | `compression.eval_batches` | Ganzzahl | `4` | ≥ 0 | Fortgeschritten | **Was:** Validierungsbatches für die Qualitätsmessung nach jedem Schritt (0 = keine Messung).<br>**Nutzen:** Zeigt sofort, welcher Schritt wie viel kostet.<br>**Wofür:** 4–16. |
 | `compression.measure_latency` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Latenz (Batch 1) nach jedem Schritt messen.<br>**Nutzen:** Zeigt die echte Beschleunigung auf diesem Gerät.<br>**Wofür:** an. |
@@ -268,6 +289,13 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `deployment.server.api_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel, der im Kopf 'X-API-Key' mitgeschickt werden muss (None = keiner).<br>**Nutzen:** Schützt den Server vor fremden Anfragen.<br>**Wofür:** Pflicht, wenn host = 0.0.0.0. |
 | `deployment.server.max_batch` | Ganzzahl | `256` | ≥ 1 | Fortgeschritten | **Was:** Höchstens so viele Beispiele je Anfrage.<br>**Nutzen:** Schützt Speicher und Antwortzeit.<br>**Wofür:** 64–1024. |
 | `deployment.server.max_body_mb` | Kommazahl | `16.0` | ≥ 0.1 | Fortgeschritten | **Was:** Maximale Größe einer Anfrage in MB.<br>**Nutzen:** Schutz vor zu großen Anfragen.<br>**Wofür:** 16. |
+| `deployment.server.timeout_s` | Kommazahl | `30.0` | ≥ 1.0 | Fortgeschritten | **Was:** Zeitlimit je Verbindung für Lesen/Schreiben in Sekunden.<br>**Nutzen:** Langsame oder hängende Gegenstellen blockieren keine Threads auf Dauer.<br>**Wofür:** 30. |
+| `deployment.server.max_connections` | Ganzzahl | `16` | ≥ 1 | Fortgeschritten | **Was:** Höchstzahl gleichzeitig offener Verbindungen; darüber antwortet der Dienst sofort mit 503.<br>**Nutzen:** Schutz vor Überlastung (ein Thread je Verbindung).<br>**Wofür:** 16. |
+| `deployment.server.rate_limit_per_minute` | Ganzzahl (oder None) | `120` | ≥ 1 | Fortgeschritten | **Was:** Anfragen je Minute und Absender (API-Schlüssel bzw. Adresse); darüber 429 (None = unbegrenzt).<br>**Nutzen:** Ein einzelner Absender kann den Dienst nicht fluten.<br>**Wofür:** 60–600. |
+| `deployment.server.queue_timeout_s` | Kommazahl | `60.0` | ≥ 0.0 | Fortgeschritten | **Was:** So lange wartet eine Anfrage höchstens auf das Modell (es rechnet eine Anfrage nach der anderen); danach 503.<br>**Nutzen:** Eine lange Anfrage hält nicht alle anderen unbegrenzt auf.<br>**Wofür:** 60. |
+| `deployment.server.max_new_tokens` | Ganzzahl | `512` | ≥ 1 | Fortgeschritten | **Was:** Obergrenze für max_new_tokens bei /frage und /generieren.<br>**Nutzen:** Begrenzt Rechenzeit je Anfrage.<br>**Wofür:** 256–2048. |
+| `deployment.server.max_beams` | Ganzzahl | `8` | ≥ 1 | Fortgeschritten | **Was:** Obergrenze für num_beams (Beam Search).<br>**Nutzen:** Beam Search kostet num_beams-mal so viel.<br>**Wofür:** 4–8. |
+| `deployment.server.access_log` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Jede Anfrage protokollieren (Logger 'ki_baukasten.serve': Absender, Pfad, Status, Dauer).<br>**Nutzen:** Nachvollziehbarkeit im Betrieb.<br>**Wofür:** an. |
 | `deployment.export` | Unter-Konfiguration Export (schlank) | ⟶ ExportConfig |  | Basis | **Was:** Wie exportiert wird: nur das, was die Vorhersage braucht – ohne Trainings-Ballast.<br>**Nutzen:** Ein Einsatz-Modell soll so klein und schnell sein wie ein von Hand gebautes – ohne Hüllen, ungenutzte Gewichte oder Adapter-Umwege.<br>**Wofür:** Project.export / workflow.export_format / CLI exportieren. |
 | `deployment.export.merge_lora` | Text | `'auto'` | Auswahl: auto \| behalten \| entquantisieren \| neu_quantisieren \| nein | Basis | **Was:** Umgang mit LoRA-Adaptern beim Export.<br>**Nutzen:** Eingerechnete Adapter kosten zur Laufzeit nichts.<br>**Wofür:** auto. |
 | `deployment.export.use_ema` | Ja/Nein | `True` |  | Basis | **Was:** EMA-Gewichte exportieren, wenn im Training eine EMA mitlief.<br>**Nutzen:** Geglättete Gewichte sind meist besser.<br>**Wofür:** an. |
@@ -298,8 +326,15 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `generation.top_p` | Kommazahl (oder None) | `None` | Bereich 0.0 … 1.0 | Basis | **Was:** Nucleus-Sampling: kleinste Menge mit kumulierter Wahrscheinlichkeit ≥ p.<br>**Nutzen:** Passt die Auswahlgröße dynamisch an die Unsicherheit an.<br>**Wofür:** Typisch 0.9–0.95. |
 | `generation.min_p` | Kommazahl (oder None) | `None` | Bereich 0.0 … 1.0 | Fortgeschritten | **Was:** Nur Tokens mit p ≥ min_p · p_max zulassen.<br>**Nutzen:** Robust bei hohen Temperaturen.<br>**Wofür:** 0.05–0.1. |
 | `generation.repetition_penalty` | Kommazahl | `1.0` | ≥ 0.0 | Fortgeschritten | **Was:** Strafe für bereits vorgekommene Tokens (> 1 = weniger Wiederholungen).<br>**Nutzen:** Verhindert Endlosschleifen.<br>**Wofür:** 1.1–1.3 bei Wiederholungsproblemen. |
+| `generation.typical_p` | Kommazahl (oder None) | `None` | Bereich 0.0 … 1.0 | Fortgeschritten | **Was:** Locally Typical Sampling: nur Tokens, deren Informationsgehalt nahe der erwarteten Entropie liegt (kumulierte Masse p).<br>**Nutzen:** Vermeidet sowohl banale als auch absurde Fortsetzungen – oft natürlicherer Text als top_p.<br>**Wofür:** 0.9–0.95. |
+| `generation.presence_penalty` | Kommazahl | `0.0` |  | Fortgeschritten | **Was:** Zieht einmalig einen Betrag von den Logits jedes schon vorgekommenen Tokens ab (OpenAI-Semantik).<br>**Nutzen:** Ermutigt neue Themen, ohne häufige Wörter pauschal zu bestrafen.<br>**Wofür:** 0–1. |
+| `generation.frequency_penalty` | Kommazahl | `0.0` |  | Fortgeschritten | **Was:** Zieht Betrag × Häufigkeit von den Logits bereits vorgekommener Tokens ab (OpenAI-Semantik).<br>**Nutzen:** Je öfter ein Wort schon vorkam, desto unwahrscheinlicher.<br>**Wofür:** 0–1. |
+| `generation.logit_bias` | Zuordnung (dict) | `{}` |  | Fortgeschritten | **Was:** Feste Aufschläge auf Logits einzelner Tokens {Token-ID: Bias}; −100 sperrt ein Token praktisch, +100 erzwingt es.<br>**Nutzen:** Gezieltes Steuern einzelner Wörter/Formate.<br>**Wofür:** {"13": -100}. |
+| `generation.min_new_tokens` | Ganzzahl | `0` | ≥ 0 | Fortgeschritten | **Was:** Mindestanzahl neuer Tokens, bevor das Ende-Token (eos) erlaubt ist.<br>**Nutzen:** Verhindert zu kurze Antworten.<br>**Wofür:** 0–20. |
+| `generation.stop_token_ids` | Liste[Ganzzahl] | `[]` |  | Fortgeschritten | **Was:** Weitere Token-IDs, die die Generierung beenden (zusätzlich zu eos_token_id).<br>**Nutzen:** Mehrere Ende-Marken.<br>**Wofür:** z. B. Zeilenumbruch bei Einzeilern. |
+| `generation.seed` | Ganzzahl (oder None) | `None` |  | Fortgeschritten | **Was:** Zufalls-Seed nur für das Sampling dieser Generierung (None = globaler Zufall).<br>**Nutzen:** Gleicher Prompt + gleicher Seed = gleicher Text; ändert den Zufall des restlichen Programms nicht.<br>**Wofür:** Reproduzierbare Ausgaben, Tests. |
 | `generation.eos_token_id` | Ganzzahl (oder None) | `None` |  | Basis | **Was:** Token, das die Generierung beendet.<br>**Nutzen:** Stoppt, sobald alle Sequenzen es erzeugt haben.<br>**Wofür:** Wenn vorhanden. |
-| `generation.num_beams` | Ganzzahl | `1` | ≥ 1 | Basis | **Was:** Beam Search: so viele Kandidaten-Fortsetzungen parallel verfolgen (1 = aus).<br>**Nutzen:** Findet wahrscheinlichere Gesamtfolgen als Token-für-Token-Auswahl – besser für Übersetzung, Zusammenfassung, Antworten mit fester Lösung.<br>**Wofür:** 3–8; für kreative Texte lieber Sampling.<br>**Tipp:** Rechnet ohne Cache (langsamer); temperature/top_k/top_p werden ignoriert. |
+| `generation.num_beams` | Ganzzahl | `1` | ≥ 1 | Basis | **Was:** Beam Search: so viele Kandidaten-Fortsetzungen parallel verfolgen (1 = aus).<br>**Nutzen:** Findet wahrscheinlichere Gesamtfolgen als Token-für-Token-Auswahl – besser für Übersetzung, Zusammenfassung, Antworten mit fester Lösung.<br>**Wofür:** 3–8; für kreative Texte lieber Sampling.<br>**Tipp:** Mit Cache (Prompt nur einmal, ein Token je Strahl und Schritt); Temperatur, Strafen, logit_bias und die Filter top_k/top_p wirken auf die Strahlen. |
 | `generation.length_penalty` | Kommazahl | `1.0` |  | Fortgeschritten | **Was:** Beam Search: Bewertung = log-Wahrscheinlichkeit / Länge^length_penalty.<br>**Nutzen:** > 1 bevorzugt längere, < 1 kürzere Ausgaben.<br>**Wofür:** 1.0. |
 | `generation.no_repeat_ngram_size` | Ganzzahl | `0` | ≥ 0 | Fortgeschritten | **Was:** Kein n-Gramm dieser Länge darf sich wiederholen (0 = aus).<br>**Nutzen:** Verhindert Wiederholungsschleifen zuverlässig.<br>**Wofür:** 3 bei Wiederholungen. |
 | `generation.use_cache` | Ja/Nein | `True` |  | Basis | **Was:** KV-/Zustands-Cache verwenden (nur neue Tokens berechnen).<br>**Nutzen:** Pro Token nur ein Schritt statt kompletter Neuberechnung – oft 5–50× schneller.<br>**Wofür:** Immer an; aus nur zum Vergleichen. Mixer ohne Cache-Unterstützung schalten ihn automatisch ab. |
@@ -316,9 +351,11 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `workflow.compare_baseline` | Ja/Nein | `True` |  | Basis | **Was:** Nach dem Training mit einer einfachen Basis vergleichen (häufigste Klasse / Mittelwert).<br>**Nutzen:** Zeigt sofort, ob das Modell überhaupt etwas gelernt hat.<br>**Wofür:** an. |
 | `workflow.robustness_check` | Ja/Nein | `False` |  | Basis | **Was:** Nach dem Training Robustheit gegen Rauschen und Angriffe messen.<br>**Nutzen:** Zeigt Anfälligkeiten.<br>**Wofür:** Sicherheitskritische Modelle. |
 | `workflow.fairness_column` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Merkmalsspalte für einen Fairness-Bericht nach dem Training (z. B. 'geschlecht'; None = keiner).<br>**Nutzen:** Prüft, ob Gruppen gleich behandelt werden.<br>**Wofür:** Entscheidungen über Menschen. |
+| `workflow.journal` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Stufen-Journal (JSONL): Nach einem Abbruch rechnet ein erneuter Aufruf nur den Rest – das trainierte Modell wird aus einem Zwischenstand geladen (gilt nur bei unveränderter Konfiguration).<br>**Nutzen:** Lange Abläufe überstehen Abstürze und Zeitlimits, ohne das Training zu wiederholen.<br>**Wofür:** ablauf.jsonl. |
+| `workflow.resume` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Vorhandenes Journal nutzen (aus = altes Journal als .alt beiseitelegen, alles neu rechnen).<br>**Nutzen:** Nichts wird stillschweigend überschrieben.<br>**Wofür:** an. |
 | `workflow.save_project` | Ja/Nein | `False` |  | Basis | **Was:** Am Ende speichern (Konfiguration, Gewichte, Vorverarbeitung, Modellkarte).<br>**Nutzen:** Fertig zum Einsatz.<br>**Wofür:** an. |
 | `workflow.search` | Unter-Konfiguration Automatische Suche (AutoML) | ⟶ SearchConfig |  | Basis | **Was:** Hyperparameter (und Architektur-Werte) automatisch suchen.<br>**Nutzen:** Findet gute Einstellungen ohne Handarbeit – mit Zufall, Gitter, Evolution, Partikelschwarm oder Population Based Training.<br>**Wofür:** Neue Aufgaben, Feinabstimmung vor dem großen Lauf. |
-| `workflow.search.method` | Text | `'none'` | Auswahl: none \| random \| grid \| evolution \| pso \| pbt | Basis | **Was:** Suchverfahren.<br>**Nutzen:** Zufall ist überraschend stark; Evolution/PSO nutzen Erfahrungen früherer Versuche; PBT passt Hyperparameter während des Trainings an.<br>**Wofür:** Kleines Budget: random. Mittleres: evolution/pso. Lange Läufe: pbt. |
+| `workflow.search.method` | Text | `'none'` | Auswahl: none \| random \| grid \| evolution \| pso \| pbt \| tpe \| cmaes \| asha \| hyperband \| nsga2 \| island \| map_elites | Basis | **Was:** Suchverfahren.<br>**Nutzen:** Zufall ist überraschend stark; TPE und CMA-ES nutzen frühere Versuche gezielt; asha/hyperband sparen Rechenzeit durch frühes Aussortieren; PBT passt Hyperparameter während des Trainings an; nsga2 optimiert mehrere Ziele zugleich.<br>**Wofür:** Kleines Budget: random oder asha. Mittleres: tpe/evolution. Lange Läufe: pbt. Verlust gegen Größe: nsga2. |
 | `workflow.search.space` | Zuordnung (dict) | `{}` |  | Basis | **Was:** Suchraum: {pfad: [werte]} oder {pfad: {'min':…, 'max':…, 'log': true, 'type': 'int'}} (leer = automatisch).<br>**Nutzen:** Bestimmt, was variiert wird – jede Einstellung des Projekts ist möglich.<br>**Wofür:** z. B. {'training.optimizer.lr': {'min': 1e-4, 'max': 1e-2, 'log': true}, 'model.dropout': [0, 0.1]}. |
 | `workflow.search.trials` | Ganzzahl | `12` | ≥ 1 | Basis | **Was:** Anzahl Versuche (random/grid) bzw. Obergrenze.<br>**Nutzen:** Mehr Versuche = bessere Chancen, mehr Rechenzeit.<br>**Wofür:** 10–100. |
 | `workflow.search.population` | Ganzzahl | `6` | ≥ 2 | Basis | **Was:** Populations-/Schwarmgröße (evolution, pso, pbt).<br>**Nutzen:** Vielfalt der Suche.<br>**Wofür:** 4–20. |
@@ -328,6 +365,19 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `workflow.search.mode` | Text | `'auto'` | Auswahl: auto \| min \| max | Basis | **Was:** Richtung der Verbesserung.<br>**Nutzen:** Falsche Richtung = die Suche optimiert das Schlechteste.<br>**Wofür:** auto. |
 | `workflow.search.seed` | Ganzzahl | `0` | ≥ 0 | Fortgeschritten | **Was:** Zufalls-Seed der Suche.<br>**Nutzen:** Reproduzierbar.<br>**Wofür:** 0. |
 | `workflow.search.apply_best` | Ja/Nein | `True` |  | Basis | **Was:** Beste Einstellungen danach ins Projekt übernehmen.<br>**Nutzen:** Direkt weiterarbeiten.<br>**Wofür:** an. |
+| `workflow.search.strict_metric` | Ja/Nein | `False` |  | Fortgeschritten | **Was:** Fehlt die Zielgröße in einem Versuch, mit Fehler abbrechen (aus = Versuch bekommt einen deutlichen Hinweis; bei *_loss wird dann der Trainingsverlust genommen).<br>**Nutzen:** Sonst würden Versuche still nach einem anderen Maß verglichen als angegeben.<br>**Wofür:** an, wenn die Metrik sicher existieren soll. |
+| `workflow.search.trial_timeout_s` | Kommazahl (oder None) | `None` | ≥ 1.0 | Fortgeschritten | **Was:** Zeitlimit je Versuch in Sekunden – das Training endet sauber, der Versuch zählt mit dem bis dahin Gelernten (None = keins).<br>**Nutzen:** Ein hängender oder sehr langsamer Versuch blockiert nicht die ganze Nacht.<br>**Wofür:** Nächtliche Suchen: 600. |
+| `workflow.search.journal` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Pfad einer JSONL-Datei, in die jeder Versuch geschrieben wird – mit gleichem Seed wird nach einem Abbruch ab dem letzten fertigen Versuch weitergerechnet (None = kein Journal).<br>**Nutzen:** Suchläufe über Stunden überstehen Abstürze; alle Ergebnisse sind später auswertbar.<br>**Wofür:** suche.jsonl. |
+| `workflow.search.resume` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Vorhandenes Journal weiterverwenden (aus = altes Journal als .alt beiseitelegen und neu beginnen).<br>**Nutzen:** Nichts wird stillschweigend überschrieben.<br>**Wofür:** an. |
+| `workflow.search.finalists` | Ganzzahl | `0` | ≥ 0 | Fortgeschritten | **Was:** Die besten Versuche so oft mit anderen Seeds wiederholen (0 = aus); gewählt wird nach dem Mittelwert.<br>**Nutzen:** Ein einzelner Lauf ist verrauscht – der „Beste“ ist oft nur der Glücklichste.<br>**Wofür:** 3. |
+| `workflow.search.repeats` | Ganzzahl | `3` | ≥ 1 | Fortgeschritten | **Was:** Zusätzliche Seeds je Finalist.<br>**Nutzen:** Mehr Wiederholungen = engeres 95-%-Intervall.<br>**Wofür:** 3–5. |
+| `workflow.search.eta` | Ganzzahl | `3` | ≥ 2 | Fortgeschritten | **Was:** asha/hyperband: Reduktionsfaktor – nur der beste 1/eta-Anteil kommt eine Stufe weiter und bekommt eta-mal so viele Schritte.<br>**Nutzen:** Größer = aggressiveres Aussortieren.<br>**Wofür:** 3. |
+| `workflow.search.min_steps` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** asha/hyperband: kleinstes Budget (Schritte) der ersten Stufe (None = steps_per_trial / eta²).<br>**Nutzen:** Wie kurz ein erster Eindruck sein darf.<br>**Wofür:** None. |
+| `workflow.search.objectives` | Liste[Text] | `[]` |  | Fortgeschritten | **Was:** nsga2: Ziele (Metriknamen oder 'parameters', 'seconds'); leer = [metric, 'parameters'].<br>**Nutzen:** Welche Größen gleichzeitig verbessert werden sollen.<br>**Wofür:** ['val_loss', 'parameters']. |
+| `workflow.search.islands` | Ganzzahl | `3` | ≥ 2 | Fortgeschritten | **Was:** island: Zahl der Inseln.<br>**Nutzen:** Mehr Inseln = mehr Vielfalt.<br>**Wofür:** 3–6. |
+| `workflow.search.migration_interval` | Ganzzahl | `2` | ≥ 1 | Fortgeschritten | **Was:** island: alle so viele Generationen wandert der Beste zur Nachbarinsel.<br>**Nutzen:** Austausch gegen Vielfalt.<br>**Wofür:** 2–5. |
+| `workflow.search.descriptors` | Liste[Text] | `[]` |  | Fortgeschritten | **Was:** map_elites: bis zu zwei Suchraum-Pfade als Achsen des Rasters (leer = die ersten beiden).<br>**Nutzen:** Bestimmt, wonach die Vielfalt gemessen wird.<br>**Wofür:** ['training.optimizer.lr']. |
+| `workflow.search.bins` | Ganzzahl | `5` | ≥ 2 | Fortgeschritten | **Was:** map_elites: Zellen je Achse.<br>**Nutzen:** Feinheit des Rasters.<br>**Wofür:** 4–8. |
 | `workflow.federated` | Unter-Konfiguration Föderiertes Lernen | ⟶ FederatedConfig |  | Basis | **Was:** Viele Teilnehmer trainieren lokal auf ihren eigenen Daten; nur Gewichte werden zusammengeführt.<br>**Nutzen:** Daten verlassen nie das Gerät (Datenschutz) – wie bei Smartphone-Tastaturen (Google Gboard).<br>**Wofür:** Verteilte, sensible Daten: Kliniken, Geräte, Filialen. Hier simuliert durch Aufteilen der Daten. |
 | `workflow.federated.enabled` | Ja/Nein | `False` |  | Basis | **Was:** Föderiert trainieren.<br>**Nutzen:** Simulation mehrerer Teilnehmer.<br>**Wofür:** Datenschutz. |
 | `workflow.federated.clients` | Ganzzahl | `4` | ≥ 2 | Basis | **Was:** Anzahl Teilnehmer.<br>**Nutzen:** Mehr = realistischer, langsamer.<br>**Wofür:** 4–100. |
@@ -344,6 +394,14 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `workflow.compress_after_training` | Ja/Nein | `False` |  | Basis | **Was:** Nach dem Training komprimieren (compression.steps, sonst Empfehlung für deployment.main_target).<br>**Nutzen:** Fertiges Modell direkt verkleinert.<br>**Wofür:** Einsatz auf Geräten. |
 | `workflow.export_format` | Text | `'none'` | Auswahl: none \| export \| torchscript \| onnx \| state_dict | Basis | **Was:** Am Ende exportieren (none = nicht).<br>**Nutzen:** Fertige Datei für den Einsatz.<br>**Wofür:** export. |
 | `workflow.export_path` | Text (oder None) | `None` |  | Basis | **Was:** Zielpfad ohne Endung (None = output_dir/name/modell).<br>**Nutzen:** Ablage.<br>**Wofür:** None. |
+| `runtime` | Unter-Konfiguration Laufzeit & Offline-Betrieb | ⟶ RuntimeConfig |  | Fortgeschritten | **Was:** Wie der Baukasten mit Netzwerk, Dateien und Zwischenspeichern umgeht.<br>**Nutzen:** Nach der Installation arbeitet alles lokal; nichts wird nachgeladen oder übertragen.<br>**Wofür:** Immer – besonders für Rechner ohne Internet und für sensible Daten. |
+| `runtime.offline` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Offline-Modus: Modelle/Tokenizer nur aus lokalen Dateien, Online-Protokollierung gesperrt, Bibliotheken auf Offline gestellt (HF_HUB_OFFLINE, TRANSFORMERS_OFFLINE, WANDB_MODE=offline …).<br>**Nutzen:** Verhindert versehentliche Downloads und Datenabfluss; alle Funktionen bleiben nutzbar.<br>**Wofür:** an (Standard). Aus nur für bewusste Downloads oder Online-Protokollierung. |
+| `runtime.network_guard` | Text | `'aus'` | Auswahl: aus \| lan \| lokal | Fortgeschritten | **Was:** Sperrt Netzwerkverbindungen auf Socket-Ebene – auch für Bibliotheken von Drittanbietern.<br>**Nutzen:** Garantiert, dass nichts nach außen geht, selbst wenn eine Bibliothek es versucht.<br>**Wofür:** Sensible Daten, Tests, abgeschottete Rechner. |
+| `runtime.cache_dir` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Ordner für Zwischenspeicher (Tokenisierung, Auto-Tuner, Messwerte). None = ~/.cache/ki_baukasten.<br>**Nutzen:** Alles Wiederverwendbare liegt an einem auffindbaren Ort.<br>**Wofür:** Portable Installation: Ordner neben dem Projekt. |
+| `runtime.models_dir` | Text | `'modelle'` |  | Fortgeschritten | **Was:** Lokaler Modellordner (Modellkatalog): Gewichte, Tokenizer, Konfigurationen.<br>**Nutzen:** Eine lokale Bibliothek ohne Konto und ohne Modell-Hub.<br>**Wofür:** Ein Ordner pro Rechner oder Projekt. |
+| `runtime.events_file` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** JSONL-Datei, in die alle Ereignisse des Ereignisbusses (Training, Suche, Ablauf) geschrieben werden.<br>**Nutzen:** Ein lückenloses, maschinenlesbares Protokoll dessen, was der Baukasten getan hat – ohne Logger-Einstellungen.<br>**Wofür:** Nachvollziehbarkeit, eigene Auswertungen. |
+| `runtime.trust_remote_code` | Ja/Nein | `False` |  | Experte | **Was:** Python-Code aus importierten Modellordnern ausführen lassen (Hugging Face 'trust_remote_code').<br>**Nutzen:** Standardmäßig wird nie fremder Code ausgeführt – nur Gewichte werden gelesen.<br>**Wofür:** Nur bei Modellen aus vertrauenswürdiger Quelle. |
+| `runtime.plugins` | Liste[Text] | `[]` |  | Fortgeschritten | **Was:** Erweiterungspakete (Entry Point 'ki_baukasten.plugins'), die vor dem Bauen geladen werden – nur diese.<br>**Nutzen:** Eigene Bausteine aus installierten Paketen nutzen; eine Freigabeliste statt automatischen Ladens.<br>**Wofür:** Firmen-/Forschungsbausteine als Paket; Übersicht: python -m ki_baukasten plugins.<br>**Tipp:** Python-Module ohne Entry Point lädt nur load_plugins(..., allow_modules=True) – nie eine Projektdatei. |
 | `auto_fit_dims` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Modellgrößen (Ein-/Ausgabe, Vokabular, Beobachtungen …) automatisch an Daten/Umgebung anpassen.<br>**Nutzen:** Vorlagen passen dadurch ohne Handarbeit zu jedem Datensatz.<br>**Wofür:** Aus, wenn exakte Werte erzwungen werden sollen. |
 | `output_dir` | Text | `'ausgaben'` |  | Fortgeschritten | **Was:** Basisordner für Ausgaben (Checkpoints, Protokolle, gespeicherte Projekte).<br>**Nutzen:** Ordnung.<br>**Wofür:** ausgaben. |
 
@@ -359,6 +417,10 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 - [Tensor-Funktionen (`function`)](#registry-function)
 - [Sequenz-Mixer (`sequence_mixer`)](#registry-sequence-mixer)
 - [Positionskodierungen (`positional`)](#registry-positional)
+- [Modul-Operationen (`module_op`)](#registry-module-op)
+- [Tensor-Operationen (`tensor_op`)](#registry-tensor-op)
+- [Tensor-Funktionen (Chirurgie) (`tensor_function`)](#registry-tensor-function)
+- [Kompressions-Schritte (`compress_step`)](#registry-compress-step)
 - [Modelle (`model`)](#registry-model)
 - [Callbacks (`callback`)](#registry-callback)
 - [Verlustfunktionen (`loss`)](#registry-loss)
@@ -370,10 +432,6 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 - [RL-Umgebungen (`environment`)](#registry-environment)
 - [Belohnungsterme (`reward`)](#registry-reward)
 - [RL-Algorithmen (`rl_algorithm`)](#registry-rl-algorithm)
-- [Modul-Operationen (`module_op`)](#registry-module-op)
-- [Tensor-Operationen (`tensor_op`)](#registry-tensor-op)
-- [Tensor-Funktionen (Chirurgie) (`tensor_function`)](#registry-tensor-function)
-- [Kompressions-Schritte (`compress_step`)](#registry-compress-step)
 - [Datensätze (`dataset`)](#registry-dataset)
 - [Vorlagen (Presets) (`preset`)](#registry-preset)
 
@@ -764,6 +822,20 @@ Fabrik-Signatur: `factory(args) – kein zusätzlicher Kontext`
 | `degree` | Ganzzahl | `3` | Bereich 1 … 9 | Basis | **Was:** Grad des Polynoms f(x) = Σ a_k · x^k.<br>**Nutzen:** Das Netz lernt die Form der Aktivierung selbst.<br>**Wofür:** Forschung zu lernbaren Aktivierungen.<br>**Tipp:** Hohe Grade sind numerisch instabil – Eingaben sollten normalisiert sein. |
 | `init` | Text | `'identity'` | Auswahl: identity \| relu_like | Basis | **Was:** Startform des Polynoms.<br>**Nutzen:** Guter Start erleichtert das Training.<br>**Wofür:** Selten zu ändern. |
 
+#### `activation:formel` (Aliase: `formula`) — Stufe Basis
+
+**Was:** Eigene Aktivierung als Formel (mit optional lernbaren Konstanten, auch je Neuron).
+
+**Nutzen:** Neue Nichtlinearitäten ohne eine Zeile Python – sicher ausgewertet (kein eval).
+
+**Wofür:** Forschung, Experimente, Nachbau von Aktivierungen aus Artikeln.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `expression` | Text | `'x * sigmoid(x)'` |  | Basis | **Was:** Formel der Aktivierung mit der Eingabe x (elementweise).<br>**Nutzen:** Jede denkbare Nichtlinearität ohne Programmieren – auch mit lernbaren Konstanten.<br>**Wofür:** x * sigmoid(a * x) (Swish-β), x * tanh(softplus(x)) (Mish), sin(x) (SIREN), x if x > 0 else 0.1 * x.<br>**Tipp:** Funktionen: abs(x), acos(x), amax(x), amin(x), asin(x), atan(x), atan2(a, b), ceil(x), clamp(a, b, c), cos(x), cosh(x), erf(x), exp(x), expm1(x), floor(x), gelu(x), hypot(a, b), log(x), log1p(x), logsigmoid(x), max(a, b), mean(x), min(a, b), pow(a, b), relu(x), round(x), sigmoid(x), sign(x), silu(x), sin(x), sinh(x), softplus(x), sqrt(x), std(x), sum(x), tan(x), tanh(x), where(a, b, c); Konstanten: pi, e, tau. |
+| `learnable` | Text | `''` |  | Basis | **Was:** Lernbare Konstanten mit Startwert, z. B. 'a=1.0, b=0.5' (leer = keine).<br>**Nutzen:** Das Netz passt die Form der Aktivierung selbst an (wie PReLU, Swish-β, Snake).<br>**Wofür:** a=1.0 für x * sigmoid(a * x). |
+| `per_neuron` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Anzahl Neuronen: dann hat jedes Neuron eigene lernbare Konstanten (None = gemeinsame Werte).<br>**Nutzen:** Steuerung bis zum einzelnen Neuron: jedes Neuron lernt seine eigene Aktivierungsform.<br>**Wofür:** Breite der Schicht (z. B. 64); wirkt auf die letzte Achse. |
+
 
 ### Registry `normalization`
 
@@ -783,7 +855,7 @@ Fabrik-Signatur: `factory(args, num_features, dims='feature'|1|2|3)`
 
 | Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
 |---|---|---|---|---|---|
-| `eps` | Kommazahl | `1e-05` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `eps` | Kommazahl | `1e-05` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `elementwise_affine` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala (γ) und Verschiebung (β) pro Feature.<br>**Nutzen:** Gibt dem Netz die Möglichkeit, die Normalisierung teilweise rückgängig zu machen.<br>**Wofür:** Fast immer an; aus für parameterfreie Normierung. |
 | `bias` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Verschiebung β verwenden.<br>**Nutzen:** Ohne Bias etwas weniger Parameter; manche LLMs verzichten darauf.<br>**Wofür:** Moderne Transformer (oft ohne Bias). |
 
@@ -797,7 +869,7 @@ Fabrik-Signatur: `factory(args, num_features, dims='feature'|1|2|3)`
 
 | Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
 |---|---|---|---|---|---|
-| `eps` | Kommazahl | `1e-06` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `eps` | Kommazahl | `1e-06` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `learnable` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala pro Feature.<br>**Nutzen:** Wie γ bei LayerNorm.<br>**Wofür:** Standard: an. |
 | `scale_offset` | Ja/Nein | `False` |  | Experte | **Was:** Skala als (1 + w) parametrisieren, w startet bei 0.<br>**Nutzen:** Weight-Decay zieht die Skala Richtung 1 statt Richtung 0.<br>**Wofür:** Gemma-Stil. |
 | `compute_in_fp32` | Ja/Nein | `True` |  | Experte | **Was:** Normalisierung intern in 32-Bit rechnen.<br>**Nutzen:** Verhindert Genauigkeitsverlust bei fp16/bf16-Training.<br>**Wofür:** Mixed-Precision-Training. |
@@ -814,7 +886,7 @@ Fabrik-Signatur: `factory(args, num_features, dims='feature'|1|2|3)`
 
 | Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
 |---|---|---|---|---|---|
-| `eps` | Kommazahl | `1e-05` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `eps` | Kommazahl | `1e-05` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `momentum` | Kommazahl (oder None) | `0.1` | Bereich 0.0 … 1.0 | Fortgeschritten | **Was:** Gewicht neuer Batches im laufenden Mittelwert/Varianz.<br>**Nutzen:** Klein = glattere, trägere Statistik; None = kumulativer Durchschnitt.<br>**Wofür:** Kleine/rauschige Batches → kleineres Momentum. |
 | `affine` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala/Verschiebung.<br>**Nutzen:** Wie γ/β.<br>**Wofür:** Standard: an. |
 | `track_running_stats` | Ja/Nein | `True` |  | Experte | **Was:** Laufende Statistik für die Inferenz mitführen.<br>**Nutzen:** Aus → auch bei Inferenz Batch-Statistik (Ergebnis hängt dann vom Batch ab!).<br>**Wofür:** Spezialfälle (z. B. Test-Time-Adaption). |
@@ -830,7 +902,7 @@ Fabrik-Signatur: `factory(args, num_features, dims='feature'|1|2|3)`
 | Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
 |---|---|---|---|---|---|
 | `num_groups` | Ganzzahl | `8` | ≥ 1 | Basis | **Was:** Anzahl Kanalgruppen.<br>**Nutzen:** 1 Gruppe = LayerNorm über Kanäle+Raum; Gruppen = Kanäle → InstanceNorm.<br>**Wofür:** CNNs mit kleinen Batches (Detektion, Segmentierung, Diffusions-U-Nets).<br>**Tipp:** Kanalanzahl muss durch num_groups teilbar sein – sonst wird automatisch der größte Teiler genommen. |
-| `eps` | Kommazahl | `1e-05` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `eps` | Kommazahl | `1e-05` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `affine` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala/Verschiebung.<br>**Nutzen:** Wie γ/β.<br>**Wofür:** Standard. |
 
 #### `normalization:instancenorm` (Aliase: `in`, `instance_norm`) — Stufe Fortgeschritten
@@ -843,7 +915,7 @@ Fabrik-Signatur: `factory(args, num_features, dims='feature'|1|2|3)`
 
 | Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
 |---|---|---|---|---|---|
-| `eps` | Kommazahl | `1e-05` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `eps` | Kommazahl | `1e-05` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `affine` | Ja/Nein | `False` |  | Basis | **Was:** Lernbare Skala/Verschiebung.<br>**Nutzen:** Wie γ/β.<br>**Wofür:** Stil-Transfer: oft an. |
 | `track_running_stats` | Ja/Nein | `False` |  | Experte | **Was:** Laufende Statistik mitführen.<br>**Nutzen:** Normalerweise aus bei InstanceNorm.<br>**Wofür:** Selten. |
 
@@ -857,7 +929,7 @@ Fabrik-Signatur: `factory(args, num_features, dims='feature'|1|2|3)`
 
 | Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
 |---|---|---|---|---|---|
-| `eps` | Kommazahl | `1e-05` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `eps` | Kommazahl | `1e-05` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 
 #### `normalization:l2norm` — Stufe Experimentell
 
@@ -869,7 +941,7 @@ Fabrik-Signatur: `factory(args, num_features, dims='feature'|1|2|3)`
 
 | Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
 |---|---|---|---|---|---|
-| `eps` | Kommazahl | `1e-05` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `eps` | Kommazahl | `1e-05` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 
 #### `normalization:dyt` (Aliase: `dynamic_tanh`) — Stufe Experimentell
 
@@ -1295,6 +1367,18 @@ Fabrik-Signatur: `factory(args, tensor, num_layers=None) – überschreibt tenso
 | `w0` | Kommazahl | `30.0` | ≥ 1e-06 | Basis | **Was:** Frequenzfaktor der Sinus-Aktivierung.<br>**Nutzen:** Muss zur Aktivierung passen.<br>**Wofür:** SIREN. |
 | `is_first` | Ja/Nein | `False` |  | Basis | **Was:** Erste Schicht eines SIREN-Netzes.<br>**Nutzen:** Erste Schicht nutzt eine andere Grenze (1/fan_in).<br>**Wofür:** SIREN. |
 
+#### `initializer:formel` (Aliase: `formula`) — Stufe Basis
+
+**Was:** Startwerte per Formel (Index, Fan-in/out, Zufall).
+
+**Nutzen:** Volle Kontrolle über jede Startbelegung.
+
+**Wofür:** Eigene Initialisierungen aus Artikeln, strukturierte Startwerte.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `expression` | Text | `'normal * sqrt(2 / fan_in)'` |  | Basis | **Was:** Formel für den Startwert jedes Elements: i (Zeile), j (Spalte), n (laufende Nummer), rows, cols, fan_in, fan_out, normal (Zufall N(0,1)), uniform (Zufall U(0,1)), num_layers.<br>**Nutzen:** Jede denkbare Startbelegung – bis zum einzelnen Gewicht festgelegt.<br>**Wofür:** normal * sqrt(2 / fan_in) (He), (uniform * 2 - 1) * sqrt(6 / (fan_in + fan_out)) (Xavier), 1 if i == j else 0 (Einheitsmatrix).<br>**Tipp:** Funktionen: abs(x), acos(x), amax(x), amin(x), asin(x), atan(x), atan2(a, b), ceil(x), clamp(a, b, c), cos(x), cosh(x), erf(x), exp(x), expm1(x), floor(x), gelu(x), hypot(a, b), log(x), log1p(x), logsigmoid(x), max(a, b), mean(x), min(a, b), pow(a, b), relu(x), round(x), sigmoid(x), sign(x), silu(x), sin(x), sinh(x), softplus(x), sqrt(x), std(x), sum(x), tan(x), tanh(x), where(a, b, c); Konstanten: pi, e, tau. |
+
 
 ### Registry `layer`
 
@@ -1474,7 +1558,7 @@ Fabrik-Signatur: `factory(args, in_shape) – in_shape ohne Batch-Dimension`
 | Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
 |---|---|---|---|---|---|
 | `norm` | Komponente aus Registry 'normalization' | `layernorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Basis | **Was:** Normalisierungsverfahren.<br>**Nutzen:** Siehe Registry 'normalization'.<br>**Wofür:** Überall. |
-| `norm.eps` | Kommazahl | `1e-05` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `norm.eps` | Kommazahl | `1e-05` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `norm.elementwise_affine` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala (γ) und Verschiebung (β) pro Feature.<br>**Nutzen:** Gibt dem Netz die Möglichkeit, die Normalisierung teilweise rückgängig zu machen.<br>**Wofür:** Fast immer an; aus für parameterfreie Normierung. |
 | `norm.bias` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Verschiebung β verwenden.<br>**Nutzen:** Ohne Bias etwas weniger Parameter; manche LLMs verzichten darauf.<br>**Wofür:** Moderne Transformer (oft ohne Bias). |
 | `layout` | Ganzzahl oder Text | `'feature'` | Auswahl: feature \| 1 \| 2 \| 3 | Basis | **Was:** Datenlayout.<br>**Nutzen:** Bestimmt, welche Achse normalisiert wird.<br>**Wofür:** Sequenzen: feature; CNN: 2. |
@@ -1586,10 +1670,11 @@ Fabrik-Signatur: `factory(args, in_shape) – in_shape ohne Batch-Dimension`
 | `attention.output_gate` | Ja/Nein | `False` |  | Experimentell | **Was:** Ausgabe jedes Kopfes mit sigmoid(W·x) gaten ('gated attention').<br>**Nutzen:** Reduziert 'Attention Sinks' und Aktivierungsausreißer, verbessert Stabilität.<br>**Wofür:** Neuere LLM-Forschung (Qwen3-Next). |
 | `attention.kv_compression_dim` | Ganzzahl (oder None) | `None` | ≥ 1 | Experte | **Was:** MLA-lite: Keys/Values entstehen aus einem gemeinsamen, komprimierten Latent-Vektor dieser Größe.<br>**Nutzen:** Der KV-Cache speichert nur noch den Latent-Vektor (r statt 2·H_kv·head_dim Werte pro Token) – oft 4–16× weniger Cache-Speicher; zusätzlich weniger Parameter.<br>**Wofür:** Lange Kontexte, Generierung mit großen Batches (DeepSeek-V2/V3 Multi-Head Latent Attention).<br>**Tipp:** Vereinfachte Variante: RoPE wird auf die rekonstruierten Keys angewandt (keine entkoppelten RoPE-Köpfe). |
 | `attention.kv_latent_norm` | Komponente aus Registry 'normalization' | `rmsnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Experte | **Was:** Normalisierung des MLA-Latent-Vektors (nur mit kv_compression_dim).<br>**Nutzen:** Stabilisiert die Rekonstruktion von Keys/Values.<br>**Wofür:** DeepSeek: RMSNorm. |
-| `attention.kv_latent_norm.eps` | Kommazahl | `1e-06` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `attention.kv_latent_norm.eps` | Kommazahl | `1e-06` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `attention.kv_latent_norm.learnable` | Ja/Nein | `True` |  | Experte | **Was:** Lernbare Skala pro Feature.<br>**Nutzen:** Wie γ bei LayerNorm.<br>**Wofür:** Standard: an. |
 | `attention.kv_latent_norm.scale_offset` | Ja/Nein | `False` |  | Experte | **Was:** Skala als (1 + w) parametrisieren, w startet bei 0.<br>**Nutzen:** Weight-Decay zieht die Skala Richtung 1 statt Richtung 0.<br>**Wofür:** Gemma-Stil. |
 | `attention.kv_latent_norm.compute_in_fp32` | Ja/Nein | `True` |  | Experte | **Was:** Normalisierung intern in 32-Bit rechnen.<br>**Nutzen:** Verhindert Genauigkeitsverlust bei fp16/bf16-Training.<br>**Wofür:** Mixed-Precision-Training. |
+| `attention.kv_cache_expanded` | Ja/Nein | `False` |  | Experte | **Was:** MLA-lite: statt des Latents die fertig rekonstruierten (und gedrehten) Keys/Values cachen.<br>**Nutzen:** Der Latent-Cache muss in jedem Dekodier-Schritt alle bisherigen Positionen neu aufwärts projizieren und drehen – der Aufwand wächst mit der Länge. Der erweiterte Cache rechnet nur die neue Position (gleiche Ausgabe), braucht aber wieder den normalen KV-Speicher.<br>**Wofür:** Schnelles Dekodieren wichtiger als Cache-Größe. |
 | `causal` | Ja/Nein | `False` |  | Basis | **Was:** Kausale Maske.<br>**Nutzen:** Nur Vergangenheit sichtbar.<br>**Wofür:** Generierung. |
 
 #### `layer:squeeze_excitation` (Aliase: `se`) — Stufe Fortgeschritten
@@ -1745,7 +1830,7 @@ Fabrik-Signatur: `factory(args, in_shape) – in_shape ohne Batch-Dimension`
 
 | Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
 |---|---|---|---|---|---|
-| `mixer` | Komponente aus Registry 'sequence_mixer' | `attention` | Auswahl: attention \| ssm \| rnn \| conv \| fourier \| none | Basis | **Was:** Mixer: tauscht Information zwischen Positionen aus (Attention, SSM, RNN, Faltung ...).<br>**Nutzen:** Bestimmt Kosten und Reichweite; pro Schicht wählbar → Hybride.<br>**Wofür:** Standard: attention. Lange Sequenzen: ssm. Hybride über layer_overrides.<br>**Tipp:** Bei 'attention' liegen die Attention-Einstellungen direkt unter mixer.* (z. B. mixer.num_heads). |
+| `mixer` | Komponente aus Registry 'sequence_mixer' | `attention` | Auswahl: attention \| ssm \| rnn \| conv \| fourier \| none \| diff_attention \| retention \| hyena | Basis | **Was:** Mixer: tauscht Information zwischen Positionen aus (Attention, SSM, RNN, Faltung ...).<br>**Nutzen:** Bestimmt Kosten und Reichweite; pro Schicht wählbar → Hybride.<br>**Wofür:** Standard: attention. Lange Sequenzen: ssm. Hybride über layer_overrides.<br>**Tipp:** Bei 'attention' liegen die Attention-Einstellungen direkt unter mixer.* (z. B. mixer.num_heads). |
 | `mixer.num_heads` | Ganzzahl | `8` | ≥ 1 | Basis | **Was:** Anzahl paralleler Attention-Köpfe.<br>**Nutzen:** Jeder Kopf kann andere Beziehungen lernen (Syntax, Nähe, Bezüge ...).<br>**Wofür:** Alle Attention-Modelle.<br>**Tipp:** Faustregel: head_dim (= d_model / num_heads) zwischen 32 und 128. |
 | `mixer.num_kv_heads` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Anzahl Key/Value-Köpfe (Grouped-Query-Attention). None = num_heads.<br>**Nutzen:** Weniger KV-Köpfe sparen Parameter und vor allem KV-Cache-Speicher bei der Generierung.<br>**Wofür:** Große Sprachmodelle (LLaMA-2-70B: 8 KV-Köpfe bei 64 Köpfen). 1 = Multi-Query-Attention.<br>**Tipp:** num_heads muss durch num_kv_heads teilbar sein. |
 | `mixer.head_dim` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Dimension pro Kopf. None = d_model / num_heads.<br>**Nutzen:** Entkoppelt Kopfgröße von Modellbreite (z. B. mehr Köpfe ohne Breitenänderung).<br>**Wofür:** Feintuning der Kapazität. |
@@ -1766,10 +1851,11 @@ Fabrik-Signatur: `factory(args, in_shape) – in_shape ohne Batch-Dimension`
 | `mixer.output_gate` | Ja/Nein | `False` |  | Experimentell | **Was:** Ausgabe jedes Kopfes mit sigmoid(W·x) gaten ('gated attention').<br>**Nutzen:** Reduziert 'Attention Sinks' und Aktivierungsausreißer, verbessert Stabilität.<br>**Wofür:** Neuere LLM-Forschung (Qwen3-Next). |
 | `mixer.kv_compression_dim` | Ganzzahl (oder None) | `None` | ≥ 1 | Experte | **Was:** MLA-lite: Keys/Values entstehen aus einem gemeinsamen, komprimierten Latent-Vektor dieser Größe.<br>**Nutzen:** Der KV-Cache speichert nur noch den Latent-Vektor (r statt 2·H_kv·head_dim Werte pro Token) – oft 4–16× weniger Cache-Speicher; zusätzlich weniger Parameter.<br>**Wofür:** Lange Kontexte, Generierung mit großen Batches (DeepSeek-V2/V3 Multi-Head Latent Attention).<br>**Tipp:** Vereinfachte Variante: RoPE wird auf die rekonstruierten Keys angewandt (keine entkoppelten RoPE-Köpfe). |
 | `mixer.kv_latent_norm` | Komponente aus Registry 'normalization' | `rmsnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Experte | **Was:** Normalisierung des MLA-Latent-Vektors (nur mit kv_compression_dim).<br>**Nutzen:** Stabilisiert die Rekonstruktion von Keys/Values.<br>**Wofür:** DeepSeek: RMSNorm. |
-| `mixer.kv_latent_norm.eps` | Kommazahl | `1e-06` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `mixer.kv_latent_norm.eps` | Kommazahl | `1e-06` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `mixer.kv_latent_norm.learnable` | Ja/Nein | `True` |  | Experte | **Was:** Lernbare Skala pro Feature.<br>**Nutzen:** Wie γ bei LayerNorm.<br>**Wofür:** Standard: an. |
 | `mixer.kv_latent_norm.scale_offset` | Ja/Nein | `False` |  | Experte | **Was:** Skala als (1 + w) parametrisieren, w startet bei 0.<br>**Nutzen:** Weight-Decay zieht die Skala Richtung 1 statt Richtung 0.<br>**Wofür:** Gemma-Stil. |
 | `mixer.kv_latent_norm.compute_in_fp32` | Ja/Nein | `True` |  | Experte | **Was:** Normalisierung intern in 32-Bit rechnen.<br>**Nutzen:** Verhindert Genauigkeitsverlust bei fp16/bf16-Training.<br>**Wofür:** Mixed-Precision-Training. |
+| `mixer.kv_cache_expanded` | Ja/Nein | `False` |  | Experte | **Was:** MLA-lite: statt des Latents die fertig rekonstruierten (und gedrehten) Keys/Values cachen.<br>**Nutzen:** Der Latent-Cache muss in jedem Dekodier-Schritt alle bisherigen Positionen neu aufwärts projizieren und drehen – der Aufwand wächst mit der Länge. Der erweiterte Cache rechnet nur die neue Position (gleiche Ausgabe), braucht aber wieder den normalen KV-Speicher.<br>**Wofür:** Schnelles Dekodieren wichtiger als Cache-Größe. |
 | `cross_attention` | Unter-Konfiguration Attention | ⟶ AttentionConfig |  | Fortgeschritten | **Was:** Cross-Attention der Decoder-Blöcke (nur encoder_decoder).<br>**Nutzen:** Lässt den Decoder auf die Encoder-Ausgabe schauen.<br>**Wofür:** Übersetzung, Zusammenfassung, Seq2Seq. |
 | `cross_attention.num_heads` | Ganzzahl | `8` | ≥ 1 | Fortgeschritten | **Was:** Anzahl paralleler Attention-Köpfe.<br>**Nutzen:** Jeder Kopf kann andere Beziehungen lernen (Syntax, Nähe, Bezüge ...).<br>**Wofür:** Alle Attention-Modelle.<br>**Tipp:** Faustregel: head_dim (= d_model / num_heads) zwischen 32 und 128. |
 | `cross_attention.num_kv_heads` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Anzahl Key/Value-Köpfe (Grouped-Query-Attention). None = num_heads.<br>**Nutzen:** Weniger KV-Köpfe sparen Parameter und vor allem KV-Cache-Speicher bei der Generierung.<br>**Wofür:** Große Sprachmodelle (LLaMA-2-70B: 8 KV-Köpfe bei 64 Köpfen). 1 = Multi-Query-Attention.<br>**Tipp:** num_heads muss durch num_kv_heads teilbar sein. |
@@ -1791,10 +1877,11 @@ Fabrik-Signatur: `factory(args, in_shape) – in_shape ohne Batch-Dimension`
 | `cross_attention.output_gate` | Ja/Nein | `False` |  | Experimentell | **Was:** Ausgabe jedes Kopfes mit sigmoid(W·x) gaten ('gated attention').<br>**Nutzen:** Reduziert 'Attention Sinks' und Aktivierungsausreißer, verbessert Stabilität.<br>**Wofür:** Neuere LLM-Forschung (Qwen3-Next). |
 | `cross_attention.kv_compression_dim` | Ganzzahl (oder None) | `None` | ≥ 1 | Experte | **Was:** MLA-lite: Keys/Values entstehen aus einem gemeinsamen, komprimierten Latent-Vektor dieser Größe.<br>**Nutzen:** Der KV-Cache speichert nur noch den Latent-Vektor (r statt 2·H_kv·head_dim Werte pro Token) – oft 4–16× weniger Cache-Speicher; zusätzlich weniger Parameter.<br>**Wofür:** Lange Kontexte, Generierung mit großen Batches (DeepSeek-V2/V3 Multi-Head Latent Attention).<br>**Tipp:** Vereinfachte Variante: RoPE wird auf die rekonstruierten Keys angewandt (keine entkoppelten RoPE-Köpfe). |
 | `cross_attention.kv_latent_norm` | Komponente aus Registry 'normalization' | `rmsnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Experte | **Was:** Normalisierung des MLA-Latent-Vektors (nur mit kv_compression_dim).<br>**Nutzen:** Stabilisiert die Rekonstruktion von Keys/Values.<br>**Wofür:** DeepSeek: RMSNorm. |
-| `cross_attention.kv_latent_norm.eps` | Kommazahl | `1e-06` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `cross_attention.kv_latent_norm.eps` | Kommazahl | `1e-06` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `cross_attention.kv_latent_norm.learnable` | Ja/Nein | `True` |  | Experte | **Was:** Lernbare Skala pro Feature.<br>**Nutzen:** Wie γ bei LayerNorm.<br>**Wofür:** Standard: an. |
 | `cross_attention.kv_latent_norm.scale_offset` | Ja/Nein | `False` |  | Experte | **Was:** Skala als (1 + w) parametrisieren, w startet bei 0.<br>**Nutzen:** Weight-Decay zieht die Skala Richtung 1 statt Richtung 0.<br>**Wofür:** Gemma-Stil. |
 | `cross_attention.kv_latent_norm.compute_in_fp32` | Ja/Nein | `True` |  | Experte | **Was:** Normalisierung intern in 32-Bit rechnen.<br>**Nutzen:** Verhindert Genauigkeitsverlust bei fp16/bf16-Training.<br>**Wofür:** Mixed-Precision-Training. |
+| `cross_attention.kv_cache_expanded` | Ja/Nein | `False` |  | Experte | **Was:** MLA-lite: statt des Latents die fertig rekonstruierten (und gedrehten) Keys/Values cachen.<br>**Nutzen:** Der Latent-Cache muss in jedem Dekodier-Schritt alle bisherigen Positionen neu aufwärts projizieren und drehen – der Aufwand wächst mit der Länge. Der erweiterte Cache rechnet nur die neue Position (gleiche Ausgabe), braucht aber wieder den normalen KV-Speicher.<br>**Wofür:** Schnelles Dekodieren wichtiger als Cache-Größe. |
 | `ffn` | Komponente aus Registry 'feedforward' | `glu` | Auswahl: mlp \| glu \| moe \| kan \| none | Basis | **Was:** Feed-Forward-Teil (mlp, glu/SwiGLU, moe, none).<br>**Nutzen:** Positionsweise Verarbeitung – hier steckt die meiste Kapazität.<br>**Wofür:** glu (SwiGLU) ist moderner Standard; moe für sehr große Kapazität. |
 | `ffn.hidden_mult` | Kommazahl | `2.6666666666666665` | ≥ 0.01 | Basis | **Was:** Breite relativ zu d_model (GLU hat 3 Matrizen → Standard 8/3 hält die Parameter wie MLP mit 4).<br>**Nutzen:** Mehr Breite = mehr Kapazität.<br>**Wofür:** LLaMA: 8/3 (aufgerundet auf multiple_of). |
 | `ffn.hidden_dim` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Exakte Breite der versteckten Schicht (überschreibt hidden_mult).<br>**Nutzen:** Für exakte Nachbauten bekannter Architekturen.<br>**Wofür:** Gewichte-Import, exakte Parameterzahlen. |
@@ -1803,7 +1890,7 @@ Fabrik-Signatur: `factory(args, in_shape) – in_shape ohne Batch-Dimension`
 | `ffn.bias` | Ja/Nein | `False` |  | Fortgeschritten | **Was:** Bias in den linearen Schichten.<br>**Nutzen:** Moderne LLMs verzichten darauf.<br>**Wofür:** Kompatibilität. |
 | `ffn.dropout` | Kommazahl | `0.0` | Bereich 0.0 … 1.0 | Basis | **Was:** Dropout nach der Aktivierung (innerhalb des FFN).<br>**Nutzen:** Regularisiert die versteckte Schicht.<br>**Wofür:** Kleine Datensätze. |
 | `norm` | Komponente aus Registry 'normalization' | `rmsnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Basis | **Was:** Normalisierung in den Residual-Zweigen.<br>**Nutzen:** Stabilisiert das Training.<br>**Wofür:** rmsnorm (modern), layernorm (klassisch). |
-| `norm.eps` | Kommazahl | `1e-06` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `norm.eps` | Kommazahl | `1e-06` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `norm.learnable` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala pro Feature.<br>**Nutzen:** Wie γ bei LayerNorm.<br>**Wofür:** Standard: an. |
 | `norm.scale_offset` | Ja/Nein | `False` |  | Experte | **Was:** Skala als (1 + w) parametrisieren, w startet bei 0.<br>**Nutzen:** Weight-Decay zieht die Skala Richtung 1 statt Richtung 0.<br>**Wofür:** Gemma-Stil. |
 | `norm.compute_in_fp32` | Ja/Nein | `True` |  | Experte | **Was:** Normalisierung intern in 32-Bit rechnen.<br>**Nutzen:** Verhindert Genauigkeitsverlust bei fp16/bf16-Training.<br>**Wofür:** Mixed-Precision-Training. |
@@ -1909,6 +1996,18 @@ Fabrik-Signatur: `factory(args, in_shapes) – Liste von Formen ohne Batch-Dimen
 **Nutzen:** Für Ablationen (Zweig abschalten ohne Umbau).
 
 **Wofür:** Experimente.
+
+#### `merge:formel` (Aliase: `formula`) — Stufe Basis
+
+**Was:** Eingänge per Formel zusammenführen (a, b, c, d).
+
+**Nutzen:** Gating, gewichtete Summen, eigene Verknüpfungen ohne Code.
+
+**Wofür:** Freies Netz, Forschung.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `expression` | Text | `'a + b'` |  | Basis | **Was:** Formel über die Eingänge a, b, c, d (in der Reihenfolge der Verbindungen; gleiche Formen).<br>**Nutzen:** Eigene Verknüpfungen von Zweigen, z. B. Gating oder gewichtete Summen.<br>**Wofür:** a * sigmoid(b) (Gating), 0.7 * a + 0.3 * b, max(a, b).<br>**Tipp:** Funktionen: abs(x), acos(x), amax(x), amin(x), asin(x), atan(x), atan2(a, b), ceil(x), clamp(a, b, c), cos(x), cosh(x), erf(x), exp(x), expm1(x), floor(x), gelu(x), hypot(a, b), log(x), log1p(x), logsigmoid(x), max(a, b), mean(x), min(a, b), pow(a, b), relu(x), round(x), sigmoid(x), sign(x), silu(x), sin(x), sinh(x), softplus(x), sqrt(x), std(x), sum(x), tan(x), tanh(x), where(a, b, c); Konstanten: pi, e, tau. |
 
 
 ### Registry `function`
@@ -2109,6 +2208,18 @@ Fabrik-Signatur: `factory(args) -> callable(x)`
 
 **Wofür:** Binäre Netze, Hashing.
 
+#### `function:formel` (Aliase: `formula`) — Stufe Basis
+
+**Was:** Eigene elementweise Funktion als Formel.
+
+**Nutzen:** Neue Rechenschritte im freien Netz ohne Programmieren.
+
+**Wofür:** Skalierungen, Transformationen.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `expression` | Text | `'x'` |  | Basis | **Was:** Formel mit der Eingabe x (elementweise).<br>**Nutzen:** Beliebige Umrechnung im freien Netz.<br>**Wofür:** x / (1 + abs(x)), log1p(abs(x)) * sign(x).<br>**Tipp:** Funktionen: abs(x), acos(x), amax(x), amin(x), asin(x), atan(x), atan2(a, b), ceil(x), clamp(a, b, c), cos(x), cosh(x), erf(x), exp(x), expm1(x), floor(x), gelu(x), hypot(a, b), log(x), log1p(x), logsigmoid(x), max(a, b), mean(x), min(a, b), pow(a, b), relu(x), round(x), sigmoid(x), sign(x), silu(x), sin(x), sinh(x), softplus(x), sqrt(x), std(x), sum(x), tan(x), tanh(x), where(a, b, c); Konstanten: pi, e, tau. |
+
 
 ### Registry `sequence_mixer`
 
@@ -2148,10 +2259,11 @@ Fabrik-Signatur: `factory(args, d_model) -> forward(x, key_padding_mask, positio
 | `output_gate` | Ja/Nein | `False` |  | Experimentell | **Was:** Ausgabe jedes Kopfes mit sigmoid(W·x) gaten ('gated attention').<br>**Nutzen:** Reduziert 'Attention Sinks' und Aktivierungsausreißer, verbessert Stabilität.<br>**Wofür:** Neuere LLM-Forschung (Qwen3-Next). |
 | `kv_compression_dim` | Ganzzahl (oder None) | `None` | ≥ 1 | Experte | **Was:** MLA-lite: Keys/Values entstehen aus einem gemeinsamen, komprimierten Latent-Vektor dieser Größe.<br>**Nutzen:** Der KV-Cache speichert nur noch den Latent-Vektor (r statt 2·H_kv·head_dim Werte pro Token) – oft 4–16× weniger Cache-Speicher; zusätzlich weniger Parameter.<br>**Wofür:** Lange Kontexte, Generierung mit großen Batches (DeepSeek-V2/V3 Multi-Head Latent Attention).<br>**Tipp:** Vereinfachte Variante: RoPE wird auf die rekonstruierten Keys angewandt (keine entkoppelten RoPE-Köpfe). |
 | `kv_latent_norm` | Komponente aus Registry 'normalization' | `rmsnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Experte | **Was:** Normalisierung des MLA-Latent-Vektors (nur mit kv_compression_dim).<br>**Nutzen:** Stabilisiert die Rekonstruktion von Keys/Values.<br>**Wofür:** DeepSeek: RMSNorm. |
-| `kv_latent_norm.eps` | Kommazahl | `1e-06` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `kv_latent_norm.eps` | Kommazahl | `1e-06` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `kv_latent_norm.learnable` | Ja/Nein | `True` |  | Experte | **Was:** Lernbare Skala pro Feature.<br>**Nutzen:** Wie γ bei LayerNorm.<br>**Wofür:** Standard: an. |
 | `kv_latent_norm.scale_offset` | Ja/Nein | `False` |  | Experte | **Was:** Skala als (1 + w) parametrisieren, w startet bei 0.<br>**Nutzen:** Weight-Decay zieht die Skala Richtung 1 statt Richtung 0.<br>**Wofür:** Gemma-Stil. |
 | `kv_latent_norm.compute_in_fp32` | Ja/Nein | `True` |  | Experte | **Was:** Normalisierung intern in 32-Bit rechnen.<br>**Nutzen:** Verhindert Genauigkeitsverlust bei fp16/bf16-Training.<br>**Wofür:** Mixed-Precision-Training. |
+| `kv_cache_expanded` | Ja/Nein | `False` |  | Experte | **Was:** MLA-lite: statt des Latents die fertig rekonstruierten (und gedrehten) Keys/Values cachen.<br>**Nutzen:** Der Latent-Cache muss in jedem Dekodier-Schritt alle bisherigen Positionen neu aufwärts projizieren und drehen – der Aufwand wächst mit der Länge. Der erweiterte Cache rechnet nur die neue Position (gleiche Ausgabe), braucht aber wieder den normalen KV-Speicher.<br>**Wofür:** Schnelles Dekodieren wichtiger als Cache-Größe. |
 
 #### `sequence_mixer:ssm` (Aliase: `mamba`) — Stufe Fortgeschritten
 
@@ -2218,6 +2330,61 @@ Fabrik-Signatur: `factory(args, d_model) -> forward(x, key_padding_mask, positio
 **Nutzen:** Ablationen; reine positionsweise Netze.
 
 **Wofür:** Forschung.
+
+#### `sequence_mixer:diff_attention` (Aliase: `differential_attention`, `diff`) — Stufe Fortgeschritten
+
+**Was:** Differential Attention: Differenz zweier Softmax-Attention-Karten.
+
+**Nutzen:** Weniger Aufmerksamkeit auf Irrelevantes, robuster bei langem Kontext; KV-Cache wie gewöhnliche Attention.
+
+**Wofür:** Sprachmodelle, Retrieval, lange Kontexte.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `num_heads` | Ganzzahl | `4` | ≥ 1 | Basis | **Was:** Anzahl Köpfe.<br>**Nutzen:** Je Kopf werden zwei Attention-Karten berechnet.<br>**Wofür:** 4–16. |
+| `num_kv_heads` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Anzahl Key/Value-Köpfe (None = wie num_heads).<br>**Nutzen:** Weniger = kleiner KV-Cache (Grouped-Query).<br>**Wofür:** num_heads/2. |
+| `head_dim` | Ganzzahl (oder None) | `None` | ≥ 2 | Experte | **Was:** Breite der Query/Key-Köpfe (None = d_model / (2·num_heads)). Die Value-Köpfe sind doppelt so breit.<br>**Nutzen:** Hält die Parameterzahl auf dem Niveau einer gewöhnlichen Attention.<br>**Wofür:** Automatisch. |
+| `lambda_init` | Kommazahl | `0.8` | Bereich 0.0 … 1.0 | Basis | **Was:** Startwert von λ (Gewicht der abzuziehenden Karte). Das Original wächst mit der Schichttiefe von 0.2 auf 0.8.<br>**Nutzen:** Kleiner Start = zunächst fast gewöhnliche Attention.<br>**Wofür:** 0.8 (tiefe Schichten), 0.2–0.5 (erste Schichten). |
+| `dropout` | Kommazahl | `0.0` | Bereich 0.0 … 1.0 | Basis | **Was:** Dropout auf die Attention-Gewichte.<br>**Nutzen:** Regularisierung.<br>**Wofür:** 0. |
+| `window_size` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Gleitendes Fenster (nur die letzten n Positionen).<br>**Nutzen:** Lokale Attention.<br>**Wofür:** Sehr lange Sequenzen. |
+| `qkv_bias` | Ja/Nein | `False` |  | Experte | **Was:** Bias in den Projektionen.<br>**Nutzen:** Verschiebung.<br>**Wofür:** aus. |
+
+#### `sequence_mixer:retention` (Aliase: `retnet`) — Stufe Fortgeschritten
+
+**Was:** Retention (RetNet): exponentiell abklingendes Gedächtnis je Kopf.
+
+**Nutzen:** Parallel trainierbar, bei der Generierung nur ein fester Zustand statt wachsendem KV-Cache.
+
+**Wofür:** Lange Generierungen auf knappem Speicher.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `num_heads` | Ganzzahl | `4` | ≥ 1 | Basis | **Was:** Anzahl Köpfe (jeder mit eigener Vergessensrate).<br>**Nutzen:** Verschiedene Zeitskalen.<br>**Wofür:** 4–16. |
+| `key_dim_ratio` | Kommazahl | `1.0` | ≥ 0.1 | Fortgeschritten | **Was:** Breite von Query/Key relativ zu d_model (Value ist d_model·value_dim_ratio).<br>**Nutzen:** Kleiner = kleinerer Zustand.<br>**Wofür:** 1.0 (RetNet: 0.5). |
+| `value_dim_ratio` | Kommazahl | `1.0` | ≥ 0.1 | Fortgeschritten | **Was:** Breite der Values relativ zu d_model.<br>**Nutzen:** Kapazität des Zustands.<br>**Wofür:** 1.0 (RetNet: 2.0). |
+| `gamma_start` | Kommazahl | `5.0` |  | Experte | **Was:** Vergessensrate des langsamsten Kopfes: γ = 1 − 2^(−gamma_start − Kopfindex).<br>**Nutzen:** Größer = längeres Gedächtnis des ersten Kopfes.<br>**Wofür:** 5 (RetNet). |
+| `gamma_step` | Kommazahl | `1.0` | ≥ 0.0 | Experte | **Was:** Abstand der Exponenten zwischen den Köpfen.<br>**Nutzen:** Verteilung der Zeitskalen.<br>**Wofür:** 1. |
+| `chunk_size` | Ganzzahl | `64` | ≥ 1 | Fortgeschritten | **Was:** Länge der parallel gerechneten Blöcke (Training/Prefill); dazwischen läuft der Zustand weiter.<br>**Nutzen:** Größer = schneller auf GPU, mehr Speicher (Chunk²); Ergebnis ist identisch.<br>**Wofür:** 64–256. |
+| `gate` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Swish-Gate auf die Ausgabe (wie im Original).<br>**Nutzen:** Zusätzliche Ausdrucksstärke.<br>**Wofür:** an. |
+| `bidirectional` | Ja/Nein | `False` |  | Fortgeschritten | **Was:** Auch rückwärts lesen, wenn nicht kausal (Encoder).<br>**Nutzen:** Kontext von beiden Seiten.<br>**Wofür:** Klassifikation, Tagging. |
+
+#### `sequence_mixer:hyena` — Stufe Experimentell
+
+**Was:** Hyena: lange Faltung mit implizit erzeugten Filtern (FFT).
+
+**Nutzen:** Subquadratisch, keine T×T-Matrix – lange Sequenzen billiger.
+
+**Wofür:** Sehr lange Sequenzen, Forschung. Kein Generierungs-Cache (rechnet neu).
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `order` | Ganzzahl | `2` | Bereich 2 … 4 | Basis | **Was:** Anzahl der multiplikativen Faltungsstufen.<br>**Nutzen:** Mehr Stufen = ausdrucksstärker, teurer.<br>**Wofür:** 2. |
+| `filter_hidden` | Ganzzahl | `64` | ≥ 4 | Fortgeschritten | **Was:** Breite des kleinen Netzes, das die Filter erzeugt.<br>**Nutzen:** Kapazität der Filterform.<br>**Wofür:** 64. |
+| `pos_dim` | Ganzzahl | `17` | ≥ 3 | Experte | **Was:** Dimension der Positions-Einbettung der Filter (ungerade).<br>**Nutzen:** Feinheit der Filterform.<br>**Wofür:** 17. |
+| `decay_fast` | Kommazahl | `0.3` | ≥ 0.0 | Experte | **Was:** Schnellster Abklang des Filterfensters.<br>**Nutzen:** Kurze Filter für lokale Muster.<br>**Wofür:** 0.3. |
+| `decay_slow` | Kommazahl | `0.015` | ≥ 0.0 | Experte | **Was:** Langsamster Abklang des Filterfensters.<br>**Nutzen:** Lange Filter für Fernwirkung.<br>**Wofür:** 0.015. |
+| `short_kernel` | Ganzzahl | `3` | ≥ 1 | Fortgeschritten | **Was:** Kernel der kurzen Vorab-Faltung.<br>**Nutzen:** Lokale Mischung vor der langen Faltung.<br>**Wofür:** 3. |
+| `dropout` | Kommazahl | `0.0` | Bereich 0.0 … 1.0 | Basis | **Was:** Dropout auf das Ergebnis.<br>**Nutzen:** Regularisierung.<br>**Wofür:** 0. |
 
 
 ### Registry `positional`
@@ -2334,6 +2501,892 @@ Fabrik-Signatur: `factory(args, d_model, head_dim, num_heads, max_seq_len)`
 | `parts.1.interleaved` | Ja/Nein | `False` |  | Experte | **Was:** Paare benachbarter Dimensionen rotieren (GPT-J) statt Hälften (GPT-NeoX/LLaMA).<br>**Nutzen:** Nur für Kompatibilität mit fremden Gewichten relevant.<br>**Wofür:** Gewichte-Import. |
 
 
+### Registry `module_op`
+
+<a id="registry-module-op"></a>
+
+**Modul-Operationen** – Eingriffe in ganze Schichten/Module (ersetzen, umbauen, einfrieren, Datenfluss verändern …). Jede Schicht jeder Art einzeln anpassen – auch nach dem Bau, ohne Code.
+
+Fabrik-Signatur: `factory(args) -> callable(model, name, module, ctx)`
+
+#### `module_op:freeze` — Stufe Basis
+
+**Was:** Alle Parameter des Moduls einfrieren.
+
+**Nutzen:** Schützt Wissen, spart Gradienten.
+
+**Wofür:** Transfer-Learning.
+
+#### `module_op:unfreeze` — Stufe Basis
+
+**Was:** Alle Parameter des Moduls auftauen.
+
+**Nutzen:** Hebt freeze auf.
+
+**Wofür:** 'Alles einfrieren außer …'.
+
+#### `module_op:replace_activation` — Stufe Basis
+
+**Was:** Aktivierungsmodul ersetzen.
+
+**Nutzen:** Andere Nichtlinearität in einzelnen Schichten.
+
+**Wofür:** Ablationen, Experimente.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `activation` | Komponente aus Registry 'activation' | `gelu` | Auswahl: relu \| leaky_relu \| prelu \| rrelu \| elu \| celu \| selu \| gelu \| quick_gelu \| silu \| swish \| mish \| tanh \| sigmoid \| … | Basis | **Was:** Neue Aktivierung.<br>**Nutzen:** Austausch der Nichtlinearität einzelner Schichten.<br>**Wofür:** silu, gelu, relu … |
+| `activation.approximate` | Text | `'none'` | Auswahl: none \| tanh | Fortgeschritten | **Was:** Berechnungsart der GELU.<br>**Nutzen:** Die tanh-Näherung ist auf mancher Hardware schneller, numerisch minimal anders.<br>**Wofür:** Kompatibilität mit vortrainierten Gewichten (GPT-2 nutzt tanh). |
+
+#### `module_op:replace_norm` — Stufe Basis
+
+**Was:** Normalisierungsmodul ersetzen.
+
+**Nutzen:** Andere Norm in einzelnen Schichten.
+
+**Wofür:** LayerNorm → RMSNorm.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `norm` | Komponente aus Registry 'normalization' | `rmsnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Basis | **Was:** Neue Normalisierung.<br>**Nutzen:** Austausch einzelner Normschichten.<br>**Wofür:** rmsnorm, layernorm … |
+| `norm.eps` | Kommazahl | `1e-06` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `norm.learnable` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala pro Feature.<br>**Nutzen:** Wie γ bei LayerNorm.<br>**Wofür:** Standard: an. |
+| `norm.scale_offset` | Ja/Nein | `False` |  | Experte | **Was:** Skala als (1 + w) parametrisieren, w startet bei 0.<br>**Nutzen:** Weight-Decay zieht die Skala Richtung 1 statt Richtung 0.<br>**Wofür:** Gemma-Stil. |
+| `norm.compute_in_fp32` | Ja/Nein | `True` |  | Experte | **Was:** Normalisierung intern in 32-Bit rechnen.<br>**Nutzen:** Verhindert Genauigkeitsverlust bei fp16/bf16-Training.<br>**Wofür:** Mixed-Precision-Training. |
+| `num_features` | Ganzzahl (oder None) | `None` | ≥ 1 | Experte | **Was:** Merkmalsbreite (None = vom alten Modul übernehmen).<br>**Nutzen:** Nur nötig, wenn nicht erkennbar.<br>**Wofür:** None. |
+
+#### `module_op:identity` (Aliase: `entfernen`) — Stufe Basis
+
+**Was:** Modul durch Identität ersetzen (entfernen).
+
+**Nutzen:** Ablationen: Was passiert ohne diese Schicht?
+
+**Wofür:** Form muss erhalten bleiben (z. B. Dropout, Norm, Aktivierung, ganzer Residual-Block).
+
+#### `module_op:set_attr` — Stufe Basis
+
+**Was:** Beliebiges Attribut setzen.
+
+**Nutzen:** Feinste Eingriffe in gebaute Module.
+
+**Wofür:** Dropout.p, eps, scale …
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `attribute` | Text | `'p'` |  | Basis | **Was:** Attributname (auch Punkt-Pfad, z. B. 'attn.scale').<br>**Nutzen:** Verändert Eigenschaften gebauter Module, die im Forward gelesen werden.<br>**Wofür:** Dropout 'p', Norm 'eps', Attention 'scale', LeakyReLU 'negative_slope'. |
+| `value` | Ganzzahl oder Kommazahl oder Ja/Nein oder Text (oder None) | `0.0` |  | Basis | **Was:** Neuer Wert.<br>**Nutzen:** Wird unverändert gesetzt.<br>**Wofür:** Je nach Attribut. |
+| `must_exist` | Ja/Nein | `True` |  | Experte | **Was:** Fehler, wenn das Attribut nicht existiert.<br>**Nutzen:** Schützt vor Tippfehlern.<br>**Wofür:** an. |
+
+#### `module_op:dtype` — Stufe Fortgeschritten
+
+**Was:** Datentyp des Moduls ändern.
+
+**Nutzen:** Gemischte Präzision pro Schicht.
+
+**Wofür:** Normen/Router in fp32.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `dtype` | Text | `'float32'` | Auswahl: float32 \| bfloat16 \| float16 \| float64 | Basis | **Was:** Datentyp der Parameter dieses Moduls.<br>**Nutzen:** Empfindliche Teile (Normen, Router) in fp32 halten, Rest in bf16.<br>**Wofür:** float32 für Normen. |
+
+#### `module_op:quantize` — Stufe Fortgeschritten
+
+**Was:** Lineare Schichten in diesem Modul quantisieren.
+
+**Nutzen:** Gezielte Kompression einzelner Teile.
+
+**Wofür:** Große FFNs.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `format` | Text | `'int8'` | Auswahl: int8 \| int4 \| nf4 \| pal4 \| ternary | Basis | **Was:** Quantisierungsformat (eigene Implementierung).<br>**Nutzen:** Speicher dieses Moduls verkleinern.<br>**Wofür:** int8. |
+| `group_size` | Ganzzahl (oder None) | `128` | ≥ 8 | Basis | **Was:** Gruppengröße (None = pro Kanal).<br>**Nutzen:** Genauigkeit vs. Skalen-Speicher.<br>**Wofür:** 128. |
+
+#### `module_op:lora` — Stufe Fortgeschritten
+
+**Was:** LoRA-Adapter für die linearen Schichten dieses Moduls.
+
+**Nutzen:** Adapter nur dort, wo gewünscht.
+
+**Wofür:** Feintuning ausgewählter Schichten.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `rank` | Ganzzahl | `8` | ≥ 1 | Basis | **Was:** Rang.<br>**Nutzen:** Adapter-Kapazität.<br>**Wofür:** 8–32. |
+| `alpha` | Kommazahl | `16.0` | ≥ 0.0 | Basis | **Was:** Skalierung α.<br>**Nutzen:** Faktor α/r.<br>**Wofür:** 2·rank. |
+| `dropout` | Kommazahl | `0.0` | Bereich 0.0 … 1.0 | Basis | **Was:** Dropout.<br>**Nutzen:** Regularisierung.<br>**Wofür:** 0–0.1. |
+| `use_dora` | Ja/Nein | `False` |  | Experimentell | **Was:** DoRA.<br>**Nutzen:** Betrag + Richtung.<br>**Wofür:** Experimente. |
+| `freeze_module` | Ja/Nein | `True` |  | Basis | **Was:** Basisgewichte dieses Moduls einfrieren.<br>**Nutzen:** Nur die Adapter lernen.<br>**Wofür:** an. |
+
+#### `module_op:spectral_norm` — Stufe Fortgeschritten
+
+**Was:** Spektralnormierung des Gewichts.
+
+**Nutzen:** Begrenzt die Lipschitz-Konstante → stabile GANs/Diskriminatoren.
+
+**Wofür:** GAN-Diskriminatoren.
+
+#### `module_op:weight_norm` — Stufe Fortgeschritten
+
+**Was:** Gewichtsnormierung (Richtung + Betrag).
+
+**Nutzen:** Schnellere, stabilere Optimierung.
+
+**Wofür:** Audio-/RL-Netze.
+
+#### `module_op:checkpoint` — Stufe Fortgeschritten
+
+**Was:** Gradient-Checkpointing für dieses Modul.
+
+**Nutzen:** Spart Aktivierungsspeicher genau hier.
+
+**Wofür:** Speicherintensive Teile.
+
+#### `module_op:init` — Stufe Basis
+
+**Was:** Alle Parameter des Moduls neu initialisieren.
+
+**Nutzen:** Gezielte Startwerte.
+
+**Wofür:** Neuer Kopf, Re-Init.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `weight` | Komponente aus Registry 'initializer' | `xavier_uniform` | Auswahl: keep \| zeros \| ones \| constant \| normal \| uniform \| trunc_normal \| xavier_uniform \| xavier_normal \| kaiming_uniform \| kaiming_normal \| … | Basis | **Was:** Initialisierer für Gewichte (≥ 2 Dimensionen).<br>**Nutzen:** Neue Startwerte.<br>**Wofür:** xavier_uniform, orthogonal … |
+| `weight.gain` | Kommazahl | `1.0` | ≥ 0.0 | Basis | **Was:** Skalierungsfaktor der Streuung.<br>**Nutzen:** Kompensiert die Varianzänderung durch die Aktivierung.<br>**Wofür:** Wird ignoriert, wenn 'nonlinearity' gesetzt ist (dann automatisch berechnet). |
+| `weight.nonlinearity` | Text (oder None) | `None` | Auswahl: linear \| conv1d \| conv2d \| conv3d \| sigmoid \| tanh \| relu \| leaky_relu \| selu | Fortgeschritten | **Was:** Aktivierung, für die der Gain automatisch berechnet wird.<br>**Nutzen:** z. B. relu → √2, tanh → 5/3.<br>**Wofür:** Wenn die nachfolgende Aktivierung bekannt ist. |
+| `bias` | Komponente aus Registry 'initializer' (oder None) | `zeros` | Auswahl: keep \| zeros \| ones \| constant \| normal \| uniform \| trunc_normal \| xavier_uniform \| xavier_normal \| kaiming_uniform \| kaiming_normal \| … | Basis | **Was:** Initialisierer für Biases/1D-Parameter (None = unverändert).<br>**Nutzen:** Startwerte.<br>**Wofür:** zeros. |
+
+#### `module_op:reset` — Stufe Basis
+
+**Was:** PyTorch-Standard-Initialisierung (reset_parameters).
+
+**Nutzen:** Zurück auf Anfang.
+
+**Wofür:** Re-Init einzelner Schichten.
+
+#### `module_op:copy_from` (Aliase: `uebernehmen`) — Stufe Basis
+
+**Was:** Gewichte eines anderen Moduls gleicher Struktur übernehmen.
+
+**Nutzen:** Übernahme ganzer Schichten (alle Tensoren auf einmal).
+
+**Wofür:** Schichten klonen, Block-Wiederholung.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `source` | Text | `''` |  | Basis | **Was:** Name des Quellmoduls mit gleicher Struktur (z. B. 'blocks.0').<br>**Nutzen:** Übernimmt alle Gewichte und Puffer eines anderen Moduls.<br>**Wofür:** Schichten klonen, Warm-Start. |
+| `mode` | Text | `'replace'` | Auswahl: replace \| interpolate | Basis | **Was:** Art der Übernahme.<br>**Nutzen:** Vollständig oder anteilig.<br>**Wofür:** replace. |
+| `alpha` | Kommazahl | `0.5` | Bereich 0.0 … 1.0 | Basis | **Was:** Anteil der Quelle (interpolate).<br>**Nutzen:** Mischung.<br>**Wofür:** 0.5. |
+
+#### `module_op:scale_output` — Stufe Basis
+
+**Was:** Ausgabe mit Faktor multiplizieren (Hook) – ganz oder nur für einzelne Neuronen ('neurons').
+
+**Nutzen:** Beitrag einzelner Module oder Neuronen dämpfen/verstärken.
+
+**Wofür:** Ablationen, Steuerung einzelner Merkmale.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `neurons` | Text (oder None) | `None` |  | Basis | **Was:** Welche Neuronen/Kanäle der Ausgabe (None = alle): '0:16', '5', '1,3,7', '0:8,12:16', '-4:', '::2'.<br>**Nutzen:** Eingriffe bis auf einzelne Neuronen – nur diese Ausgaben werden verändert, der Rest bleibt exakt gleich.<br>**Wofür:** Ablation einzelner Neuronen, Kanal-Experimente, Interpretierbarkeit.<br>**Tipp:** Die Neuronen-Nummern zeigt der Probelauf bzw. 'aufbau' (Breite der Schicht). |
+| `dim` | Ganzzahl | `-1` |  | Fortgeschritten | **Was:** Achse der Neuronen in der Ausgabe.<br>**Nutzen:** Linear/Transformer: -1 (Merkmale); Conv: 1 (Kanäle).<br>**Wofür:** -1; bei Conv-Schichten 1. |
+| `factor` | Kommazahl | `1.0` |  | Basis | **Was:** Faktor auf die Ausgabe.<br>**Nutzen:** Dämpft/verstärkt den Beitrag des Moduls.<br>**Wofür:** 0.5. |
+
+#### `module_op:add_output` — Stufe Fortgeschritten
+
+**Was:** Festen Wert zur Ausgabe addieren (Hook), ganz oder je Neuron.
+
+**Nutzen:** Verschiebt einzelne Neuronen gezielt.
+
+**Wofür:** Steering, Experimente.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `neurons` | Text (oder None) | `None` |  | Basis | **Was:** Welche Neuronen/Kanäle der Ausgabe (None = alle): '0:16', '5', '1,3,7', '0:8,12:16', '-4:', '::2'.<br>**Nutzen:** Eingriffe bis auf einzelne Neuronen – nur diese Ausgaben werden verändert, der Rest bleibt exakt gleich.<br>**Wofür:** Ablation einzelner Neuronen, Kanal-Experimente, Interpretierbarkeit.<br>**Tipp:** Die Neuronen-Nummern zeigt der Probelauf bzw. 'aufbau' (Breite der Schicht). |
+| `dim` | Ganzzahl | `-1` |  | Fortgeschritten | **Was:** Achse der Neuronen in der Ausgabe.<br>**Nutzen:** Linear/Transformer: -1 (Merkmale); Conv: 1 (Kanäle).<br>**Wofür:** -1; bei Conv-Schichten 1. |
+| `value` | Kommazahl | `0.0` |  | Basis | **Was:** Wert, der zur Ausgabe addiert wird.<br>**Nutzen:** Verschiebt einzelne Neuronen (wie ein fester Zusatz-Bias).<br>**Wofür:** Steuerung/Steering einzelner Merkmale, Experimente. |
+
+#### `module_op:output_noise` — Stufe Fortgeschritten
+
+**Was:** Rauschen auf die Ausgabe (Hook), ganz oder je Neuron.
+
+**Nutzen:** Robustheit, Regularisierung.
+
+**Wofür:** Experimente.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `neurons` | Text (oder None) | `None` |  | Basis | **Was:** Welche Neuronen/Kanäle der Ausgabe (None = alle): '0:16', '5', '1,3,7', '0:8,12:16', '-4:', '::2'.<br>**Nutzen:** Eingriffe bis auf einzelne Neuronen – nur diese Ausgaben werden verändert, der Rest bleibt exakt gleich.<br>**Wofür:** Ablation einzelner Neuronen, Kanal-Experimente, Interpretierbarkeit.<br>**Tipp:** Die Neuronen-Nummern zeigt der Probelauf bzw. 'aufbau' (Breite der Schicht). |
+| `dim` | Ganzzahl | `-1` |  | Fortgeschritten | **Was:** Achse der Neuronen in der Ausgabe.<br>**Nutzen:** Linear/Transformer: -1 (Merkmale); Conv: 1 (Kanäle).<br>**Wofür:** -1; bei Conv-Schichten 1. |
+| `std` | Kommazahl | `0.01` | ≥ 0.0 | Basis | **Was:** Standardabweichung.<br>**Nutzen:** Stärke des Rauschens.<br>**Wofür:** 0.01–0.1. |
+| `only_training` | Ja/Nein | `True` |  | Basis | **Was:** Nur im Training.<br>**Nutzen:** Inferenz bleibt deterministisch.<br>**Wofür:** an. |
+
+#### `module_op:output_dropout` — Stufe Fortgeschritten
+
+**Was:** Dropout auf die Ausgabe (Hook) – auch nur für einzelne Neuronen.
+
+**Nutzen:** Regularisierung genau dort, wo sie gebraucht wird.
+
+**Wofür:** Experimente.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `neurons` | Text (oder None) | `None` |  | Basis | **Was:** Welche Neuronen/Kanäle der Ausgabe (None = alle): '0:16', '5', '1,3,7', '0:8,12:16', '-4:', '::2'.<br>**Nutzen:** Eingriffe bis auf einzelne Neuronen – nur diese Ausgaben werden verändert, der Rest bleibt exakt gleich.<br>**Wofür:** Ablation einzelner Neuronen, Kanal-Experimente, Interpretierbarkeit.<br>**Tipp:** Die Neuronen-Nummern zeigt der Probelauf bzw. 'aufbau' (Breite der Schicht). |
+| `dim` | Ganzzahl | `-1` |  | Fortgeschritten | **Was:** Achse der Neuronen in der Ausgabe.<br>**Nutzen:** Linear/Transformer: -1 (Merkmale); Conv: 1 (Kanäle).<br>**Wofür:** -1; bei Conv-Schichten 1. |
+| `p` | Kommazahl | `0.1` | Bereich 0.0 … 1.0 | Basis | **Was:** Ausfallwahrscheinlichkeit je Element.<br>**Nutzen:** Dropout nur für die gewählten Neuronen (Rest unverändert).<br>**Wofür:** 0.05–0.3. |
+
+#### `module_op:clamp_output` — Stufe Fortgeschritten
+
+**Was:** Ausgabe begrenzen (Hook), ganz oder je Neuron.
+
+**Nutzen:** Gegen Aktivierungsausreißer.
+
+**Wofür:** Stabilisierung.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `neurons` | Text (oder None) | `None` |  | Basis | **Was:** Welche Neuronen/Kanäle der Ausgabe (None = alle): '0:16', '5', '1,3,7', '0:8,12:16', '-4:', '::2'.<br>**Nutzen:** Eingriffe bis auf einzelne Neuronen – nur diese Ausgaben werden verändert, der Rest bleibt exakt gleich.<br>**Wofür:** Ablation einzelner Neuronen, Kanal-Experimente, Interpretierbarkeit.<br>**Tipp:** Die Neuronen-Nummern zeigt der Probelauf bzw. 'aufbau' (Breite der Schicht). |
+| `dim` | Ganzzahl | `-1` |  | Fortgeschritten | **Was:** Achse der Neuronen in der Ausgabe.<br>**Nutzen:** Linear/Transformer: -1 (Merkmale); Conv: 1 (Kanäle).<br>**Wofür:** -1; bei Conv-Schichten 1. |
+| `min` | Kommazahl (oder None) | `None` |  | Basis | **Was:** Untergrenze.<br>**Nutzen:** Begrenzt Aktivierungen.<br>**Wofür:** -10. |
+| `max` | Kommazahl (oder None) | `None` |  | Basis | **Was:** Obergrenze.<br>**Nutzen:** Begrenzt Ausreißer.<br>**Wofür:** 10. |
+
+#### `module_op:stop_gradient` — Stufe Fortgeschritten
+
+**Was:** Gradient an der Ausgabe abschneiden (Hook) – ganz oder nur für einzelne Neuronen.
+
+**Nutzen:** Alles davor lernt nicht über diesen Pfad bzw. über diese Neuronen.
+
+**Wofür:** Experimente.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `neurons` | Text (oder None) | `None` |  | Basis | **Was:** Welche Neuronen/Kanäle der Ausgabe (None = alle): '0:16', '5', '1,3,7', '0:8,12:16', '-4:', '::2'.<br>**Nutzen:** Eingriffe bis auf einzelne Neuronen – nur diese Ausgaben werden verändert, der Rest bleibt exakt gleich.<br>**Wofür:** Ablation einzelner Neuronen, Kanal-Experimente, Interpretierbarkeit.<br>**Tipp:** Die Neuronen-Nummern zeigt der Probelauf bzw. 'aufbau' (Breite der Schicht). |
+| `dim` | Ganzzahl | `-1` |  | Fortgeschritten | **Was:** Achse der Neuronen in der Ausgabe.<br>**Nutzen:** Linear/Transformer: -1 (Merkmale); Conv: 1 (Kanäle).<br>**Wofür:** -1; bei Conv-Schichten 1. |
+
+#### `module_op:ablate` (Aliase: `neuronen_aus`) — Stufe Basis
+
+**Was:** Neuronen ausschalten (Hook): Ausgabe auf 0, einen festen Wert oder den Batch-Mittelwert setzen.
+
+**Nutzen:** Zeigt, wofür ein Neuron oder Kanal zuständig ist; schaltet Merkmale gezielt ab.
+
+**Wofür:** Interpretierbarkeit, Ablationsstudien, Pruning-Vorbereitung.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `neurons` | Text (oder None) | `None` |  | Basis | **Was:** Welche Neuronen/Kanäle der Ausgabe (None = alle): '0:16', '5', '1,3,7', '0:8,12:16', '-4:', '::2'.<br>**Nutzen:** Eingriffe bis auf einzelne Neuronen – nur diese Ausgaben werden verändert, der Rest bleibt exakt gleich.<br>**Wofür:** Ablation einzelner Neuronen, Kanal-Experimente, Interpretierbarkeit.<br>**Tipp:** Die Neuronen-Nummern zeigt der Probelauf bzw. 'aufbau' (Breite der Schicht). |
+| `dim` | Ganzzahl | `-1` |  | Fortgeschritten | **Was:** Achse der Neuronen in der Ausgabe.<br>**Nutzen:** Linear/Transformer: -1 (Merkmale); Conv: 1 (Kanäle).<br>**Wofür:** -1; bei Conv-Schichten 1. |
+| `mode` | Text | `'null'` | Auswahl: null \| wert \| mittelwert | Basis | **Was:** Wodurch die gewählten Neuronen ersetzt werden.<br>**Nutzen:** Neuronen gezielt ausschalten.<br>**Wofür:** null; für Interpretierbarkeit oft mittelwert. |
+| `value` | Kommazahl | `0.0` |  | Basis | **Was:** Fester Wert (mode='wert').<br>**Nutzen:** Ersatzwert.<br>**Wofür:** 0. |
+
+#### `module_op:neuron_activation` — Stufe Fortgeschritten
+
+**Was:** Eigene Aktivierung für einzelne Neuronen (Hook).
+
+**Nutzen:** Jedes Neuron einer Schicht kann eine andere Nichtlinearität bekommen (gemischte Aktivierungen).
+
+**Wofür:** Experimente mit periodischen/gesättigten Neuronen, Forschung.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `neurons` | Text (oder None) | `None` |  | Basis | **Was:** Welche Neuronen/Kanäle der Ausgabe (None = alle): '0:16', '5', '1,3,7', '0:8,12:16', '-4:', '::2'.<br>**Nutzen:** Eingriffe bis auf einzelne Neuronen – nur diese Ausgaben werden verändert, der Rest bleibt exakt gleich.<br>**Wofür:** Ablation einzelner Neuronen, Kanal-Experimente, Interpretierbarkeit.<br>**Tipp:** Die Neuronen-Nummern zeigt der Probelauf bzw. 'aufbau' (Breite der Schicht). |
+| `dim` | Ganzzahl | `-1` |  | Fortgeschritten | **Was:** Achse der Neuronen in der Ausgabe.<br>**Nutzen:** Linear/Transformer: -1 (Merkmale); Conv: 1 (Kanäle).<br>**Wofür:** -1; bei Conv-Schichten 1. |
+| `activation` | Komponente aus Registry 'activation' | `tanh` | Auswahl: relu \| leaky_relu \| prelu \| rrelu \| elu \| celu \| selu \| gelu \| quick_gelu \| silu \| swish \| mish \| tanh \| sigmoid \| … | Basis | **Was:** Aktivierung für die gewählten Neuronen.<br>**Nutzen:** Jedes Neuron einer Schicht kann eine eigene Nichtlinearität haben.<br>**Wofür:** tanh, sin, relu, gelu … |
+| `base` | Text | `'auto'` | Auswahl: auto \| eingabe \| ausgabe | Fortgeschritten | **Was:** Worauf die Aktivierung wirkt.<br>**Nutzen:** Ersetzen oder ergänzen.<br>**Wofür:** auto. |
+
+#### `module_op:record` — Stufe Basis
+
+**Was:** Statistik der Ausgabe aufzeichnen (Mittelwert, Std, Max) → ModuleSurgeon.activation_report().
+
+**Nutzen:** Analyse: Wo explodieren oder verschwinden Aktivierungen?
+
+**Wofür:** Debugging, Interpretierbarkeit.
+
+#### `module_op:resize_linear` — Stufe Experte
+
+**Was:** Lineare Schicht mit neuer Breite anlegen (Struktur nach Pruning).
+
+**Nutzen:** Hält die Form eines komprimierten Modells beim Speichern/Laden reproduzierbar.
+
+**Wofür:** Wird automatisch von der Kompression eingetragen.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `in_features` | Ganzzahl (oder None) | `None` | ≥ 1 | Basis | **Was:** Neue Eingabebreite (None = unverändert).<br>**Nutzen:** Formänderung nach Pruning.<br>**Wofür:** Wird von der Kompression gesetzt. |
+| `out_features` | Ganzzahl (oder None) | `None` | ≥ 1 | Basis | **Was:** Neue Ausgabebreite (None = unverändert).<br>**Nutzen:** Formänderung nach Pruning.<br>**Wofür:** Wird von der Kompression gesetzt. |
+
+#### `module_op:resize_norm` — Stufe Experte
+
+**Was:** Normalisierung mit neuer Breite (Struktur nach Pruning).
+
+**Nutzen:** Wie resize_linear.
+
+**Wofür:** Automatisch.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `num_features` | Ganzzahl | `1` | ≥ 1 | Basis | **Was:** Neue Merkmalsbreite.<br>**Nutzen:** Formänderung nach Neuronen-Pruning.<br>**Wofür:** Wird von der Kompression gesetzt. |
+
+#### `module_op:resize_attention` — Stufe Experte
+
+**Was:** Attention mit weniger Köpfen (Struktur nach Kopf-Pruning).
+
+**Nutzen:** Wie resize_linear.
+
+**Wofür:** Automatisch.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `num_heads` | Ganzzahl | `1` | ≥ 1 | Basis | **Was:** Verbleibende Query-Köpfe.<br>**Nutzen:** Nach Kopf-Pruning.<br>**Wofür:** Automatisch gesetzt. |
+| `num_kv_heads` | Ganzzahl | `1` | ≥ 1 | Basis | **Was:** Verbleibende KV-Köpfe.<br>**Nutzen:** Nach Kopf-Pruning.<br>**Wofür:** Automatisch gesetzt. |
+
+#### `module_op:factorize` — Stufe Fortgeschritten
+
+**Was:** Lineare Schicht per SVD in zwei schmale Schichten zerlegen (Rang r).
+
+**Nutzen:** Spart Parameter und Rechenzeit, wenn die Matrix 'eigentlich' niedrigrangig ist.
+
+**Wofür:** Kompression großer Projektionen; auch manuell als Modul-Regel nutzbar.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `rank` | Ganzzahl | `8` | ≥ 1 | Basis | **Was:** Rang r der Zerlegung W ≈ B·A.<br>**Nutzen:** Kleiner = weniger Parameter, größerer Fehler.<br>**Wofür:** Automatisch gesetzt. |
+
+#### `module_op:drop_items` — Stufe Fortgeschritten
+
+**Was:** Einträge einer ModuleList entfernen (z. B. Transformer-Blöcke).
+
+**Nutzen:** Tiefe reduzieren: weniger Schichten = schneller und kleiner.
+
+**Wofür:** Layer-Pruning (wird von der Kompression gesetzt, auch manuell nutzbar).
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `indices` | Liste[Ganzzahl] | `[]` |  | Basis | **Was:** Zu entfernende Positionen der ModuleList (Original-Nummerierung).<br>**Nutzen:** Entfernt z. B. ganze Transformer-Blöcke.<br>**Wofür:** Automatisch gesetzt. |
+
+
+### Registry `tensor_op`
+
+<a id="registry-tensor-op"></a>
+
+**Tensor-Operationen** – Eingriffe in einzelne Gewichtstensoren (oder Ausschnitte). Feinste Kontrolle: Einfrieren, Initialisieren, Beschneiden, Beschränken, eigene Lernraten ...
+
+Fabrik-Signatur: `factory(args) -> TensorOp`
+
+#### `tensor_op:freeze` — Stufe Basis
+
+**Was:** Einfrieren: nicht mehr trainieren (mit index: nur der Ausschnitt).
+
+**Nutzen:** Schützt vortrainiertes Wissen, spart Rechenzeit und Speicher.
+
+**Wofür:** Transfer-Learning, Adapter-Training.
+
+#### `tensor_op:unfreeze` — Stufe Basis
+
+**Was:** Auftauen: wieder trainierbar machen (mit index: nur der Ausschnitt lernt, der Rest bleibt fest).
+
+**Nutzen:** Hebt ein früheres freeze auf (Regeln wirken in Reihenfolge).
+
+**Wofür:** 'Alles einfrieren außer ...'.
+
+#### `tensor_op:init` — Stufe Basis
+
+**Was:** Neu initialisieren mit beliebigem Initialisierer.
+
+**Nutzen:** Gezielte Startwerte einzelner Tensoren.
+
+**Wofür:** Zero-Init von Ausgangsschichten, Re-Init von Köpfen.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `initializer` | Komponente aus Registry 'initializer' | `normal` | Auswahl: keep \| zeros \| ones \| constant \| normal \| uniform \| trunc_normal \| xavier_uniform \| xavier_normal \| kaiming_uniform \| kaiming_normal \| … | Basis | **Was:** Initialisierer für diesen Tensor(-Ausschnitt).<br>**Nutzen:** Gezielte Startwerte.<br>**Wofür:** z. B. zeros für Zero-Init. |
+| `initializer.mean` | Kommazahl | `0.0` |  | Basis | **Was:** Mittelwert der Normalverteilung.<br>**Nutzen:** Verschiebt alle Startwerte.<br>**Wofür:** Fast immer 0. |
+| `initializer.std` | Kommazahl | `0.02` | ≥ 0.0 | Basis | **Was:** Standardabweichung.<br>**Nutzen:** Bestimmt die Startgröße der Gewichte.<br>**Wofür:** Transformer: 0.02 (GPT/BERT-Konvention). |
+
+#### `tensor_op:scale` — Stufe Basis
+
+**Was:** Werte mit Faktor multiplizieren.
+
+**Nutzen:** Abschwächen/Verstärken einzelner Verbindungen.
+
+**Wofür:** Experimente.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `factor` | Kommazahl | `1.0` |  | Basis | **Was:** Faktor.<br>**Nutzen:** Skaliert Werte bzw. Lernrate/Gradienten.<br>**Wofür:** 0.1–10. |
+
+#### `tensor_op:add` — Stufe Basis
+
+**Was:** Konstante addieren.
+
+**Nutzen:** Verschieben von Werten (z. B. Gate-Bias).
+
+**Wofür:** Forget-Gate-Bias +1.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `value` | Kommazahl | `0.0` |  | Basis | **Was:** Wert.<br>**Nutzen:** Wird gesetzt bzw. addiert.<br>**Wofür:** Beliebig. |
+
+#### `tensor_op:set` — Stufe Basis
+
+**Was:** Auf festen Wert setzen.
+
+**Nutzen:** Exakte Kontrolle.
+
+**Wofür:** Ablationen (z. B. einen Kopf auf 0).
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `value` | Kommazahl | `0.0` |  | Basis | **Was:** Wert.<br>**Nutzen:** Wird gesetzt bzw. addiert.<br>**Wofür:** Beliebig. |
+
+#### `tensor_op:noise` — Stufe Basis
+
+**Was:** Rauschen hinzufügen.
+
+**Nutzen:** Symmetriebruch, Robustheitstests, 'Shrink & Perturb'.
+
+**Wofür:** Warm-Starts.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `std` | Kommazahl | `0.01` | ≥ 0.0 | Basis | **Was:** Rauschstärke.<br>**Nutzen:** Störung der Werte.<br>**Wofür:** 1e-3–1e-1. |
+| `distribution` | Text | `'normal'` | Auswahl: normal \| uniform | Basis | **Was:** Verteilung.<br>**Nutzen:** Form des Rauschens.<br>**Wofür:** normal. |
+| `relative` | Ja/Nein | `False` |  | Basis | **Was:** Relativ zur Streuung des Tensors.<br>**Nutzen:** Skaleninvariante Störung.<br>**Wofür:** Robustheitstests. |
+
+#### `tensor_op:clamp` — Stufe Basis
+
+**Was:** Werte einmalig begrenzen.
+
+**Nutzen:** Entfernt Ausreißer.
+
+**Wofür:** Reparatur.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `min` | Kommazahl (oder None) | `None` |  | Basis | **Was:** Untergrenze.<br>**Nutzen:** Begrenzt Werte nach unten.<br>**Wofür:** Beliebig. |
+| `max` | Kommazahl (oder None) | `None` |  | Basis | **Was:** Obergrenze.<br>**Nutzen:** Begrenzt Werte nach oben.<br>**Wofür:** Beliebig. |
+
+#### `tensor_op:prune` — Stufe Basis
+
+**Was:** Pruning: Gewichte entfernen (Maske bleibt im Training erhalten).
+
+**Nutzen:** Kleinere, spärliche Modelle.
+
+**Wofür:** Kompression, Lottery-Ticket-Experimente.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `amount` | Kommazahl | `0.5` | Bereich 0.0 … 1.0 | Basis | **Was:** Anteil zu entfernender Gewichte.<br>**Nutzen:** Mehr = kleineres/schnelleres, aber schwächeres Modell.<br>**Wofür:** 0.3–0.9. |
+| `method` | Text | `'magnitude'` | Auswahl: magnitude \| random | Basis | **Was:** Auswahlkriterium.<br>**Nutzen:** Magnitude ist fast immer besser.<br>**Wofür:** magnitude. |
+| `structure` | Text | `'none'` | Auswahl: none \| rows \| cols | Fortgeschritten | **Was:** Struktur des Prunings.<br>**Nutzen:** Strukturiertes Pruning beschleunigt echte Hardware.<br>**Wofür:** Kompression. |
+
+#### `tensor_op:low_rank` — Stufe Fortgeschritten
+
+**Was:** Auf niedrigen Rang projizieren (SVD).
+
+**Nutzen:** Begrenzt die Komplexität einer Abbildung.
+
+**Wofür:** Kompressionsstudien.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `rank` | Ganzzahl | `8` | ≥ 1 | Basis | **Was:** Ziel-Rang (SVD-Abschneiden).<br>**Nutzen:** Entfernt 'feine' Richtungen, glättet die Abbildung.<br>**Wofür:** Kompressionsstudien. |
+
+#### `tensor_op:orthogonalize` — Stufe Fortgeschritten
+
+**Was:** Einmalig orthogonalisieren.
+
+**Nutzen:** Normerhaltende Abbildung.
+
+**Wofür:** RNNs, tiefe Netze.
+
+#### `tensor_op:load` — Stufe Basis
+
+**Was:** Werte aus Datei laden.
+
+**Nutzen:** Externe/vortrainierte Gewichte für einzelne Tensoren.
+
+**Wofür:** Transfer, Experimente.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `path` | Text | `'gewichte.pt'` |  | Basis | **Was:** Datei mit Werten (.pt: Tensor oder dict; .npy: NumPy-Array).<br>**Nutzen:** Übernimmt externe Gewichte.<br>**Wofür:** Transfer. |
+| `key` | Text (oder None) | `None` |  | Basis | **Was:** Schlüssel im dict (.pt).<br>**Nutzen:** Welcher Tensor.<br>**Wofür:** Bei dict-Dateien. |
+| `allow_pickle` | Ja/Nein | `False` |  | Experte | **Was:** Die Datei auch dann laden, wenn sie beliebige Python-Objekte enthält (Pickle – kann beim Laden Code ausführen).<br>**Nutzen:** Standardmäßig wird nur geladen, was keinen Code ausführen kann (weights_only).<br>**Wofür:** Nur bei Dateien aus vertrauenswürdiger Quelle. |
+
+#### `tensor_op:custom` — Stufe Experte
+
+**Was:** Eigene Funktion anwenden.
+
+**Nutzen:** Unbegrenzte Freiheit.
+
+**Wofür:** Forschung.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `function` | Komponente aus Registry 'tensor_function' | `identity` | Auswahl: identity \| abs \| sign \| normalize_rows \| flip \| shuffle \| formel | Basis | **Was:** Eigene Funktion aus der Registry 'tensor_function'.<br>**Nutzen:** Beliebige Manipulation.<br>**Wofür:** Eigene Registrierung. |
+
+#### `tensor_op:copy` (Aliase: `kopieren`, `uebernehmen`) — Stufe Basis
+
+**Was:** Werte aus einem anderen Parameter übernehmen (kopieren, addieren, mitteln, interpolieren).
+
+**Nutzen:** Übernahme von Gewichten zwischen Schichten – ganz oder ausschnittsweise.
+
+**Wofür:** Gleiche Startgewichte für mehrere Schichten, Wissenstransfer zwischen Köpfen.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `source` | Text | `''` |  | Basis | **Was:** Name des Quell-Parameters (z. B. 'blocks.0.mixer.attn.q_proj.weight').<br>**Nutzen:** Werte eines anderen Tensors übernehmen (statt nur Einstellungen).<br>**Wofür:** Schichten gleich initialisieren, Gewichte von Schicht 0 in Schicht 5 übernehmen. |
+| `source_index` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Ausschnitt der Quelle (Python-Syntax wie 'index').<br>**Nutzen:** Nur Teile übernehmen (z. B. einen Kopf).<br>**Wofür:** '0:8, :'. |
+| `mode` | Text | `'replace'` | Auswahl: replace \| add \| mean \| interpolate | Basis | **Was:** Wie Quelle und Ziel kombiniert werden.<br>**Nutzen:** Vom Kopieren bis zum sanften Angleichen.<br>**Wofür:** replace. |
+| `alpha` | Kommazahl | `0.5` | Bereich 0.0 … 1.0 | Fortgeschritten | **Was:** Anteil der Quelle bei mode = interpolate.<br>**Nutzen:** Mischungsverhältnis.<br>**Wofür:** 0.5. |
+
+#### `tensor_op:tie` — Stufe Fortgeschritten
+
+**Was:** Gewichte mit anderem Parameter teilen (gleiches Tensor-Objekt).
+
+**Nutzen:** Weight Tying.
+
+**Wofür:** Kopplung von Schichten.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `source` | Text | `''` |  | Basis | **Was:** Exakter Name des Quellparameters, dessen Gewichte geteilt werden.<br>**Nutzen:** Weight Tying: beide Stellen nutzen denselben Tensor (weniger Parameter, Regularisierung).<br>**Wofür:** Encoder/Decoder-Kopplung, Siamesische Teile. |
+
+#### `tensor_op:lr_scale` — Stufe Basis
+
+**Was:** Eigene Lernrate (Faktor auf die Basis-Lernrate) – für ganze Tensoren oder mit index für einzelne Neuronen/Gewichte (exakt bei jedem Optimierer).
+
+**Nutzen:** Langsameres/schnelleres Lernen einzelner Teile.
+
+**Wofür:** Kleine LR für Embeddings, große für neue Köpfe; 0 für einzelne Neuronen = festhalten.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `factor` | Kommazahl | `1.0` |  | Basis | **Was:** Faktor.<br>**Nutzen:** Skaliert Werte bzw. Lernrate/Gradienten.<br>**Wofür:** 0.1–10. |
+
+#### `tensor_op:weight_decay` — Stufe Basis
+
+**Was:** Eigener Weight-Decay. Ganzer Tensor: ersetzt den Wert der Gruppe; mit index: zusätzliche entkoppelte Gewichtsabnahme nur für den Ausschnitt.
+
+**Nutzen:** Individuelle Regularisierung bis zum einzelnen Gewicht.
+
+**Wofür:** Feintuning.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `value` | Kommazahl | `0.0` | ≥ 0.0 | Basis | **Was:** Weight-Decay nur für diese Parameter.<br>**Nutzen:** Individuelle Regularisierung.<br>**Wofür:** 0 (aus) bis 0.1. |
+
+#### `tensor_op:grad_scale` — Stufe Basis
+
+**Was:** Gradienten skalieren.
+
+**Nutzen:** Wie lr_scale, aber unabhängig vom Optimierer-Zustand.
+
+**Wofür:** Experimente.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `factor` | Kommazahl | `1.0` |  | Basis | **Was:** Faktor.<br>**Nutzen:** Skaliert Werte bzw. Lernrate/Gradienten.<br>**Wofür:** 0.1–10. |
+
+#### `tensor_op:grad_clip` — Stufe Basis
+
+**Was:** Gradientennorm dieses Tensors begrenzen.
+
+**Nutzen:** Lokale Stabilität.
+
+**Wofür:** Instabile Einzelschichten.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `max_norm` | Kommazahl | `1.0` | ≥ 0.0 | Basis | **Was:** Maximale Norm des Gradienten dieses Tensors.<br>**Nutzen:** Lokale Stabilisierung einzelner Schichten.<br>**Wofür:** 0.1–10. |
+
+#### `tensor_op:grad_noise` — Stufe Fortgeschritten
+
+**Was:** Rauschen auf Gradienten.
+
+**Nutzen:** Regularisierung/Erkundung.
+
+**Wofür:** Experimente.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `std` | Kommazahl | `0.001` | ≥ 0.0 | Basis | **Was:** Rauschstärke auf den Gradienten.<br>**Nutzen:** Erkundung, Regularisierung.<br>**Wofür:** 1e-4–1e-2. |
+
+#### `tensor_op:grad_mask` — Stufe Fortgeschritten
+
+**Was:** Gradienten nullen (Werte können sich durch Weight-Decay/Momentum noch ändern; freeze hält sie fest).
+
+**Nutzen:** Weiches Einfrieren.
+
+**Wofür:** Experimente.
+
+#### `tensor_op:constraint` — Stufe Basis
+
+**Was:** Beschränkung nach jedem Schritt erzwingen.
+
+**Nutzen:** Stabilität, physikalische/strukturelle Randbedingungen.
+
+**Wofür:** Max-Norm-Regularisierung, nicht-negative Gewichte, Orthogonalität.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `kind` | Text | `'max_norm'` | Auswahl: max_norm \| unit_norm \| non_negative \| clip \| orthogonal | Basis | **Was:** Art der Beschränkung.<br>**Nutzen:** Wird nach jedem Optimierungsschritt erzwungen.<br>**Wofür:** Stabilität, Interpretierbarkeit, physikalische Randbedingungen. |
+| `value` | Kommazahl | `1.0` | ≥ 0.0 | Basis | **Was:** Grenzwert.<br>**Nutzen:** Stärke der Beschränkung.<br>**Wofür:** 1–4. |
+| `every_n_steps` | Ganzzahl | `1` | ≥ 1 | Fortgeschritten | **Was:** Nur alle n Schritte erzwingen.<br>**Nutzen:** Spart Zeit (orthogonal ist teuer).<br>**Wofür:** 1; orthogonal: 10. |
+
+
+### Registry `tensor_function`
+
+<a id="registry-tensor-function"></a>
+
+**Tensor-Funktionen (Chirurgie)** – Eigene Funktionen f(tensor) → tensor für die Operation 'custom'. Beliebige, selbst definierte Gewichtsmanipulationen.
+
+Fabrik-Signatur: `factory(args) -> callable(tensor) -> tensor`
+
+#### `tensor_function:identity` — Stufe Basis
+
+**Was:** Unverändert.
+
+**Nutzen:** Platzhalter.
+
+**Wofür:** Test.
+
+#### `tensor_function:abs` — Stufe Basis
+
+**Was:** Beträge.
+
+**Nutzen:** Nur positive Gewichte.
+
+**Wofür:** Experimente.
+
+#### `tensor_function:sign` — Stufe Basis
+
+**Was:** Vorzeichen (-1/0/1).
+
+**Nutzen:** Binäre Gewichte.
+
+**Wofür:** Binarisierungs-Experimente.
+
+#### `tensor_function:normalize_rows` — Stufe Basis
+
+**Was:** Zeilen auf Länge 1.
+
+**Nutzen:** Normierte Gewichtsvektoren.
+
+**Wofür:** Kosinus-Klassifikatoren.
+
+#### `tensor_function:flip` — Stufe Basis
+
+**Was:** Reihenfolge umkehren (Achse 0).
+
+**Nutzen:** Permutation.
+
+**Wofür:** Ablationen.
+
+#### `tensor_function:shuffle` — Stufe Basis
+
+**Was:** Werte zufällig permutieren (Verteilung bleibt, Struktur geht verloren).
+
+**Nutzen:** Kontrollexperiment.
+
+**Wofür:** Ablationen.
+
+#### `tensor_function:formel` (Aliase: `formula`) — Stufe Basis
+
+**Was:** Werte eines Tensors per Formel neu berechnen (mit Index und Zufall).
+
+**Nutzen:** Bis zum einzelnen Gewicht festlegen, was passiert – ohne Code.
+
+**Wofür:** Experimente, Pruning-Regeln, Rauschen.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `expression` | Text | `'w'` |  | Basis | **Was:** Neue Werte als Formel: w (bisherige Werte), i (Zeile), j (Spalte), n (laufende Nummer), normal, uniform.<br>**Nutzen:** Jeder Eingriff in einzelne Gewichte ohne Programmieren (über die Tensor-Operation 'custom').<br>**Wofür:** w * (abs(w) > 0.01) (kleine Gewichte auf 0), w + 0.01 * normal, sign(w) * sqrt(abs(w)). |
+
+
+### Registry `compress_step`
+
+<a id="registry-compress-step"></a>
+
+**Kompressions-Schritte** – Einzelne Schritte der Modell-Kompression ('eindampfen'). Kleinere, schnellere Modelle für schwächere Geräte – mit messbarem Qualitätsverlust bzw. Heilung.
+
+Fabrik-Signatur: `factory(args) -> callable(ctx: CompressionContext) -> str (Beschreibung)`
+
+#### `compress_step:prune_ffn` (Aliase: `ffn_pruning`) — Stufe Basis
+
+**Was:** FFN-Neuronen entfernen (strukturiert).
+
+**Nutzen:** Echte Ersparnis an Parametern und Rechenzeit.
+
+**Wofür:** Transformer/SSM/Hybrid (MLP-, GLU- und MoE-Experten-FFNs).
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `amount` | Kommazahl | `0.3` | Bereich 0.0 … 0.95 | Basis | **Was:** Anteil der FFN-Neuronen, die entfernt werden.<br>**Nutzen:** FFNs enthalten meist ~⅔ der Parameter.<br>**Wofür:** 0.2–0.5. |
+| `importance` | Text | `'activation'` | Auswahl: magnitude \| activation \| taylor \| random | Basis | **Was:** Wie die Wichtigkeit bestimmt wird.<br>**Nutzen:** Entscheidet, WAS entfernt wird – großer Einfluss auf die Qualität.<br>**Wofür:** activation (mit Daten), magnitude (ohne Daten). |
+| `layers` | Text (oder None) | `None` |  | Basis | **Was:** Nur in diesen Blöcken (Selektor).<br>**Nutzen:** Z. B. hintere Schichten stärker beschneiden.<br>**Wofür:** None = alle. |
+| `multiple_of` | Ganzzahl | `8` | ≥ 1 | Experte | **Was:** Neue Breite auf ein Vielfaches runden.<br>**Nutzen:** Vielfache von 8/64 rechnen auf GPUs schneller.<br>**Wofür:** 8. |
+
+#### `compress_step:prune_heads` (Aliase: `head_pruning`) — Stufe Basis
+
+**Was:** Attention-Köpfe entfernen.
+
+**Nutzen:** Weniger Rechenaufwand in der Attention, bei 'group' auch kleinerer KV-Cache.
+
+**Wofür:** Transformer, Hybride.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `amount` | Kommazahl | `0.25` | Bereich 0.0 … 0.95 | Basis | **Was:** Anteil der Attention-Köpfe, die entfernt werden.<br>**Nutzen:** Viele Köpfe sind redundant (Michel et al. 2019).<br>**Wofür:** 0.2–0.5. |
+| `importance` | Text | `'activation'` | Auswahl: magnitude \| activation \| taylor \| random | Basis | **Was:** Wie die Wichtigkeit bestimmt wird.<br>**Nutzen:** Entscheidet, WAS entfernt wird – großer Einfluss auf die Qualität.<br>**Wofür:** activation (mit Daten), magnitude (ohne Daten). |
+| `layers` | Text (oder None) | `None` |  | Basis | **Was:** Nur in diesen Blöcken.<br>**Nutzen:** Selektiv.<br>**Wofür:** None = alle. |
+| `granularity` | Text | `'auto'` | Auswahl: auto \| query \| group | Fortgeschritten | **Was:** Was als Einheit entfernt wird.<br>**Nutzen:** group spart zusätzlich KV-Cache.<br>**Wofür:** auto. |
+
+#### `compress_step:drop_layers` (Aliase: `layer_pruning`) — Stufe Basis
+
+**Was:** Ganze Blöcke entfernen.
+
+**Nutzen:** Proportional schneller (Tiefe) – oft erstaunlich verlustarm.
+
+**Wofür:** Tiefe Modelle.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `count` | Ganzzahl (oder None) | `1` | ≥ 0 | Basis | **Was:** Anzahl zu entfernender Blöcke (None = 'amount' verwenden).<br>**Nutzen:** Weniger Tiefe = proportional schneller.<br>**Wofür:** 1–25 % der Blöcke. |
+| `amount` | Kommazahl (oder None) | `None` | Bereich 0.0 … 0.9 | Basis | **Was:** Anteil zu entfernender Blöcke (wenn count = None).<br>**Nutzen:** Relativ zur Tiefe.<br>**Wofür:** 0.25. |
+| `importance` | Text | `'block_influence'` | Auswahl: block_influence \| last \| magnitude \| random | Basis | **Was:** Auswahl der Blöcke.<br>**Nutzen:** Block-Einfluss ist meist am besten.<br>**Wofür:** block_influence. |
+| `keep_first_last` | Ja/Nein | `True` |  | Basis | **Was:** Ersten und letzten Block nie entfernen.<br>**Nutzen:** Sie sind fast immer besonders wichtig.<br>**Wofür:** an. |
+
+#### `compress_step:prune_mlp` — Stufe Basis
+
+**Was:** Neuronen eines MLP-Modells entfernen.
+
+**Nutzen:** Schmalere Schichten.
+
+**Wofür:** Modell 'mlp'.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `amount` | Kommazahl | `0.3` | Bereich 0.0 … 0.95 | Basis | **Was:** Anteil der Neuronen je versteckter Schicht (Modell 'mlp').<br>**Nutzen:** Schmalere Schichten.<br>**Wofür:** 0.2–0.5. |
+| `importance` | Text | `'magnitude'` | Auswahl: magnitude \| activation \| taylor \| random | Basis | **Was:** Wie die Wichtigkeit bestimmt wird.<br>**Nutzen:** Entscheidet, WAS entfernt wird – großer Einfluss auf die Qualität.<br>**Wofür:** activation (mit Daten), magnitude (ohne Daten). |
+| `multiple_of` | Ganzzahl | `1` | ≥ 1 | Experte | **Was:** Rundung der Breite.<br>**Nutzen:** GPU-freundliche Breiten.<br>**Wofür:** 1. |
+
+#### `compress_step:low_rank` (Aliase: `svd`) — Stufe Basis
+
+**Was:** Lineare Schichten per SVD zerlegen.
+
+**Nutzen:** Spart Parameter, wo Matrizen 'eigentlich' niedrigrangig sind.
+
+**Wofür:** Große Projektionen, nach dem Training.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `energy` | Kommazahl | `0.9` | Bereich 0.1 … 1.0 | Basis | **Was:** Anteil der 'Energie' (Σ Singulärwerte²), der erhalten bleibt.<br>**Nutzen:** Höher = genauer, weniger Ersparnis.<br>**Wofür:** 0.85–0.95. |
+| `rank_ratio` | Kommazahl (oder None) | `None` | Bereich 0.01 … 1.0 | Fortgeschritten | **Was:** Fester Rang als Anteil von min(in, out) (statt energy).<br>**Nutzen:** Planbare Größe.<br>**Wofür:** 0.25–0.5. |
+| `targets` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Regex: nur diese Schichten.<br>**Nutzen:** Z. B. nur FFN ('ffn').<br>**Wofür:** None = alle linearen. |
+| `exclude` | Text (oder None) | `'lm_head\|embed\|router'` |  | Fortgeschritten | **Was:** Regex: nie zerlegen.<br>**Nutzen:** Empfindliche Teile schützen.<br>**Wofür:** lm_head\|embed\|router. |
+| `min_saving` | Kommazahl | `0.1` | Bereich 0.0 … 0.9 | Experte | **Was:** Nur zerlegen, wenn mindestens dieser Anteil Parameter gespart wird.<br>**Nutzen:** Verhindert Zerlegung ohne Nutzen.<br>**Wofür:** 0.1. |
+
+#### `compress_step:sparsify` (Aliase: `magnitude_pruning`) — Stufe Basis
+
+**Was:** Unstrukturiertes Pruning (kleinste Gewichte = 0).
+
+**Nutzen:** Hohe Kompressionsraten mit Sparse-Formaten/Zip.
+
+**Wofür:** Speichergröße, Vorbereitung auf Sparse-Kernel.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `sparsity` | Kommazahl | `0.5` | Bereich 0.0 … 0.99 | Basis | **Was:** Anteil der Gewichte, die auf 0 gesetzt werden.<br>**Nutzen:** Mit Sparse-Formaten/Zip kleiner; bis ~50 % oft fast verlustfrei.<br>**Wofür:** 0.3–0.7. |
+| `scope` | Text | `'global'` | Auswahl: global \| layer | Basis | **Was:** Wie die Schwelle bestimmt wird.<br>**Nutzen:** global schont wichtige Schichten.<br>**Wofür:** global. |
+| `targets` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Regex: nur diese Gewichte.<br>**Nutzen:** Selektiv.<br>**Wofür:** None. |
+| `exclude` | Text (oder None) | `'embed\|norm\|lm_head'` |  | Fortgeschritten | **Was:** Regex: auslassen.<br>**Nutzen:** Empfindliche Teile schützen.<br>**Wofür:** embed\|norm\|lm_head. |
+
+#### `compress_step:heal` (Aliase: `distill`, `heilen`) — Stufe Basis
+
+**Was:** Kurze Distillation vom unkomprimierten Original.
+
+**Nutzen:** Holt einen Großteil der durch Pruning verlorenen Qualität zurück.
+
+**Wofür:** Nach jedem stärkeren Strukturschritt.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `steps` | Ganzzahl | `200` | ≥ 1 | Basis | **Was:** Trainingsschritte der Heilung.<br>**Nutzen:** Mehr Schritte holen mehr Qualität zurück.<br>**Wofür:** 100–2000. |
+| `lr` | Kommazahl | `0.0005` | ≥ 0.0 | Basis | **Was:** Lernrate.<br>**Nutzen:** Klein halten – das Modell ist schon trainiert.<br>**Wofür:** 1e-4–1e-3. |
+| `temperature` | Kommazahl | `2.0` | ≥ 0.001 | Basis | **Was:** Distillations-Temperatur.<br>**Nutzen:** Weiche Ziele.<br>**Wofür:** 1–4. |
+| `alpha` | Kommazahl | `0.7` | Bereich 0.0 … 1.0 | Basis | **Was:** Anteil Lehrer-Verlust (Rest: echte Labels/nächstes Token).<br>**Nutzen:** Balance.<br>**Wofür:** 0.5–0.9. |
+| `feature_weight` | Kommazahl | `0.5` | ≥ 0.0 | Basis | **Was:** Gewicht der Feature-Distillation (innere Zustände).<br>**Nutzen:** Hilft nach starkem Strukturumbau.<br>**Wofür:** 0.1–1. |
+| `kd_loss` | Text | `'kl'` | Auswahl: kl \| reverse_kl \| js \| mse | Basis | **Was:** Distillationsverlust.<br>**Nutzen:** kl Standard; reverse_kl für Sprachmodelle.<br>**Wofür:** kl. |
+| `batch_size` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Batchgröße (None = wie im Projekt).<br>**Nutzen:** Speicher vs. Tempo.<br>**Wofür:** None. |
+
+#### `compress_step:finetune` — Stufe Basis
+
+**Was:** Normales Nachtraining.
+
+**Nutzen:** Ohne Lehrer.
+
+**Wofür:** Wenn kein Original vorliegt.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `steps` | Ganzzahl | `200` | ≥ 1 | Basis | **Was:** Trainingsschritte mit dem normalen Paradigma.<br>**Nutzen:** Nachtraining.<br>**Wofür:** 100–1000. |
+| `lr` | Kommazahl | `0.0003` | ≥ 0.0 | Basis | **Was:** Lernrate.<br>**Nutzen:** Klein halten.<br>**Wofür:** 1e-4–5e-4. |
+
+#### `compress_step:quantize` — Stufe Basis
+
+**Was:** Gewichte quantisieren (int8/int4/nf4/pal4/ternary) – wahlweise mit GPTQ/AWQ (Kalibrierungsdaten).
+
+**Nutzen:** ¼ bis ⅛ des Speichers; GPTQ/AWQ erhalten bei 4 Bit deutlich mehr Qualität als einfaches Runden.
+
+**Wofür:** Als letzter Schritt.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `format` | Text | `'int8'` | Auswahl: int8 \| int4 \| nf4 \| pal4 \| ternary | Basis | **Was:** Format der Gewichte.<br>**Nutzen:** int8 ≈ ¼, int4/nf4/pal4 ≈ ⅛ des float32-Speichers; ternary ≈ 1/16 (nur mit Heilung sinnvoll).<br>**Wofür:** int8 (sicher), nf4 (normalverteilte Gewichte), pal4 (k-means-Palette, Apple-artig). |
+| `method` | Text | `'rtn'` | Auswahl: rtn \| clip \| gptq \| awq | Basis | **Was:** Wie die Gewichte gerundet werden.<br>**Nutzen:** Bei 4 Bit entscheidet das Verfahren über viel Qualität: GPTQ/AWQ nutzen Kalibrierungsdaten.<br>**Wofür:** gptq (Standard für 4 Bit), rtn für 8 Bit. |
+| `group_size` | Ganzzahl (oder None) | `64` | ≥ 8 | Basis | **Was:** Gruppengröße der Skalen (None = pro Kanal).<br>**Nutzen:** Kleinere Gruppen = genauer.<br>**Wofür:** 64. |
+| `skip` | Text (oder None) | `'lm_head'` |  | Basis | **Was:** Regex: nicht quantisieren.<br>**Nutzen:** Ausgabeschicht schützen.<br>**Wofür:** lm_head. |
+| `actorder` | Ja/Nein | `False` |  | Experte | **Was:** GPTQ: wichtige Spalten zuerst.<br>**Nutzen:** Leicht bessere Qualität, etwas langsamer.<br>**Wofür:** aus. |
+
+#### `compress_step:quantize_mixed` — Stufe Fortgeschritten
+
+**Was:** Gemischte Bitbreiten: empfindliche Schichten 8 Bit, robuste 4 Bit (oder ternär) nach einem Bit-Budget.
+
+**Nutzen:** Bei gleicher Gesamtgröße deutlich bessere Qualität als überall dieselbe Bitbreite.
+
+**Wofür:** Als letzter Schritt; braucht Kalibrierungsdaten.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `target_bits` | Kommazahl | `5.0` | Bereich 1.6 … 8.0 | Basis | **Was:** Mittlere Bits pro Gewicht (zwischen den gewählten Formaten).<br>**Nutzen:** Empfindliche Schichten bekommen 8 Bit, robuste 4 Bit (oder ternär) – das Budget wird nach Nutzen verteilt.<br>**Wofür:** 5–6 für nahezu verlustfrei, 4.5 knapp. |
+| `method` | Text | `'gptq'` | Auswahl: rtn \| clip \| gptq \| awq | Basis | **Was:** Rundungsverfahren.<br>**Nutzen:** Siehe Schritt 'quantize'.<br>**Wofür:** gptq. |
+| `formats` | Liste[Text] | `['int8', 'int4']` |  | Basis | **Was:** Erlaubte Formate (niedrigste zuerst gefüllt).<br>**Nutzen:** Mit 'ternary' sind sehr kleine Modelle möglich.<br>**Wofür:** ['int8', 'int4']. |
+| `group_size` | Ganzzahl (oder None) | `64` | ≥ 8 | Basis | **Was:** Gruppengröße.<br>**Nutzen:** Genauigkeit vs. Skalen.<br>**Wofür:** 64. |
+| `skip` | Text (oder None) | `'lm_head'` |  | Basis | **Was:** Regex: nicht quantisieren.<br>**Nutzen:** Ausgabeschicht schützen.<br>**Wofür:** lm_head. |
+
+#### `compress_step:dtype` (Aliase: `half`) — Stufe Basis
+
+**Was:** Alle Gewichte in 16 Bit.
+
+**Nutzen:** Halber Speicher, auf GPUs/Apple oft schneller.
+
+**Wofür:** GPU-/Mobil-Deployment.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `dtype` | Text | `'bfloat16'` | Auswahl: float16 \| bfloat16 | Basis | **Was:** Ziel-Datentyp aller Gewichte.<br>**Nutzen:** Halber Speicher; bfloat16 robust, float16 für Mobil-GPUs/Apple.<br>**Wofür:** GPU: bfloat16, Smartphone/Apple: float16. |
+
+#### `compress_step:merge_lora` — Stufe Basis
+
+**Was:** LoRA-Adapter in die Gewichte einrechnen.
+
+**Nutzen:** Keine Zusatzkosten bei der Inferenz.
+
+**Wofür:** Vor dem Export.
+
+
 ### Registry `model`
 
 <a id="registry-model"></a>
@@ -2420,7 +3473,7 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `stem.stride` | Ganzzahl | `1` | ≥ 1 | Basis | **Was:** Schrittweite.<br>**Nutzen:** Frühes Downsampling spart Rechenzeit.<br>**Wofür:** 1 kleine, 2 große Bilder. |
 | `stem.pool` | Text | `'none'` | Auswahl: none \| max | Basis | **Was:** Max-Pooling nach dem Stem.<br>**Nutzen:** Weiteres Downsampling.<br>**Wofür:** ResNet auf ImageNet: max. |
 | `stem.norm` | Komponente aus Registry 'normalization' | `batchnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Basis | **Was:** Normalisierung im Stem.<br>**Nutzen:** Stabilität.<br>**Wofür:** CNNs. |
-| `stem.norm.eps` | Kommazahl | `1e-05` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `stem.norm.eps` | Kommazahl | `1e-05` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `stem.norm.momentum` | Kommazahl (oder None) | `0.1` | Bereich 0.0 … 1.0 | Fortgeschritten | **Was:** Gewicht neuer Batches im laufenden Mittelwert/Varianz.<br>**Nutzen:** Klein = glattere, trägere Statistik; None = kumulativer Durchschnitt.<br>**Wofür:** Kleine/rauschige Batches → kleineres Momentum. |
 | `stem.norm.affine` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala/Verschiebung.<br>**Nutzen:** Wie γ/β.<br>**Wofür:** Standard: an. |
 | `stem.norm.track_running_stats` | Ja/Nein | `True` |  | Experte | **Was:** Laufende Statistik für die Inferenz mitführen.<br>**Nutzen:** Aus → auch bei Inferenz Batch-Statistik (Ergebnis hängt dann vom Batch ab!).<br>**Wofür:** Spezialfälle (z. B. Test-Time-Adaption). |
@@ -2435,7 +3488,7 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `stages.0.groups` | Ganzzahl | `1` | ≥ 1 | Experte | **Was:** Gruppen der Hauptfaltung (ResNeXt-Kardinalität).<br>**Nutzen:** Mehr Gruppen = effizienter.<br>**Wofür:** ResNeXt: 32. |
 | `stages.0.dilation` | Ganzzahl | `1` | ≥ 1 | Experte | **Was:** Dilatation der Hauptfaltung.<br>**Nutzen:** Größeres rezeptives Feld ohne Downsampling.<br>**Wofür:** Segmentierung. |
 | `stages.0.norm` | Komponente aus Registry 'normalization' | `batchnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Basis | **Was:** Normalisierung in den Blöcken.<br>**Nutzen:** BatchNorm Standard; GroupNorm bei kleinen Batches.<br>**Wofür:** CNNs. |
-| `stages.0.norm.eps` | Kommazahl | `1e-05` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `stages.0.norm.eps` | Kommazahl | `1e-05` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `stages.0.norm.momentum` | Kommazahl (oder None) | `0.1` | Bereich 0.0 … 1.0 | Fortgeschritten | **Was:** Gewicht neuer Batches im laufenden Mittelwert/Varianz.<br>**Nutzen:** Klein = glattere, trägere Statistik; None = kumulativer Durchschnitt.<br>**Wofür:** Kleine/rauschige Batches → kleineres Momentum. |
 | `stages.0.norm.affine` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala/Verschiebung.<br>**Nutzen:** Wie γ/β.<br>**Wofür:** Standard: an. |
 | `stages.0.norm.track_running_stats` | Ja/Nein | `True` |  | Experte | **Was:** Laufende Statistik für die Inferenz mitführen.<br>**Nutzen:** Aus → auch bei Inferenz Batch-Statistik (Ergebnis hängt dann vom Batch ab!).<br>**Wofür:** Spezialfälle (z. B. Test-Time-Adaption). |
@@ -2458,7 +3511,7 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `stages.1.groups` | Ganzzahl | `1` | ≥ 1 | Experte | **Was:** Gruppen der Hauptfaltung (ResNeXt-Kardinalität).<br>**Nutzen:** Mehr Gruppen = effizienter.<br>**Wofür:** ResNeXt: 32. |
 | `stages.1.dilation` | Ganzzahl | `1` | ≥ 1 | Experte | **Was:** Dilatation der Hauptfaltung.<br>**Nutzen:** Größeres rezeptives Feld ohne Downsampling.<br>**Wofür:** Segmentierung. |
 | `stages.1.norm` | Komponente aus Registry 'normalization' | `batchnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Basis | **Was:** Normalisierung in den Blöcken.<br>**Nutzen:** BatchNorm Standard; GroupNorm bei kleinen Batches.<br>**Wofür:** CNNs. |
-| `stages.1.norm.eps` | Kommazahl | `1e-05` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `stages.1.norm.eps` | Kommazahl | `1e-05` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `stages.1.norm.momentum` | Kommazahl (oder None) | `0.1` | Bereich 0.0 … 1.0 | Fortgeschritten | **Was:** Gewicht neuer Batches im laufenden Mittelwert/Varianz.<br>**Nutzen:** Klein = glattere, trägere Statistik; None = kumulativer Durchschnitt.<br>**Wofür:** Kleine/rauschige Batches → kleineres Momentum. |
 | `stages.1.norm.affine` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala/Verschiebung.<br>**Nutzen:** Wie γ/β.<br>**Wofür:** Standard: an. |
 | `stages.1.norm.track_running_stats` | Ja/Nein | `True` |  | Experte | **Was:** Laufende Statistik für die Inferenz mitführen.<br>**Nutzen:** Aus → auch bei Inferenz Batch-Statistik (Ergebnis hängt dann vom Batch ab!).<br>**Wofür:** Spezialfälle (z. B. Test-Time-Adaption). |
@@ -2481,7 +3534,7 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `stages.2.groups` | Ganzzahl | `1` | ≥ 1 | Experte | **Was:** Gruppen der Hauptfaltung (ResNeXt-Kardinalität).<br>**Nutzen:** Mehr Gruppen = effizienter.<br>**Wofür:** ResNeXt: 32. |
 | `stages.2.dilation` | Ganzzahl | `1` | ≥ 1 | Experte | **Was:** Dilatation der Hauptfaltung.<br>**Nutzen:** Größeres rezeptives Feld ohne Downsampling.<br>**Wofür:** Segmentierung. |
 | `stages.2.norm` | Komponente aus Registry 'normalization' | `batchnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Basis | **Was:** Normalisierung in den Blöcken.<br>**Nutzen:** BatchNorm Standard; GroupNorm bei kleinen Batches.<br>**Wofür:** CNNs. |
-| `stages.2.norm.eps` | Kommazahl | `1e-05` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `stages.2.norm.eps` | Kommazahl | `1e-05` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `stages.2.norm.momentum` | Kommazahl (oder None) | `0.1` | Bereich 0.0 … 1.0 | Fortgeschritten | **Was:** Gewicht neuer Batches im laufenden Mittelwert/Varianz.<br>**Nutzen:** Klein = glattere, trägere Statistik; None = kumulativer Durchschnitt.<br>**Wofür:** Kleine/rauschige Batches → kleineres Momentum. |
 | `stages.2.norm.affine` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala/Verschiebung.<br>**Nutzen:** Wie γ/β.<br>**Wofür:** Standard: an. |
 | `stages.2.norm.track_running_stats` | Ja/Nein | `True` |  | Experte | **Was:** Laufende Statistik für die Inferenz mitführen.<br>**Nutzen:** Aus → auch bei Inferenz Batch-Statistik (Ergebnis hängt dann vom Batch ab!).<br>**Wofür:** Spezialfälle (z. B. Test-Time-Adaption). |
@@ -2975,6 +4028,7 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `architecture` | Komponente aus Registry 'model' (oder None) | None | Auswahl: autoencoder \| cnn \| ensemble \| pipeline \| fusion \| mixture_of_models \| multitask \| extern \| mlp \| gan \| diffusion \| gnn \| graph \| … | Basis | **Was:** Baukasten-Architektur, in die state_dict/safetensors-Gewichte geladen werden.<br>**Nutzen:** Danach ist das Modell ein normales Baukasten-Modell – mit voller Umbaufreiheit.<br>**Wofür:** Gleiche Form wie das Original (Schlüssel ggf. mit key_map umbenennen). |
 | `key_map` | Zuordnung (dict) | `{}` |  | Fortgeschritten | **Was:** Umbenennung der Gewichtsschlüssel: {Regex: Ersatz}, der Reihe nach angewendet.<br>**Nutzen:** Fremde Namen auf Baukasten-Namen abbilden (z. B. 'transformer.h.' → 'blocks.').<br>**Wofür:** {'^model\\.': '', 'attn.c_proj': 'mixer.attn.o_proj'} |
 | `strict` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Fehlende/überzählige Gewichte als Fehler behandeln.<br>**Nutzen:** Aus: teilweise laden (z. B. neuer Kopf); der Bericht zeigt, was fehlte.<br>**Wofür:** an. |
+| `trust_remote_code` | Ja/Nein | `False` |  | Experte | **Was:** Beim Hugging-Face-Import Python-Code aus dem Modellordner ausführen lassen.<br>**Nutzen:** Standardmäßig wird nie fremder Code ausgeführt – nur Gewichte werden gelesen.<br>**Wofür:** Nur bei Modellen aus vertrauenswürdiger Quelle. |
 | `hf_task` | Text | `'auto'` | Auswahl: auto \| causal_lm \| base \| sequence_classification | Experte | **Was:** Welche Hugging-Face-Modellklasse geladen wird.<br>**Nutzen:** Bestimmt den Ausgabekopf.<br>**Wofür:** auto. |
 | `input_shape` | Liste[Ganzzahl] | `[1, 16]` | ≥ 1 | Basis | **Was:** Form einer Beispiel-Eingabe (für Darstellung, Messung, Export).<br>**Nutzen:** Fremde Modelle kennen ihre Eingabe nicht.<br>**Wofür:** Text: [1, 16]; Bild: [1, 3, 224, 224]; Tabelle: [1, 20]. |
 | `input_dtype` | Text | `'long'` | Auswahl: long \| float32 | Basis | **Was:** Datentyp der Beispiel-Eingabe.<br>**Nutzen:** Tokens: long; Messwerte/Bilder: float32.<br>**Wofür:** Je nach Modell. |
@@ -3071,7 +4125,7 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `generator.layer.activation.inplace` | Ja/Nein | `False` |  | Experte | **Was:** Ergebnis direkt in den Eingabespeicher schreiben.<br>**Nutzen:** Spart etwas Speicher, kann aber mit Autograd kollidieren, wenn die Eingabe noch gebraucht wird.<br>**Wofür:** Speicheroptimierung bei sehr großen Aktivierungen.<br>**Tipp:** Im Zweifel aus lassen – Fehler äußern sich als RuntimeError beim Backward. |
 | `generator.layer.activation.negative_slope` | Kommazahl | `0.01` |  | Basis | **Was:** Steigung für negative Eingaben.<br>**Nutzen:** Verhindert 'tote' Neuronen, weil auch negative Werte einen kleinen Gradienten liefern.<br>**Wofür:** Tiefe Netze, GAN-Diskriminatoren (dort oft 0.2).<br>**Tipp:** 0.01 Standard, 0.1–0.3 bei GANs. 0 entspricht ReLU. |
 | `generator.layer.norm` | Komponente aus Registry 'normalization' (oder None) | `batchnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Basis | **Was:** Normalisierung (None = keine).<br>**Nutzen:** Stabilisiert tiefe MLPs; batchnorm bei großen Batches, layernorm sonst.<br>**Wofür:** Tiefe MLPs (> 4 Schichten). |
-| `generator.layer.norm.eps` | Kommazahl | `1e-05` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `generator.layer.norm.eps` | Kommazahl | `1e-05` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `generator.layer.norm.momentum` | Kommazahl (oder None) | `0.1` | Bereich 0.0 … 1.0 | Fortgeschritten | **Was:** Gewicht neuer Batches im laufenden Mittelwert/Varianz.<br>**Nutzen:** Klein = glattere, trägere Statistik; None = kumulativer Durchschnitt.<br>**Wofür:** Kleine/rauschige Batches → kleineres Momentum. |
 | `generator.layer.norm.affine` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala/Verschiebung.<br>**Nutzen:** Wie γ/β.<br>**Wofür:** Standard: an. |
 | `generator.layer.norm.track_running_stats` | Ja/Nein | `True` |  | Experte | **Was:** Laufende Statistik für die Inferenz mitführen.<br>**Nutzen:** Aus → auch bei Inferenz Batch-Statistik (Ergebnis hängt dann vom Batch ab!).<br>**Wofür:** Spezialfälle (z. B. Test-Time-Adaption). |
@@ -3147,7 +4201,7 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `num_blocks` | Ganzzahl | `3` | ≥ 1 | Basis | **Was:** Residual-Blöcke im Denoiser.<br>**Nutzen:** Tiefe.<br>**Wofür:** 2–8. |
 | `activation` | Komponente aus Registry 'activation' | `silu` | Auswahl: relu \| leaky_relu \| prelu \| rrelu \| elu \| celu \| selu \| gelu \| quick_gelu \| silu \| swish \| mish \| tanh \| sigmoid \| … | Basis | **Was:** Aktivierung.<br>**Nutzen:** Nichtlinearität.<br>**Wofür:** silu (Standard). |
 | `norm` | Komponente aus Registry 'normalization' | `layernorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Basis | **Was:** Normalisierung.<br>**Nutzen:** Stabilität.<br>**Wofür:** layernorm. |
-| `norm.eps` | Kommazahl | `1e-05` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `norm.eps` | Kommazahl | `1e-05` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `norm.elementwise_affine` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala (γ) und Verschiebung (β) pro Feature.<br>**Nutzen:** Gibt dem Netz die Möglichkeit, die Normalisierung teilweise rückgängig zu machen.<br>**Wofür:** Fast immer an; aus für parameterfreie Normierung. |
 | `norm.bias` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Verschiebung β verwenden.<br>**Nutzen:** Ohne Bias etwas weniger Parameter; manche LLMs verzichten darauf.<br>**Wofür:** Moderne Transformer (oft ohne Bias). |
 | `dropout` | Kommazahl | `0.0` | Bereich 0.0 … 1.0 | Basis | **Was:** Dropout.<br>**Nutzen:** Regularisierung.<br>**Wofür:** Kleine Daten: 0.1. |
@@ -3244,7 +4298,7 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `nodes.0.layer.out_features` | Ganzzahl | `64` | ≥ 1 | Basis | **Was:** Anzahl Ausgabe-Features.<br>**Nutzen:** Breite der Schicht.<br>**Wofür:** Jede lineare Schicht. |
 | `nodes.0.layer.bias` | Ja/Nein | `True` |  | Basis | **Was:** Bias-Vektor addieren.<br>**Nutzen:** Verschiebt die Ausgabe; fast immer sinnvoll.<br>**Wofür:** Standard. |
 | `nodes.0.inputs` | Liste[Text] | `[]` |  | Basis | **Was:** Namen der Eingänge/Knoten, die hier hineinfließen (leer = vorheriger Knoten).<br>**Nutzen:** Definiert die Kanten des Graphen.<br>**Wofür:** Verzweigungen, Skip-Verbindungen. |
-| `nodes.0.merge` | Komponente aus Registry 'merge' | `concat` | Auswahl: concat \| add \| mul \| mean \| max \| stack \| weighted_sum \| gated \| first | Basis | **Was:** Zusammenführung bei mehreren Eingängen.<br>**Nutzen:** concat, add (Residual), mul, gated ...<br>**Wofür:** Nur bei > 1 Eingang. |
+| `nodes.0.merge` | Komponente aus Registry 'merge' | `concat` | Auswahl: concat \| add \| mul \| mean \| max \| stack \| weighted_sum \| gated \| first \| formel | Basis | **Was:** Zusammenführung bei mehreren Eingängen.<br>**Nutzen:** concat, add (Residual), mul, gated ...<br>**Wofür:** Nur bei > 1 Eingang. |
 | `nodes.0.merge.dim` | Ganzzahl | `-1` |  | Basis | **Was:** Achse, entlang der verkettet wird (-1 = Features, 1 = Kanäle bei CNNs).<br>**Nutzen:** Bestimmt, wie Informationen nebeneinander gelegt werden.<br>**Wofür:** Fusion, DenseNet, U-Net. |
 | `nodes.0.repeat` | Ganzzahl | `1` | ≥ 1 | Basis | **Was:** Schicht n-mal hintereinander (je eigene Gewichte).<br>**Nutzen:** Kompakt für wiederholte Blöcke.<br>**Wofür:** 6× transformer_block. |
 | `nodes.0.share_weights_with` | Text (oder None) | `None` |  | Experte | **Was:** Gewichte mit einem früheren Knoten teilen (gleiche Schicht, gleiche Parameter).<br>**Nutzen:** Siamesische Netze, Gewichtsbindung.<br>**Wofür:** Muss formkompatibel sein. |
@@ -3254,7 +4308,7 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `nodes.1.layer.activation` | Komponente aus Registry 'activation' | `gelu` | Auswahl: relu \| leaky_relu \| prelu \| rrelu \| elu \| celu \| selu \| gelu \| quick_gelu \| silu \| swish \| mish \| tanh \| sigmoid \| … | Basis | **Was:** Aktivierungsfunktion.<br>**Nutzen:** Siehe Registry 'activation'.<br>**Wofür:** Überall. |
 | `nodes.1.layer.activation.approximate` | Text | `'none'` | Auswahl: none \| tanh | Fortgeschritten | **Was:** Berechnungsart der GELU.<br>**Nutzen:** Die tanh-Näherung ist auf mancher Hardware schneller, numerisch minimal anders.<br>**Wofür:** Kompatibilität mit vortrainierten Gewichten (GPT-2 nutzt tanh). |
 | `nodes.1.inputs` | Liste[Text] | `[]` |  | Basis | **Was:** Namen der Eingänge/Knoten, die hier hineinfließen (leer = vorheriger Knoten).<br>**Nutzen:** Definiert die Kanten des Graphen.<br>**Wofür:** Verzweigungen, Skip-Verbindungen. |
-| `nodes.1.merge` | Komponente aus Registry 'merge' | `concat` | Auswahl: concat \| add \| mul \| mean \| max \| stack \| weighted_sum \| gated \| first | Basis | **Was:** Zusammenführung bei mehreren Eingängen.<br>**Nutzen:** concat, add (Residual), mul, gated ...<br>**Wofür:** Nur bei > 1 Eingang. |
+| `nodes.1.merge` | Komponente aus Registry 'merge' | `concat` | Auswahl: concat \| add \| mul \| mean \| max \| stack \| weighted_sum \| gated \| first \| formel | Basis | **Was:** Zusammenführung bei mehreren Eingängen.<br>**Nutzen:** concat, add (Residual), mul, gated ...<br>**Wofür:** Nur bei > 1 Eingang. |
 | `nodes.1.merge.dim` | Ganzzahl | `-1` |  | Basis | **Was:** Achse, entlang der verkettet wird (-1 = Features, 1 = Kanäle bei CNNs).<br>**Nutzen:** Bestimmt, wie Informationen nebeneinander gelegt werden.<br>**Wofür:** Fusion, DenseNet, U-Net. |
 | `nodes.1.repeat` | Ganzzahl | `1` | ≥ 1 | Basis | **Was:** Schicht n-mal hintereinander (je eigene Gewichte).<br>**Nutzen:** Kompakt für wiederholte Blöcke.<br>**Wofür:** 6× transformer_block. |
 | `nodes.1.share_weights_with` | Text (oder None) | `None` |  | Experte | **Was:** Gewichte mit einem früheren Knoten teilen (gleiche Schicht, gleiche Parameter).<br>**Nutzen:** Siamesische Netze, Gewichtsbindung.<br>**Wofür:** Muss formkompatibel sein. |
@@ -3264,7 +4318,7 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `nodes.2.layer.out_features` | Ganzzahl | `1` | ≥ 1 | Basis | **Was:** Anzahl Ausgabe-Features.<br>**Nutzen:** Breite der Schicht.<br>**Wofür:** Jede lineare Schicht. |
 | `nodes.2.layer.bias` | Ja/Nein | `True` |  | Basis | **Was:** Bias-Vektor addieren.<br>**Nutzen:** Verschiebt die Ausgabe; fast immer sinnvoll.<br>**Wofür:** Standard. |
 | `nodes.2.inputs` | Liste[Text] | `[]` |  | Basis | **Was:** Namen der Eingänge/Knoten, die hier hineinfließen (leer = vorheriger Knoten).<br>**Nutzen:** Definiert die Kanten des Graphen.<br>**Wofür:** Verzweigungen, Skip-Verbindungen. |
-| `nodes.2.merge` | Komponente aus Registry 'merge' | `concat` | Auswahl: concat \| add \| mul \| mean \| max \| stack \| weighted_sum \| gated \| first | Basis | **Was:** Zusammenführung bei mehreren Eingängen.<br>**Nutzen:** concat, add (Residual), mul, gated ...<br>**Wofür:** Nur bei > 1 Eingang. |
+| `nodes.2.merge` | Komponente aus Registry 'merge' | `concat` | Auswahl: concat \| add \| mul \| mean \| max \| stack \| weighted_sum \| gated \| first \| formel | Basis | **Was:** Zusammenführung bei mehreren Eingängen.<br>**Nutzen:** concat, add (Residual), mul, gated ...<br>**Wofür:** Nur bei > 1 Eingang. |
 | `nodes.2.merge.dim` | Ganzzahl | `-1` |  | Basis | **Was:** Achse, entlang der verkettet wird (-1 = Features, 1 = Kanäle bei CNNs).<br>**Nutzen:** Bestimmt, wie Informationen nebeneinander gelegt werden.<br>**Wofür:** Fusion, DenseNet, U-Net. |
 | `nodes.2.repeat` | Ganzzahl | `1` | ≥ 1 | Basis | **Was:** Schicht n-mal hintereinander (je eigene Gewichte).<br>**Nutzen:** Kompakt für wiederholte Blöcke.<br>**Wofür:** 6× transformer_block. |
 | `nodes.2.share_weights_with` | Text (oder None) | `None` |  | Experte | **Was:** Gewichte mit einem früheren Knoten teilen (gleiche Schicht, gleiche Parameter).<br>**Nutzen:** Siamesische Netze, Gewichtsbindung.<br>**Wofür:** Muss formkompatibel sein. |
@@ -3422,7 +4476,7 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `n_encoder_layers` | Ganzzahl (oder None) | `None` | ≥ 1 | Basis | **Was:** Encoder-Blöcke (nur encoder_decoder; None = n_layers).<br>**Nutzen:** Getrennte Tiefe für Lesen/Schreiben.<br>**Wofür:** T5: gleich. |
 | `max_seq_len` | Ganzzahl | `256` | ≥ 1 | Basis | **Was:** Maximale Sequenzlänge.<br>**Nutzen:** Größe von Positionstabellen; längere Eingaben nicht möglich (außer RoPE/ALiBi).<br>**Wofür:** Kontextlänge der Anwendung. |
 | `block` | Unter-Konfiguration Transformer-Block | ⟶ TransformerBlockConfig |  | Basis | **Was:** Bauplan eines Transformer-Blocks (Mixer + FFN mit Residualverbindungen).<br>**Nutzen:** Gilt für alle Schichten; einzelne Schichten weichen über layer_overrides ab.<br>**Wofür:** Jede Transformer-Variante. |
-| `block.mixer` | Komponente aus Registry 'sequence_mixer' | `attention` | Auswahl: attention \| ssm \| rnn \| conv \| fourier \| none | Basis | **Was:** Mixer: tauscht Information zwischen Positionen aus (Attention, SSM, RNN, Faltung ...).<br>**Nutzen:** Bestimmt Kosten und Reichweite; pro Schicht wählbar → Hybride.<br>**Wofür:** Standard: attention. Lange Sequenzen: ssm. Hybride über layer_overrides.<br>**Tipp:** Bei 'attention' liegen die Attention-Einstellungen direkt unter mixer.* (z. B. mixer.num_heads). |
+| `block.mixer` | Komponente aus Registry 'sequence_mixer' | `attention` | Auswahl: attention \| ssm \| rnn \| conv \| fourier \| none \| diff_attention \| retention \| hyena | Basis | **Was:** Mixer: tauscht Information zwischen Positionen aus (Attention, SSM, RNN, Faltung ...).<br>**Nutzen:** Bestimmt Kosten und Reichweite; pro Schicht wählbar → Hybride.<br>**Wofür:** Standard: attention. Lange Sequenzen: ssm. Hybride über layer_overrides.<br>**Tipp:** Bei 'attention' liegen die Attention-Einstellungen direkt unter mixer.* (z. B. mixer.num_heads). |
 | `block.mixer.num_heads` | Ganzzahl | `8` | ≥ 1 | Basis | **Was:** Anzahl paralleler Attention-Köpfe.<br>**Nutzen:** Jeder Kopf kann andere Beziehungen lernen (Syntax, Nähe, Bezüge ...).<br>**Wofür:** Alle Attention-Modelle.<br>**Tipp:** Faustregel: head_dim (= d_model / num_heads) zwischen 32 und 128. |
 | `block.mixer.num_kv_heads` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Anzahl Key/Value-Köpfe (Grouped-Query-Attention). None = num_heads.<br>**Nutzen:** Weniger KV-Köpfe sparen Parameter und vor allem KV-Cache-Speicher bei der Generierung.<br>**Wofür:** Große Sprachmodelle (LLaMA-2-70B: 8 KV-Köpfe bei 64 Köpfen). 1 = Multi-Query-Attention.<br>**Tipp:** num_heads muss durch num_kv_heads teilbar sein. |
 | `block.mixer.head_dim` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Dimension pro Kopf. None = d_model / num_heads.<br>**Nutzen:** Entkoppelt Kopfgröße von Modellbreite (z. B. mehr Köpfe ohne Breitenänderung).<br>**Wofür:** Feintuning der Kapazität. |
@@ -3443,10 +4497,11 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `block.mixer.output_gate` | Ja/Nein | `False` |  | Experimentell | **Was:** Ausgabe jedes Kopfes mit sigmoid(W·x) gaten ('gated attention').<br>**Nutzen:** Reduziert 'Attention Sinks' und Aktivierungsausreißer, verbessert Stabilität.<br>**Wofür:** Neuere LLM-Forschung (Qwen3-Next). |
 | `block.mixer.kv_compression_dim` | Ganzzahl (oder None) | `None` | ≥ 1 | Experte | **Was:** MLA-lite: Keys/Values entstehen aus einem gemeinsamen, komprimierten Latent-Vektor dieser Größe.<br>**Nutzen:** Der KV-Cache speichert nur noch den Latent-Vektor (r statt 2·H_kv·head_dim Werte pro Token) – oft 4–16× weniger Cache-Speicher; zusätzlich weniger Parameter.<br>**Wofür:** Lange Kontexte, Generierung mit großen Batches (DeepSeek-V2/V3 Multi-Head Latent Attention).<br>**Tipp:** Vereinfachte Variante: RoPE wird auf die rekonstruierten Keys angewandt (keine entkoppelten RoPE-Köpfe). |
 | `block.mixer.kv_latent_norm` | Komponente aus Registry 'normalization' | `rmsnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Experte | **Was:** Normalisierung des MLA-Latent-Vektors (nur mit kv_compression_dim).<br>**Nutzen:** Stabilisiert die Rekonstruktion von Keys/Values.<br>**Wofür:** DeepSeek: RMSNorm. |
-| `block.mixer.kv_latent_norm.eps` | Kommazahl | `1e-06` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `block.mixer.kv_latent_norm.eps` | Kommazahl | `1e-06` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `block.mixer.kv_latent_norm.learnable` | Ja/Nein | `True` |  | Experte | **Was:** Lernbare Skala pro Feature.<br>**Nutzen:** Wie γ bei LayerNorm.<br>**Wofür:** Standard: an. |
 | `block.mixer.kv_latent_norm.scale_offset` | Ja/Nein | `False` |  | Experte | **Was:** Skala als (1 + w) parametrisieren, w startet bei 0.<br>**Nutzen:** Weight-Decay zieht die Skala Richtung 1 statt Richtung 0.<br>**Wofür:** Gemma-Stil. |
 | `block.mixer.kv_latent_norm.compute_in_fp32` | Ja/Nein | `True` |  | Experte | **Was:** Normalisierung intern in 32-Bit rechnen.<br>**Nutzen:** Verhindert Genauigkeitsverlust bei fp16/bf16-Training.<br>**Wofür:** Mixed-Precision-Training. |
+| `block.mixer.kv_cache_expanded` | Ja/Nein | `False` |  | Experte | **Was:** MLA-lite: statt des Latents die fertig rekonstruierten (und gedrehten) Keys/Values cachen.<br>**Nutzen:** Der Latent-Cache muss in jedem Dekodier-Schritt alle bisherigen Positionen neu aufwärts projizieren und drehen – der Aufwand wächst mit der Länge. Der erweiterte Cache rechnet nur die neue Position (gleiche Ausgabe), braucht aber wieder den normalen KV-Speicher.<br>**Wofür:** Schnelles Dekodieren wichtiger als Cache-Größe. |
 | `block.cross_attention` | Unter-Konfiguration Attention | ⟶ AttentionConfig |  | Fortgeschritten | **Was:** Cross-Attention der Decoder-Blöcke (nur encoder_decoder).<br>**Nutzen:** Lässt den Decoder auf die Encoder-Ausgabe schauen.<br>**Wofür:** Übersetzung, Zusammenfassung, Seq2Seq. |
 | `block.cross_attention.num_heads` | Ganzzahl | `8` | ≥ 1 | Fortgeschritten | **Was:** Anzahl paralleler Attention-Köpfe.<br>**Nutzen:** Jeder Kopf kann andere Beziehungen lernen (Syntax, Nähe, Bezüge ...).<br>**Wofür:** Alle Attention-Modelle.<br>**Tipp:** Faustregel: head_dim (= d_model / num_heads) zwischen 32 und 128. |
 | `block.cross_attention.num_kv_heads` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Anzahl Key/Value-Köpfe (Grouped-Query-Attention). None = num_heads.<br>**Nutzen:** Weniger KV-Köpfe sparen Parameter und vor allem KV-Cache-Speicher bei der Generierung.<br>**Wofür:** Große Sprachmodelle (LLaMA-2-70B: 8 KV-Köpfe bei 64 Köpfen). 1 = Multi-Query-Attention.<br>**Tipp:** num_heads muss durch num_kv_heads teilbar sein. |
@@ -3468,10 +4523,11 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `block.cross_attention.output_gate` | Ja/Nein | `False` |  | Experimentell | **Was:** Ausgabe jedes Kopfes mit sigmoid(W·x) gaten ('gated attention').<br>**Nutzen:** Reduziert 'Attention Sinks' und Aktivierungsausreißer, verbessert Stabilität.<br>**Wofür:** Neuere LLM-Forschung (Qwen3-Next). |
 | `block.cross_attention.kv_compression_dim` | Ganzzahl (oder None) | `None` | ≥ 1 | Experte | **Was:** MLA-lite: Keys/Values entstehen aus einem gemeinsamen, komprimierten Latent-Vektor dieser Größe.<br>**Nutzen:** Der KV-Cache speichert nur noch den Latent-Vektor (r statt 2·H_kv·head_dim Werte pro Token) – oft 4–16× weniger Cache-Speicher; zusätzlich weniger Parameter.<br>**Wofür:** Lange Kontexte, Generierung mit großen Batches (DeepSeek-V2/V3 Multi-Head Latent Attention).<br>**Tipp:** Vereinfachte Variante: RoPE wird auf die rekonstruierten Keys angewandt (keine entkoppelten RoPE-Köpfe). |
 | `block.cross_attention.kv_latent_norm` | Komponente aus Registry 'normalization' | `rmsnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Experte | **Was:** Normalisierung des MLA-Latent-Vektors (nur mit kv_compression_dim).<br>**Nutzen:** Stabilisiert die Rekonstruktion von Keys/Values.<br>**Wofür:** DeepSeek: RMSNorm. |
-| `block.cross_attention.kv_latent_norm.eps` | Kommazahl | `1e-06` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `block.cross_attention.kv_latent_norm.eps` | Kommazahl | `1e-06` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `block.cross_attention.kv_latent_norm.learnable` | Ja/Nein | `True` |  | Experte | **Was:** Lernbare Skala pro Feature.<br>**Nutzen:** Wie γ bei LayerNorm.<br>**Wofür:** Standard: an. |
 | `block.cross_attention.kv_latent_norm.scale_offset` | Ja/Nein | `False` |  | Experte | **Was:** Skala als (1 + w) parametrisieren, w startet bei 0.<br>**Nutzen:** Weight-Decay zieht die Skala Richtung 1 statt Richtung 0.<br>**Wofür:** Gemma-Stil. |
 | `block.cross_attention.kv_latent_norm.compute_in_fp32` | Ja/Nein | `True` |  | Experte | **Was:** Normalisierung intern in 32-Bit rechnen.<br>**Nutzen:** Verhindert Genauigkeitsverlust bei fp16/bf16-Training.<br>**Wofür:** Mixed-Precision-Training. |
+| `block.cross_attention.kv_cache_expanded` | Ja/Nein | `False` |  | Experte | **Was:** MLA-lite: statt des Latents die fertig rekonstruierten (und gedrehten) Keys/Values cachen.<br>**Nutzen:** Der Latent-Cache muss in jedem Dekodier-Schritt alle bisherigen Positionen neu aufwärts projizieren und drehen – der Aufwand wächst mit der Länge. Der erweiterte Cache rechnet nur die neue Position (gleiche Ausgabe), braucht aber wieder den normalen KV-Speicher.<br>**Wofür:** Schnelles Dekodieren wichtiger als Cache-Größe. |
 | `block.ffn` | Komponente aus Registry 'feedforward' | `glu` | Auswahl: mlp \| glu \| moe \| kan \| none | Basis | **Was:** Feed-Forward-Teil (mlp, glu/SwiGLU, moe, none).<br>**Nutzen:** Positionsweise Verarbeitung – hier steckt die meiste Kapazität.<br>**Wofür:** glu (SwiGLU) ist moderner Standard; moe für sehr große Kapazität. |
 | `block.ffn.hidden_mult` | Kommazahl | `2.6666666666666665` | ≥ 0.01 | Basis | **Was:** Breite relativ zu d_model (GLU hat 3 Matrizen → Standard 8/3 hält die Parameter wie MLP mit 4).<br>**Nutzen:** Mehr Breite = mehr Kapazität.<br>**Wofür:** LLaMA: 8/3 (aufgerundet auf multiple_of). |
 | `block.ffn.hidden_dim` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Exakte Breite der versteckten Schicht (überschreibt hidden_mult).<br>**Nutzen:** Für exakte Nachbauten bekannter Architekturen.<br>**Wofür:** Gewichte-Import, exakte Parameterzahlen. |
@@ -3480,7 +4536,7 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `block.ffn.bias` | Ja/Nein | `False` |  | Fortgeschritten | **Was:** Bias in den linearen Schichten.<br>**Nutzen:** Moderne LLMs verzichten darauf.<br>**Wofür:** Kompatibilität. |
 | `block.ffn.dropout` | Kommazahl | `0.0` | Bereich 0.0 … 1.0 | Basis | **Was:** Dropout nach der Aktivierung (innerhalb des FFN).<br>**Nutzen:** Regularisiert die versteckte Schicht.<br>**Wofür:** Kleine Datensätze. |
 | `block.norm` | Komponente aus Registry 'normalization' | `rmsnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Basis | **Was:** Normalisierung in den Residual-Zweigen.<br>**Nutzen:** Stabilisiert das Training.<br>**Wofür:** rmsnorm (modern), layernorm (klassisch). |
-| `block.norm.eps` | Kommazahl | `1e-06` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `block.norm.eps` | Kommazahl | `1e-06` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `block.norm.learnable` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala pro Feature.<br>**Nutzen:** Wie γ bei LayerNorm.<br>**Wofür:** Standard: an. |
 | `block.norm.scale_offset` | Ja/Nein | `False` |  | Experte | **Was:** Skala als (1 + w) parametrisieren, w startet bei 0.<br>**Nutzen:** Weight-Decay zieht die Skala Richtung 1 statt Richtung 0.<br>**Wofür:** Gemma-Stil. |
 | `block.norm.compute_in_fp32` | Ja/Nein | `True` |  | Experte | **Was:** Normalisierung intern in 32-Bit rechnen.<br>**Nutzen:** Verhindert Genauigkeitsverlust bei fp16/bf16-Training.<br>**Wofür:** Mixed-Precision-Training. |
@@ -3556,7 +4612,7 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `n_encoder_layers` | Ganzzahl (oder None) | `None` | ≥ 1 | Basis | **Was:** Encoder-Blöcke (nur encoder_decoder; None = n_layers).<br>**Nutzen:** Getrennte Tiefe für Lesen/Schreiben.<br>**Wofür:** T5: gleich. |
 | `max_seq_len` | Ganzzahl | `256` | ≥ 1 | Basis | **Was:** Maximale Sequenzlänge.<br>**Nutzen:** Größe von Positionstabellen; längere Eingaben nicht möglich (außer RoPE/ALiBi).<br>**Wofür:** Kontextlänge der Anwendung. |
 | `block` | Unter-Konfiguration Transformer-Block | ⟶ TransformerBlockConfig |  | Basis | **Was:** Bauplan eines Transformer-Blocks (Mixer + FFN mit Residualverbindungen).<br>**Nutzen:** Gilt für alle Schichten; einzelne Schichten weichen über layer_overrides ab.<br>**Wofür:** Jede Transformer-Variante. |
-| `block.mixer` | Komponente aus Registry 'sequence_mixer' | `ssm` | Auswahl: attention \| ssm \| rnn \| conv \| fourier \| none | Basis | **Was:** Mixer: tauscht Information zwischen Positionen aus (Attention, SSM, RNN, Faltung ...).<br>**Nutzen:** Bestimmt Kosten und Reichweite; pro Schicht wählbar → Hybride.<br>**Wofür:** Standard: attention. Lange Sequenzen: ssm. Hybride über layer_overrides.<br>**Tipp:** Bei 'attention' liegen die Attention-Einstellungen direkt unter mixer.* (z. B. mixer.num_heads). |
+| `block.mixer` | Komponente aus Registry 'sequence_mixer' | `ssm` | Auswahl: attention \| ssm \| rnn \| conv \| fourier \| none \| diff_attention \| retention \| hyena | Basis | **Was:** Mixer: tauscht Information zwischen Positionen aus (Attention, SSM, RNN, Faltung ...).<br>**Nutzen:** Bestimmt Kosten und Reichweite; pro Schicht wählbar → Hybride.<br>**Wofür:** Standard: attention. Lange Sequenzen: ssm. Hybride über layer_overrides.<br>**Tipp:** Bei 'attention' liegen die Attention-Einstellungen direkt unter mixer.* (z. B. mixer.num_heads). |
 | `block.mixer.d_state` | Ganzzahl | `16` | ≥ 1 | Fortgeschritten | **Was:** Größe des inneren Zustands pro Kanal (N).<br>**Nutzen:** Mehr Zustand = mehr Gedächtniskapazität, mehr Rechenaufwand.<br>**Wofür:** Mamba: 16. |
 | `block.mixer.expand` | Kommazahl | `2.0` | ≥ 0.25 | Fortgeschritten | **Was:** Aufweitung der inneren Breite (E = expand · d_model).<br>**Nutzen:** Kapazität des Blocks.<br>**Wofür:** Mamba: 2. |
 | `block.mixer.d_conv` | Ganzzahl | `4` | ≥ 1 | Fortgeschritten | **Was:** Kernelgröße der kurzen kausalen Faltung vor dem Scan.<br>**Nutzen:** Erfasst lokale Muster, bevor der Zustand aktualisiert wird.<br>**Wofür:** Mamba: 4. |
@@ -3591,13 +4647,14 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `block.cross_attention.output_gate` | Ja/Nein | `False` |  | Experimentell | **Was:** Ausgabe jedes Kopfes mit sigmoid(W·x) gaten ('gated attention').<br>**Nutzen:** Reduziert 'Attention Sinks' und Aktivierungsausreißer, verbessert Stabilität.<br>**Wofür:** Neuere LLM-Forschung (Qwen3-Next). |
 | `block.cross_attention.kv_compression_dim` | Ganzzahl (oder None) | `None` | ≥ 1 | Experte | **Was:** MLA-lite: Keys/Values entstehen aus einem gemeinsamen, komprimierten Latent-Vektor dieser Größe.<br>**Nutzen:** Der KV-Cache speichert nur noch den Latent-Vektor (r statt 2·H_kv·head_dim Werte pro Token) – oft 4–16× weniger Cache-Speicher; zusätzlich weniger Parameter.<br>**Wofür:** Lange Kontexte, Generierung mit großen Batches (DeepSeek-V2/V3 Multi-Head Latent Attention).<br>**Tipp:** Vereinfachte Variante: RoPE wird auf die rekonstruierten Keys angewandt (keine entkoppelten RoPE-Köpfe). |
 | `block.cross_attention.kv_latent_norm` | Komponente aus Registry 'normalization' | `rmsnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Experte | **Was:** Normalisierung des MLA-Latent-Vektors (nur mit kv_compression_dim).<br>**Nutzen:** Stabilisiert die Rekonstruktion von Keys/Values.<br>**Wofür:** DeepSeek: RMSNorm. |
-| `block.cross_attention.kv_latent_norm.eps` | Kommazahl | `1e-06` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `block.cross_attention.kv_latent_norm.eps` | Kommazahl | `1e-06` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `block.cross_attention.kv_latent_norm.learnable` | Ja/Nein | `True` |  | Experte | **Was:** Lernbare Skala pro Feature.<br>**Nutzen:** Wie γ bei LayerNorm.<br>**Wofür:** Standard: an. |
 | `block.cross_attention.kv_latent_norm.scale_offset` | Ja/Nein | `False` |  | Experte | **Was:** Skala als (1 + w) parametrisieren, w startet bei 0.<br>**Nutzen:** Weight-Decay zieht die Skala Richtung 1 statt Richtung 0.<br>**Wofür:** Gemma-Stil. |
 | `block.cross_attention.kv_latent_norm.compute_in_fp32` | Ja/Nein | `True` |  | Experte | **Was:** Normalisierung intern in 32-Bit rechnen.<br>**Nutzen:** Verhindert Genauigkeitsverlust bei fp16/bf16-Training.<br>**Wofür:** Mixed-Precision-Training. |
+| `block.cross_attention.kv_cache_expanded` | Ja/Nein | `False` |  | Experte | **Was:** MLA-lite: statt des Latents die fertig rekonstruierten (und gedrehten) Keys/Values cachen.<br>**Nutzen:** Der Latent-Cache muss in jedem Dekodier-Schritt alle bisherigen Positionen neu aufwärts projizieren und drehen – der Aufwand wächst mit der Länge. Der erweiterte Cache rechnet nur die neue Position (gleiche Ausgabe), braucht aber wieder den normalen KV-Speicher.<br>**Wofür:** Schnelles Dekodieren wichtiger als Cache-Größe. |
 | `block.ffn` | Komponente aus Registry 'feedforward' | `none` | Auswahl: mlp \| glu \| moe \| kan \| none | Basis | **Was:** Feed-Forward-Teil (mlp, glu/SwiGLU, moe, none).<br>**Nutzen:** Positionsweise Verarbeitung – hier steckt die meiste Kapazität.<br>**Wofür:** glu (SwiGLU) ist moderner Standard; moe für sehr große Kapazität. |
 | `block.norm` | Komponente aus Registry 'normalization' | `rmsnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Basis | **Was:** Normalisierung in den Residual-Zweigen.<br>**Nutzen:** Stabilisiert das Training.<br>**Wofür:** rmsnorm (modern), layernorm (klassisch). |
-| `block.norm.eps` | Kommazahl | `1e-06` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `block.norm.eps` | Kommazahl | `1e-06` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `block.norm.learnable` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala pro Feature.<br>**Nutzen:** Wie γ bei LayerNorm.<br>**Wofür:** Standard: an. |
 | `block.norm.scale_offset` | Ja/Nein | `False` |  | Experte | **Was:** Skala als (1 + w) parametrisieren, w startet bei 0.<br>**Nutzen:** Weight-Decay zieht die Skala Richtung 1 statt Richtung 0.<br>**Wofür:** Gemma-Stil. |
 | `block.norm.compute_in_fp32` | Ja/Nein | `True` |  | Experte | **Was:** Normalisierung intern in 32-Bit rechnen.<br>**Nutzen:** Verhindert Genauigkeitsverlust bei fp16/bf16-Training.<br>**Wofür:** Mixed-Precision-Training. |
@@ -3665,7 +4722,7 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `n_encoder_layers` | Ganzzahl (oder None) | `None` | ≥ 1 | Basis | **Was:** Encoder-Blöcke (nur encoder_decoder; None = n_layers).<br>**Nutzen:** Getrennte Tiefe für Lesen/Schreiben.<br>**Wofür:** T5: gleich. |
 | `max_seq_len` | Ganzzahl | `256` | ≥ 1 | Basis | **Was:** Maximale Sequenzlänge.<br>**Nutzen:** Größe von Positionstabellen; längere Eingaben nicht möglich (außer RoPE/ALiBi).<br>**Wofür:** Kontextlänge der Anwendung. |
 | `block` | Unter-Konfiguration Transformer-Block | ⟶ TransformerBlockConfig |  | Basis | **Was:** Bauplan eines Transformer-Blocks (Mixer + FFN mit Residualverbindungen).<br>**Nutzen:** Gilt für alle Schichten; einzelne Schichten weichen über layer_overrides ab.<br>**Wofür:** Jede Transformer-Variante. |
-| `block.mixer` | Komponente aus Registry 'sequence_mixer' | `ssm` | Auswahl: attention \| ssm \| rnn \| conv \| fourier \| none | Basis | **Was:** Mixer: tauscht Information zwischen Positionen aus (Attention, SSM, RNN, Faltung ...).<br>**Nutzen:** Bestimmt Kosten und Reichweite; pro Schicht wählbar → Hybride.<br>**Wofür:** Standard: attention. Lange Sequenzen: ssm. Hybride über layer_overrides.<br>**Tipp:** Bei 'attention' liegen die Attention-Einstellungen direkt unter mixer.* (z. B. mixer.num_heads). |
+| `block.mixer` | Komponente aus Registry 'sequence_mixer' | `ssm` | Auswahl: attention \| ssm \| rnn \| conv \| fourier \| none \| diff_attention \| retention \| hyena | Basis | **Was:** Mixer: tauscht Information zwischen Positionen aus (Attention, SSM, RNN, Faltung ...).<br>**Nutzen:** Bestimmt Kosten und Reichweite; pro Schicht wählbar → Hybride.<br>**Wofür:** Standard: attention. Lange Sequenzen: ssm. Hybride über layer_overrides.<br>**Tipp:** Bei 'attention' liegen die Attention-Einstellungen direkt unter mixer.* (z. B. mixer.num_heads). |
 | `block.mixer.d_state` | Ganzzahl | `16` | ≥ 1 | Fortgeschritten | **Was:** Größe des inneren Zustands pro Kanal (N).<br>**Nutzen:** Mehr Zustand = mehr Gedächtniskapazität, mehr Rechenaufwand.<br>**Wofür:** Mamba: 16. |
 | `block.mixer.expand` | Kommazahl | `2.0` | ≥ 0.25 | Fortgeschritten | **Was:** Aufweitung der inneren Breite (E = expand · d_model).<br>**Nutzen:** Kapazität des Blocks.<br>**Wofür:** Mamba: 2. |
 | `block.mixer.d_conv` | Ganzzahl | `4` | ≥ 1 | Fortgeschritten | **Was:** Kernelgröße der kurzen kausalen Faltung vor dem Scan.<br>**Nutzen:** Erfasst lokale Muster, bevor der Zustand aktualisiert wird.<br>**Wofür:** Mamba: 4. |
@@ -3700,10 +4757,11 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `block.cross_attention.output_gate` | Ja/Nein | `False` |  | Experimentell | **Was:** Ausgabe jedes Kopfes mit sigmoid(W·x) gaten ('gated attention').<br>**Nutzen:** Reduziert 'Attention Sinks' und Aktivierungsausreißer, verbessert Stabilität.<br>**Wofür:** Neuere LLM-Forschung (Qwen3-Next). |
 | `block.cross_attention.kv_compression_dim` | Ganzzahl (oder None) | `None` | ≥ 1 | Experte | **Was:** MLA-lite: Keys/Values entstehen aus einem gemeinsamen, komprimierten Latent-Vektor dieser Größe.<br>**Nutzen:** Der KV-Cache speichert nur noch den Latent-Vektor (r statt 2·H_kv·head_dim Werte pro Token) – oft 4–16× weniger Cache-Speicher; zusätzlich weniger Parameter.<br>**Wofür:** Lange Kontexte, Generierung mit großen Batches (DeepSeek-V2/V3 Multi-Head Latent Attention).<br>**Tipp:** Vereinfachte Variante: RoPE wird auf die rekonstruierten Keys angewandt (keine entkoppelten RoPE-Köpfe). |
 | `block.cross_attention.kv_latent_norm` | Komponente aus Registry 'normalization' | `rmsnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Experte | **Was:** Normalisierung des MLA-Latent-Vektors (nur mit kv_compression_dim).<br>**Nutzen:** Stabilisiert die Rekonstruktion von Keys/Values.<br>**Wofür:** DeepSeek: RMSNorm. |
-| `block.cross_attention.kv_latent_norm.eps` | Kommazahl | `1e-06` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `block.cross_attention.kv_latent_norm.eps` | Kommazahl | `1e-06` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `block.cross_attention.kv_latent_norm.learnable` | Ja/Nein | `True` |  | Experte | **Was:** Lernbare Skala pro Feature.<br>**Nutzen:** Wie γ bei LayerNorm.<br>**Wofür:** Standard: an. |
 | `block.cross_attention.kv_latent_norm.scale_offset` | Ja/Nein | `False` |  | Experte | **Was:** Skala als (1 + w) parametrisieren, w startet bei 0.<br>**Nutzen:** Weight-Decay zieht die Skala Richtung 1 statt Richtung 0.<br>**Wofür:** Gemma-Stil. |
 | `block.cross_attention.kv_latent_norm.compute_in_fp32` | Ja/Nein | `True` |  | Experte | **Was:** Normalisierung intern in 32-Bit rechnen.<br>**Nutzen:** Verhindert Genauigkeitsverlust bei fp16/bf16-Training.<br>**Wofür:** Mixed-Precision-Training. |
+| `block.cross_attention.kv_cache_expanded` | Ja/Nein | `False` |  | Experte | **Was:** MLA-lite: statt des Latents die fertig rekonstruierten (und gedrehten) Keys/Values cachen.<br>**Nutzen:** Der Latent-Cache muss in jedem Dekodier-Schritt alle bisherigen Positionen neu aufwärts projizieren und drehen – der Aufwand wächst mit der Länge. Der erweiterte Cache rechnet nur die neue Position (gleiche Ausgabe), braucht aber wieder den normalen KV-Speicher.<br>**Wofür:** Schnelles Dekodieren wichtiger als Cache-Größe. |
 | `block.ffn` | Komponente aus Registry 'feedforward' | `glu` | Auswahl: mlp \| glu \| moe \| kan \| none | Basis | **Was:** Feed-Forward-Teil (mlp, glu/SwiGLU, moe, none).<br>**Nutzen:** Positionsweise Verarbeitung – hier steckt die meiste Kapazität.<br>**Wofür:** glu (SwiGLU) ist moderner Standard; moe für sehr große Kapazität. |
 | `block.ffn.hidden_mult` | Kommazahl | `2.6666666666666665` | ≥ 0.01 | Basis | **Was:** Breite relativ zu d_model (GLU hat 3 Matrizen → Standard 8/3 hält die Parameter wie MLP mit 4).<br>**Nutzen:** Mehr Breite = mehr Kapazität.<br>**Wofür:** LLaMA: 8/3 (aufgerundet auf multiple_of). |
 | `block.ffn.hidden_dim` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Exakte Breite der versteckten Schicht (überschreibt hidden_mult).<br>**Nutzen:** Für exakte Nachbauten bekannter Architekturen.<br>**Wofür:** Gewichte-Import, exakte Parameterzahlen. |
@@ -3712,7 +4770,7 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `block.ffn.bias` | Ja/Nein | `False` |  | Fortgeschritten | **Was:** Bias in den linearen Schichten.<br>**Nutzen:** Moderne LLMs verzichten darauf.<br>**Wofür:** Kompatibilität. |
 | `block.ffn.dropout` | Kommazahl | `0.0` | Bereich 0.0 … 1.0 | Basis | **Was:** Dropout nach der Aktivierung (innerhalb des FFN).<br>**Nutzen:** Regularisiert die versteckte Schicht.<br>**Wofür:** Kleine Datensätze. |
 | `block.norm` | Komponente aus Registry 'normalization' | `rmsnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Basis | **Was:** Normalisierung in den Residual-Zweigen.<br>**Nutzen:** Stabilisiert das Training.<br>**Wofür:** rmsnorm (modern), layernorm (klassisch). |
-| `block.norm.eps` | Kommazahl | `1e-06` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `block.norm.eps` | Kommazahl | `1e-06` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `block.norm.learnable` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala pro Feature.<br>**Nutzen:** Wie γ bei LayerNorm.<br>**Wofür:** Standard: an. |
 | `block.norm.scale_offset` | Ja/Nein | `False` |  | Experte | **Was:** Skala als (1 + w) parametrisieren, w startet bei 0.<br>**Nutzen:** Weight-Decay zieht die Skala Richtung 1 statt Richtung 0.<br>**Wofür:** Gemma-Stil. |
 | `block.norm.compute_in_fp32` | Ja/Nein | `True` |  | Experte | **Was:** Normalisierung intern in 32-Bit rechnen.<br>**Nutzen:** Verhindert Genauigkeitsverlust bei fp16/bf16-Training.<br>**Wofür:** Mixed-Precision-Training. |
@@ -3779,7 +4837,7 @@ Fabrik-Signatur: `factory(args) -> BaseModel`
 | `base_channels` | Ganzzahl | `16` | ≥ 1 | Basis | **Was:** Kanäle der ersten Stufe (verdoppeln sich je Stufe).<br>**Nutzen:** Kapazität.<br>**Wofür:** Klein: 16; Original: 64. |
 | `depth` | Ganzzahl | `3` | Bereich 1 … 6 | Basis | **Was:** Anzahl Verkleinerungs-Stufen.<br>**Nutzen:** Tiefer = mehr Kontext, größere Objekte.<br>**Wofür:** 3–5. |
 | `norm` | Komponente aus Registry 'normalization' | `batchnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Basis | **Was:** Normalisierung in den Blöcken.<br>**Nutzen:** BatchNorm Standard; GroupNorm bei kleinen Batches.<br>**Wofür:** batchnorm. |
-| `norm.eps` | Kommazahl | `1e-05` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
+| `norm.eps` | Kommazahl | `1e-05` | ≥ 1e-12 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
 | `norm.momentum` | Kommazahl (oder None) | `0.1` | Bereich 0.0 … 1.0 | Fortgeschritten | **Was:** Gewicht neuer Batches im laufenden Mittelwert/Varianz.<br>**Nutzen:** Klein = glattere, trägere Statistik; None = kumulativer Durchschnitt.<br>**Wofür:** Kleine/rauschige Batches → kleineres Momentum. |
 | `norm.affine` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala/Verschiebung.<br>**Nutzen:** Wie γ/β.<br>**Wofür:** Standard: an. |
 | `norm.track_running_stats` | Ja/Nein | `True` |  | Experte | **Was:** Laufende Statistik für die Inferenz mitführen.<br>**Nutzen:** Aus → auch bei Inferenz Batch-Statistik (Ergebnis hängt dann vom Batch ab!).<br>**Wofür:** Spezialfälle (z. B. Test-Time-Adaption). |
@@ -4185,6 +5243,174 @@ Fabrik-Signatur: `factory(args) -> Modul mit forward(pred, target)`
 | `output_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel der Modellausgabe (bei dict-Ausgaben).<br>**Nutzen:** Wählt die passende Ausgabe.<br>**Wofür:** Multi-Task, Autoencoder. |
 | `target_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel des Ziels (bei dict-Zielen).<br>**Nutzen:** Wählt das passende Ziel.<br>**Wofür:** Multi-Task. |
 
+#### `loss:triplet` — Stufe Fortgeschritten
+
+**Was:** Triplet-Verlust mit Online-Mining.
+
+**Nutzen:** Lernt Einbettungen, in denen gleiche Klassen nah und fremde fern liegen.
+
+**Wofür:** Ähnlichkeitssuche, Wiedererkennung, Few-Shot.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `weight` | Kommazahl | `1.0` |  | Basis | **Was:** Gewicht dieses Terms im Gesamtverlust.<br>**Nutzen:** Balanciert mehrere Ziele gegeneinander.<br>**Wofür:** Kombinierte Verluste, Multi-Task.<br>**Tipp:** Negative Gewichte sind erlaubt (Maximierung) – mit Vorsicht. |
+| `output_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel der Modellausgabe (bei dict-Ausgaben).<br>**Nutzen:** Wählt die passende Ausgabe.<br>**Wofür:** Multi-Task, Autoencoder. |
+| `target_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel des Ziels (bei dict-Zielen).<br>**Nutzen:** Wählt das passende Ziel.<br>**Wofür:** Multi-Task. |
+| `margin` | Kommazahl | `0.2` | ≥ 0.0 | Basis | **Was:** Mindestabstand zwischen Positiv- und Negativabstand.<br>**Nutzen:** Erzwingt einen Sicherheitsabstand der Klassen.<br>**Wofür:** 0.2 (normierte Einbettungen), 1.0 sonst. |
+| `mining` | Text | `'batch_hard'` | Auswahl: batch_hard \| semi_hard \| all | Basis | **Was:** Wie Tripel im Batch gewählt werden (Online-Mining).<br>**Nutzen:** Schwere Tripel lehren am meisten; leichte tragen nichts bei.<br>**Wofür:** batch_hard (Standard); 'all' bei kleinen Batches. |
+| `distance` | Text | `'euclidean'` | Auswahl: euclidean \| cosine | Basis | **Was:** Abstandsmaß der Einbettungen.<br>**Nutzen:** Passt zur späteren Nutzung (Suche nach Nähe).<br>**Wofür:** euclidean. |
+| `normalize` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Einbettungen vorher auf Länge 1 normieren.<br>**Nutzen:** Stabiler, Abstände vergleichbar.<br>**Wofür:** an. |
+
+#### `loss:supcon` — Stufe Fortgeschritten
+
+**Was:** Supervised Contrastive Loss.
+
+**Nutzen:** Zieht alle Beispiele einer Klasse zusammen – bessere Merkmale als reine Kreuzentropie.
+
+**Wofür:** Bildklassifikation mit Vorab-Training der Einbettung, Few-Shot.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `weight` | Kommazahl | `1.0` |  | Basis | **Was:** Gewicht dieses Terms im Gesamtverlust.<br>**Nutzen:** Balanciert mehrere Ziele gegeneinander.<br>**Wofür:** Kombinierte Verluste, Multi-Task.<br>**Tipp:** Negative Gewichte sind erlaubt (Maximierung) – mit Vorsicht. |
+| `output_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel der Modellausgabe (bei dict-Ausgaben).<br>**Nutzen:** Wählt die passende Ausgabe.<br>**Wofür:** Multi-Task, Autoencoder. |
+| `target_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel des Ziels (bei dict-Zielen).<br>**Nutzen:** Wählt das passende Ziel.<br>**Wofür:** Multi-Task. |
+| `temperature` | Kommazahl | `0.1` | ≥ 0.001 | Basis | **Was:** Temperatur der Ähnlichkeitsverteilung.<br>**Nutzen:** Kleiner = schärfere Trennung, empfindlicher gegen Ausreißer.<br>**Wofür:** 0.07…0.2. |
+| `normalize` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Einbettungen normieren.<br>**Nutzen:** Kosinus-Ähnlichkeit statt Skalarprodukt.<br>**Wofür:** an. |
+
+#### `loss:ctc` — Stufe Fortgeschritten
+
+**Was:** CTC: Folgen ohne Zeitzuordnung lernen.
+
+**Nutzen:** Erlaubt Spracherkennung/OCR ohne zeichengenaue Beschriftung.
+
+**Wofür:** Audio → Text, Handschrift, Kennzeichen.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `weight` | Kommazahl | `1.0` |  | Basis | **Was:** Gewicht dieses Terms im Gesamtverlust.<br>**Nutzen:** Balanciert mehrere Ziele gegeneinander.<br>**Wofür:** Kombinierte Verluste, Multi-Task.<br>**Tipp:** Negative Gewichte sind erlaubt (Maximierung) – mit Vorsicht. |
+| `output_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel der Modellausgabe (bei dict-Ausgaben).<br>**Nutzen:** Wählt die passende Ausgabe.<br>**Wofür:** Multi-Task, Autoencoder. |
+| `target_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel des Ziels (bei dict-Zielen).<br>**Nutzen:** Wählt das passende Ziel.<br>**Wofür:** Multi-Task. |
+| `blank` | Ganzzahl | `0` | ≥ 0 | Basis | **Was:** Index des Leerzeichens (Blank) in den Klassen.<br>**Nutzen:** CTC braucht eine Blank-Klasse.<br>**Wofür:** 0. |
+| `pad_value` | Ganzzahl | `-100` |  | Basis | **Was:** Wert, mit dem die Zielfolgen aufgefüllt sind (zählt nicht zur Länge).<br>**Nutzen:** Zielfolgen haben verschiedene Längen.<br>**Wofür:** -100. |
+| `zero_infinity` | Ja/Nein | `True` |  | Basis | **Was:** Unendliche Verluste (Ziel länger als Eingabe) auf 0 setzen.<br>**Nutzen:** Verhindert NaN durch einzelne unmögliche Beispiele.<br>**Wofür:** an. |
+| `reduction` | Text | `'mean'` | Auswahl: mean \| sum | Fortgeschritten | **Was:** Zusammenfassung über den Batch.<br>**Nutzen:** 'mean' teilt je Beispiel durch die Ziellänge.<br>**Wofür:** mean. |
+
+#### `loss:tversky` (Aliase: `focal_tversky`) — Stufe Fortgeschritten
+
+**Was:** Tversky-Verlust (mit Focal-Option): Dice mit getrennten Gewichten für Falsch-Positive und -Negative.
+
+**Nutzen:** Bei kleinen Strukturen ist Übersehenes schlimmer als ein Falschalarm – hier einstellbar.
+
+**Wofür:** Medizinische Segmentierung, Defekterkennung.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `weight` | Kommazahl | `1.0` |  | Basis | **Was:** Gewicht dieses Terms im Gesamtverlust.<br>**Nutzen:** Balanciert mehrere Ziele gegeneinander.<br>**Wofür:** Kombinierte Verluste, Multi-Task.<br>**Tipp:** Negative Gewichte sind erlaubt (Maximierung) – mit Vorsicht. |
+| `output_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel der Modellausgabe (bei dict-Ausgaben).<br>**Nutzen:** Wählt die passende Ausgabe.<br>**Wofür:** Multi-Task, Autoencoder. |
+| `target_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel des Ziels (bei dict-Zielen).<br>**Nutzen:** Wählt das passende Ziel.<br>**Wofür:** Multi-Task. |
+| `alpha` | Kommazahl | `0.3` | Bereich 0.0 … 1.0 | Basis | **Was:** Gewicht der Falsch-Positiven.<br>**Nutzen:** Höher = Falschalarme stärker bestrafen.<br>**Wofür:** 0.3 (mehr Gewicht auf Recall). |
+| `beta` | Kommazahl | `0.7` | Bereich 0.0 … 1.0 | Basis | **Was:** Gewicht der Falsch-Negativen.<br>**Nutzen:** Höher = Übersehenes stärker bestrafen (kleine Objekte).<br>**Wofür:** 0.7. |
+| `gamma` | Kommazahl | `1.0` | ≥ 0.1 | Fortgeschritten | **Was:** Exponent (Focal Tversky): < 1 fokussiert auf schwierige Fälle.<br>**Nutzen:** Hilft bei sehr kleinen Strukturen.<br>**Wofür:** 1 (aus) bzw. 0.75. |
+| `smooth` | Kommazahl | `1.0` | ≥ 0.0 | Fortgeschritten | **Was:** Glättung gegen 0/0.<br>**Nutzen:** Stabil bei leeren Masken.<br>**Wofür:** 1. |
+| `ignore_index` | Ganzzahl | `-100` |  | Experte | **Was:** Ignorierter Zielwert.<br>**Nutzen:** Padding/unbekannte Pixel.<br>**Wofür:** -100. |
+
+#### `loss:asymmetric` (Aliase: `asl`) — Stufe Fortgeschritten
+
+**Was:** Asymmetric Loss für Multi-Label.
+
+**Nutzen:** Mit hunderten möglichen Etiketten sind fast alle Negativ – dieser Verlust verhindert, dass sie das Lernen dominieren.
+
+**Wofür:** Mehrfach-Etikettierung (Bilder, Themen).
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `weight` | Kommazahl | `1.0` |  | Basis | **Was:** Gewicht dieses Terms im Gesamtverlust.<br>**Nutzen:** Balanciert mehrere Ziele gegeneinander.<br>**Wofür:** Kombinierte Verluste, Multi-Task.<br>**Tipp:** Negative Gewichte sind erlaubt (Maximierung) – mit Vorsicht. |
+| `output_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel der Modellausgabe (bei dict-Ausgaben).<br>**Nutzen:** Wählt die passende Ausgabe.<br>**Wofür:** Multi-Task, Autoencoder. |
+| `target_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel des Ziels (bei dict-Zielen).<br>**Nutzen:** Wählt das passende Ziel.<br>**Wofür:** Multi-Task. |
+| `gamma_neg` | Kommazahl | `4.0` | ≥ 0.0 | Basis | **Was:** Fokus-Exponent der Negativen.<br>**Nutzen:** Dämpft die vielen leichten Negativen.<br>**Wofür:** 4. |
+| `gamma_pos` | Kommazahl | `1.0` | ≥ 0.0 | Basis | **Was:** Fokus-Exponent der Positiven.<br>**Nutzen:** Positive weniger dämpfen.<br>**Wofür:** 0…1. |
+| `clip` | Kommazahl | `0.05` | Bereich 0.0 … 0.5 | Fortgeschritten | **Was:** Wahrscheinlichkeits-Verschiebung der Negativen (Probability Shifting).<br>**Nutzen:** Verwirft sehr leichte Negative ganz; hilft gegen falsch beschriftete Negative.<br>**Wofür:** 0.05. |
+
+#### `loss:poly1` (Aliase: `polyloss`) — Stufe Fortgeschritten
+
+**Was:** PolyLoss (Poly-1): Kreuzentropie + ε·(1 − p_t).
+
+**Nutzen:** Ein zusätzlicher Parameter, der die Kreuzentropie oft verbessert.
+
+**Wofür:** Klassifikation, wenn ein paar Zehntel Prozent zählen.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `weight` | Kommazahl | `1.0` |  | Basis | **Was:** Gewicht dieses Terms im Gesamtverlust.<br>**Nutzen:** Balanciert mehrere Ziele gegeneinander.<br>**Wofür:** Kombinierte Verluste, Multi-Task.<br>**Tipp:** Negative Gewichte sind erlaubt (Maximierung) – mit Vorsicht. |
+| `output_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel der Modellausgabe (bei dict-Ausgaben).<br>**Nutzen:** Wählt die passende Ausgabe.<br>**Wofür:** Multi-Task, Autoencoder. |
+| `target_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel des Ziels (bei dict-Zielen).<br>**Nutzen:** Wählt das passende Ziel.<br>**Wofür:** Multi-Task. |
+| `epsilon` | Kommazahl | `1.0` |  | Basis | **Was:** Gewicht des Polynomterms ε·(1 − p_t).<br>**Nutzen:** Verschiebt die Gewichtung hin zu schwierigen/leichten Beispielen.<br>**Wofür:** Kleine Datensätze 1–2; ImageNet 2; -0.5…1 ausprobieren. |
+| `label_smoothing` | Kommazahl | `0.0` | Bereich 0.0 … 1.0 | Basis | **Was:** Label Smoothing der Kreuzentropie.<br>**Nutzen:** Weniger Überkonfidenz.<br>**Wofür:** 0…0.1. |
+| `ignore_index` | Ganzzahl | `-100` |  | Fortgeschritten | **Was:** Ignorierter Zielwert.<br>**Nutzen:** Padding.<br>**Wofür:** -100. |
+
+#### `loss:logit_adjusted` — Stufe Fortgeschritten
+
+**Was:** Logit-adjustierte Kreuzentropie für ungleich verteilte Klassen.
+
+**Nutzen:** Gleicht seltene Klassen theoretisch begründet aus (statt sie blind höher zu gewichten).
+
+**Wofür:** Long-Tail-Klassifikation (wenige häufige, viele seltene Klassen).
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `weight` | Kommazahl | `1.0` |  | Basis | **Was:** Gewicht dieses Terms im Gesamtverlust.<br>**Nutzen:** Balanciert mehrere Ziele gegeneinander.<br>**Wofür:** Kombinierte Verluste, Multi-Task.<br>**Tipp:** Negative Gewichte sind erlaubt (Maximierung) – mit Vorsicht. |
+| `output_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel der Modellausgabe (bei dict-Ausgaben).<br>**Nutzen:** Wählt die passende Ausgabe.<br>**Wofür:** Multi-Task, Autoencoder. |
+| `target_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel des Ziels (bei dict-Zielen).<br>**Nutzen:** Wählt das passende Ziel.<br>**Wofür:** Multi-Task. |
+| `class_counts` | Liste[Kommazahl] | `[]` | ≥ 0.0 | Basis | **Was:** Häufigkeit jeder Klasse im Training (leer = gleich verteilt).<br>**Nutzen:** Daraus entsteht der Klassen-Prior.<br>**Wofür:** z. B. [5000, 500, 50]. |
+| `tau` | Kommazahl | `1.0` | ≥ 0.0 | Basis | **Was:** Stärke der Anpassung (τ·log Prior).<br>**Nutzen:** 1 = Bayes-optimal für ausgewogene Testdaten.<br>**Wofür:** 1. |
+| `ignore_index` | Ganzzahl | `-100` |  | Fortgeschritten | **Was:** Ignorierter Zielwert.<br>**Nutzen:** Padding.<br>**Wofür:** -100. |
+
+#### `loss:ordinal_emd` (Aliase: `emd`) — Stufe Fortgeschritten
+
+**Was:** Earth-Mover-Distanz für geordnete Klassen.
+
+**Nutzen:** Eine 4 statt 5 ist weniger falsch als eine 1 – das lernt das Modell.
+
+**Wofür:** Sterne-Bewertungen, Schweregrade, Altersgruppen.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `weight` | Kommazahl | `1.0` |  | Basis | **Was:** Gewicht dieses Terms im Gesamtverlust.<br>**Nutzen:** Balanciert mehrere Ziele gegeneinander.<br>**Wofür:** Kombinierte Verluste, Multi-Task.<br>**Tipp:** Negative Gewichte sind erlaubt (Maximierung) – mit Vorsicht. |
+| `output_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel der Modellausgabe (bei dict-Ausgaben).<br>**Nutzen:** Wählt die passende Ausgabe.<br>**Wofür:** Multi-Task, Autoencoder. |
+| `target_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel des Ziels (bei dict-Zielen).<br>**Nutzen:** Wählt das passende Ziel.<br>**Wofür:** Multi-Task. |
+| `power` | Kommazahl | `2.0` | Bereich 1.0 … 2.0 | Basis | **Was:** Exponent des Abstands (1 = L1, 2 = quadratisch/Cramér).<br>**Nutzen:** 2 bestraft weit daneben liegende Klassen stärker.<br>**Wofür:** 2. |
+
+#### `loss:laplace_nll` — Stufe Fortgeschritten
+
+**Was:** Laplace-NLL: Vorhersage von Wert und Unsicherheit, robust gegen Ausreißer.
+
+**Nutzen:** Wie gaussian_nll, aber Ausreißer ziehen das Modell weniger aus der Bahn.
+
+**Wofür:** Regression mit Unsicherheit.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `weight` | Kommazahl | `1.0` |  | Basis | **Was:** Gewicht dieses Terms im Gesamtverlust.<br>**Nutzen:** Balanciert mehrere Ziele gegeneinander.<br>**Wofür:** Kombinierte Verluste, Multi-Task.<br>**Tipp:** Negative Gewichte sind erlaubt (Maximierung) – mit Vorsicht. |
+| `output_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel der Modellausgabe (bei dict-Ausgaben).<br>**Nutzen:** Wählt die passende Ausgabe.<br>**Wofür:** Multi-Task, Autoencoder. |
+| `target_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel des Ziels (bei dict-Zielen).<br>**Nutzen:** Wählt das passende Ziel.<br>**Wofür:** Multi-Task. |
+
+#### `loss:formel` (Aliase: `formula`) — Stufe Basis
+
+**Was:** Eigener Verlust als Formel (Regression und Klassifikation).
+
+**Nutzen:** Neue Verluste ohne eine Zeile Python – sicher ausgewertet (kein eval).
+
+**Wofür:** Focal Loss, robuste Verluste, Experimente.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `weight` | Kommazahl | `1.0` |  | Basis | **Was:** Gewicht dieses Terms im Gesamtverlust.<br>**Nutzen:** Balanciert mehrere Ziele gegeneinander.<br>**Wofür:** Kombinierte Verluste, Multi-Task.<br>**Tipp:** Negative Gewichte sind erlaubt (Maximierung) – mit Vorsicht. |
+| `output_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel der Modellausgabe (bei dict-Ausgaben).<br>**Nutzen:** Wählt die passende Ausgabe.<br>**Wofür:** Multi-Task, Autoencoder. |
+| `target_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel des Ziels (bei dict-Zielen).<br>**Nutzen:** Wählt das passende Ziel.<br>**Wofür:** Multi-Task. |
+| `expression` | Text | `'error ** 2'` |  | Basis | **Was:** Verlust je Element als Formel. Regression: pred, target, error. Klassifikation: logp, prob, logit, correct, entropy, target.<br>**Nutzen:** Jeder Verlust aus der Literatur ohne Programmieren – sicher ausgewertet.<br>**Wofür:** -(1 - prob) ** 2 * logp (Focal), -logp (Kreuzentropie), log(cosh(error)), abs(error) ** 1.5.<br>**Tipp:** Funktionen: abs(x), acos(x), amax(x), amin(x), asin(x), atan(x), atan2(a, b), ceil(x), clamp(a, b, c), cos(x), cosh(x), erf(x), exp(x), expm1(x), floor(x), gelu(x), hypot(a, b), log(x), log1p(x), logsigmoid(x), max(a, b), mean(x), min(a, b), pow(a, b), relu(x), round(x), sigmoid(x), sign(x), silu(x), sin(x), sinh(x), softplus(x), sqrt(x), std(x), sum(x), tan(x), tanh(x), where(a, b, c); Konstanten: pi, e, tau. |
+| `reduction` | Text | `'mittel'` | Auswahl: mittel \| summe | Fortgeschritten | **Was:** Zusammenfassen der Werte je Element.<br>**Nutzen:** Mittel ist unabhängig von der Batchgröße.<br>**Wofür:** mittel. |
+| `ignore_index` | Ganzzahl | `-100` |  | Experte | **Was:** Klassen-Ziel, das nicht zählt (Polsterung).<br>**Nutzen:** Wie bei der Kreuzentropie.<br>**Wofür:** -100. |
+
 
 ### Registry `metric`
 
@@ -4452,6 +5678,149 @@ Fabrik-Signatur: `factory(args) -> fn(pred, target) -> float`
 |---|---|---|---|---|---|
 | `threshold_logit` | Kommazahl | `0.0` |  | Basis | **Was:** Schwelle auf den Logits (0 = Wahrscheinlichkeit 0.5).<br>**Nutzen:** Höher = vorsichtiger (weniger Labels).<br>**Wofür:** 0. |
 
+#### `metric:cohen_kappa` — Stufe Fortgeschritten
+
+**Was:** Cohens Kappa: Übereinstimmung abzüglich Zufall.
+
+**Nutzen:** Fairer als Genauigkeit bei ungleichen Klassen; 0 = Zufall, 1 = perfekt.
+
+**Wofür:** Beschriftungs-Qualität, medizinische Befunde.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `weights` | Text | `'none'` | Auswahl: none \| linear \| quadratic | Basis | **Was:** Gewichtung der Abweichungen.<br>**Nutzen:** Bei geordneten Klassen zählt ein großer Fehler mehr.<br>**Wofür:** quadratic für Ordinales. |
+
+#### `metric:quadratic_kappa` — Stufe Fortgeschritten
+
+**Was:** Quadratisch gewichtetes Kappa (QWK).
+
+**Nutzen:** Standard für ordinale Bewertungen: ferne Fehler zählen quadratisch.
+
+**Wofür:** Sterne-Bewertungen, Schweregrade.
+
+#### `metric:auprc` (Aliase: `average_precision`, `map`) — Stufe Basis
+
+**Was:** Fläche unter der Präzisions-Recall-Kurve (mittlere Präzision, bei mehreren Klassen: Mittel über die Klassen).
+
+**Nutzen:** Aussagekräftiger als AUROC, wenn die Positiven selten sind.
+
+**Wofür:** Seltene Ereignisse, Betrugserkennung, Anomalien.
+
+#### `metric:mrr` — Stufe Fortgeschritten
+
+**Was:** Mean Reciprocal Rank: Mittel von 1/Rang der richtigen Klasse.
+
+**Nutzen:** Zeigt, wie weit oben die richtige Antwort steht.
+
+**Wofür:** Suche, Empfehlungen, Frage-Antwort mit Kandidaten.
+
+#### `metric:ndcg` — Stufe Fortgeschritten
+
+**Was:** nDCG@k: Qualität einer sortierten Ergebnisliste (Relevanz, vorne zählt mehr).
+
+**Nutzen:** Standardmaß für Suche und Empfehlungen.
+
+**Wofür:** Ranking-Modelle.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `k` | Ganzzahl | `10` | ≥ 1 | Basis | **Was:** Nur die ersten k Positionen zählen.<br>**Nutzen:** Nutzer sehen nur die Spitze der Liste.<br>**Wofür:** 5…10. |
+
+#### `metric:wer` — Stufe Basis
+
+**Was:** Wortfehlerrate (Editierabstand / Länge der Referenz) auf Token-Folgen.
+
+**Nutzen:** Standardmaß der Spracherkennung; kleiner ist besser.
+
+**Wofür:** Spracherkennung, Transkription.
+
+#### `metric:cer` — Stufe Basis
+
+**Was:** Zeichenfehlerrate (bei zeichenweisen Tokens identisch zur WER-Rechnung).
+
+**Nutzen:** Feiner als WER, robust gegen Wortgrenzen.
+
+**Wofür:** OCR, Handschrift, Tokenisierung auf Zeichenebene.
+
+#### `metric:rouge_1` — Stufe Fortgeschritten
+
+**Was:** ROUGE-1 (F1 der 1-Gramme).
+
+**Nutzen:** Standard für Zusammenfassungen.
+
+**Wofür:** Zusammenfassung, Textgenerierung.
+
+#### `metric:rouge_2` — Stufe Fortgeschritten
+
+**Was:** ROUGE-2 (F1 der 2-Gramme).
+
+**Nutzen:** Standard für Zusammenfassungen.
+
+**Wofür:** Zusammenfassung, Textgenerierung.
+
+#### `metric:rouge_l` — Stufe Fortgeschritten
+
+**Was:** ROUGE-L (F1 der längsten gemeinsamen Teilfolge).
+
+**Nutzen:** Berücksichtigt die Reihenfolge, ohne feste n-Gramm-Länge.
+
+**Wofür:** Zusammenfassung, Textgenerierung.
+
+#### `metric:pearson` — Stufe Basis
+
+**Was:** Pearson-Korrelation von Vorhersage und Ziel.
+
+**Nutzen:** Misst den linearen Zusammenhang, unabhängig von Skala.
+
+**Wofür:** Regression, Bewertungsmodelle.
+
+#### `metric:spearman` — Stufe Basis
+
+**Was:** Spearman-Rangkorrelation.
+
+**Nutzen:** Misst, ob die Reihenfolge stimmt – robust gegen Ausreißer und Nichtlinearität.
+
+**Wofür:** Ranking, Qualitätsbewertung.
+
+#### `metric:median_ae` — Stufe Fortgeschritten
+
+**Was:** Median des absoluten Fehlers.
+
+**Nutzen:** Unempfindlich gegen wenige große Ausreißer.
+
+**Wofür:** Regression mit Ausreißern.
+
+#### `metric:explained_variance` — Stufe Fortgeschritten
+
+**Was:** Anteil der erklärten Varianz.
+
+**Nutzen:** Wie R², aber ohne systematischen Versatz zu bestrafen.
+
+**Wofür:** Regression.
+
+#### `metric:rmsle` — Stufe Fortgeschritten
+
+**Was:** Wurzel des mittleren quadrierten logarithmischen Fehlers.
+
+**Nutzen:** Relative Fehler zählen – gut bei Preisen und Zählwerten.
+
+**Wofür:** Nachfrage, Preise.
+
+#### `metric:formel` (Aliase: `formula`) — Stufe Basis
+
+**Was:** Eigene Kennzahl als Formel (kleiner = besser).
+
+**Nutzen:** Messen, was für die eigene Aufgabe zählt.
+
+**Wofür:** Toleranz-Treffer, Fehlerraten, eigene Kosten.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `target_key` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Schlüssel des Ziels (bei dict-Zielen).<br>**Nutzen:** Wählt das passende Ziel.<br>**Wofür:** Multi-Task. |
+| `expression` | Text | `'mean(abs(error))'` |  | Basis | **Was:** Kennzahl als Formel (Elemente werden gemittelt). Variablen wie beim Formel-Verlust.<br>**Nutzen:** Eigene Kennzahlen für Auswertung, Early Stopping und Suche – kleiner gilt als besser.<br>**Wofür:** mean(abs(error) < 0.1) · 1 - mean(correct) (Fehlerrate) · mean(entropy).<br>**Tipp:** Für 'größer ist besser' die Formel negieren oder 1 − … rechnen. |
+| `ignore_index` | Ganzzahl | `-100` |  | Experte | **Was:** Klassen-Ziel, das nicht zählt (Polsterung).<br>**Nutzen:** Wie bei der Kreuzentropie.<br>**Wofür:** -100. |
+| `label` | Text | `'formel'` |  | Basis | **Was:** Name der Kennzahl in Protokollen und Kurven (z. B. 'fehlerrate' → val_fehlerrate).<br>**Nutzen:** Mehrere Formel-Metriken nebeneinander, ohne dass sie sich überschreiben.<br>**Wofür:** kurz und sprechend. |
+
 
 ### Registry `optimizer`
 
@@ -4675,6 +6044,159 @@ Fabrik-Signatur: `factory(args, param_groups) -> torch.optim.Optimizer`
 | `adamw_betas` | Liste[Kommazahl] | `[0.9, 0.95]` | Bereich 0.0 … 1.0 · Länge 2 | Experte | **Was:** AdamW-Betas für Nicht-Matrix-Parameter.<br>**Nutzen:** Siehe Adam.<br>**Wofür:** [0.9, 0.95]. |
 | `treat_embeddings_as_matrix` | Ja/Nein | `False` |  | Experimentell | **Was:** Auch Embedding-Tabellen mit Muon optimieren.<br>**Nutzen:** Empfehlung des Originals: nein (AdamW).<br>**Wofür:** Experimente. |
 
+#### `optimizer:prodigy` — Stufe Fortgeschritten
+
+**Was:** Prodigy: schätzt die Lernrate selbst (lernratenfreies Adam).
+
+**Nutzen:** Kein Lernraten-Suchlauf nötig; robust über Modelle und Datensätze hinweg.
+
+**Wofür:** Wenn man keine Zeit für Lernraten-Tuning hat; Feintuning und Neuentwicklungen.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `lr` | Kommazahl | `1.0` | ≥ 0.0 | Basis | **Was:** Faktor auf die selbst geschätzte Schrittweite (1.0 lassen). Ein Lernraten-Plan skaliert diesen Faktor.<br>**Nutzen:** Prodigy braucht keine Lernrate – das ist sein Hauptvorteil: kein Lernraten-Suchlauf.<br>**Wofür:** 1.0; bei Instabilität 0.5. |
+| `weight_decay` | Kommazahl | `0.0` | ≥ 0.0 | Basis | **Was:** Gewichtsverfall: zieht Gewichte in Richtung 0.<br>**Nutzen:** Regularisiert gegen Überanpassung, hält Gewichte klein.<br>**Wofür:** AdamW: 0.01…0.1; SGD: 1e-4…5e-4.<br>**Tipp:** Biases/Normen werden standardmäßig ausgenommen (training.no_decay_patterns). |
+| `betas` | Liste[Kommazahl] | `[0.9, 0.999]` | Bereich 0.0 … 1.0 · Länge 2 | Fortgeschritten | **Was:** Abklingraten wie bei Adam.<br>**Nutzen:** Glättung von Richtung und Skalierung.<br>**Wofür:** [0.9, 0.999]. |
+| `eps` | Kommazahl | `1e-08` | ≥ 0.0 | Experte | **Was:** Stabilisator.<br>**Nutzen:** Gegen Division durch 0.<br>**Wofür:** 1e-8. |
+| `decouple` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Entkoppelter Gewichtsverfall (wie AdamW).<br>**Nutzen:** Korrekte Regularisierung.<br>**Wofür:** an. |
+| `use_bias_correction` | Ja/Nein | `False` |  | Experte | **Was:** Adam-Biaskorrektur der Schrittweite.<br>**Nutzen:** Hilft manchmal bei sehr kurzen Läufen.<br>**Wofür:** aus. |
+| `safeguard_warmup` | Ja/Nein | `False` |  | Experte | **Was:** Schutz bei langem Warmup: Schätzung wird nicht mit der Warmup-Lernrate skaliert.<br>**Nutzen:** Verhindert zu kleine Schätzungen, wenn die Lernrate anfangs sehr klein ist.<br>**Wofür:** an bei langem Warmup. |
+| `d0` | Kommazahl | `1e-06` | ≥ 0.0 | Experte | **Was:** Startwert der Schrittweiten-Schätzung.<br>**Nutzen:** Die Schätzung wächst von hier aus an.<br>**Wofür:** 1e-6. |
+| `d_coef` | Kommazahl | `1.0` | ≥ 0.0 | Fortgeschritten | **Was:** Faktor auf die Schätzung (<1 vorsichtiger, >1 aggressiver).<br>**Nutzen:** Einfacher Regler für die Aggressivität.<br>**Wofür:** 0.5…2. |
+| `growth_rate` | Kommazahl | `inf` | ≥ 1.0 | Experte | **Was:** Höchstes Wachstum der Schätzung pro Schritt (inf = unbegrenzt).<br>**Nutzen:** Begrenzt den Anstieg am Anfang.<br>**Wofür:** inf; 1.02 für sehr stabilen Start. |
+
+#### `optimizer:schedulefree` (Aliase: `schedule_free`, `schedulefree_adamw`) — Stufe Fortgeschritten
+
+**Was:** Schedule-Free AdamW: Mittelung der Gewichte statt Lernraten-Plan.
+
+**Nutzen:** Kein Cosinus-/Linear-Plan und keine Gesamtschrittzahl nötig; Training lässt sich jederzeit beenden/verlängern.
+
+**Wofür:** Wenn die Laufzeit nicht feststeht oder man Plan-Tuning vermeiden will. Scheduler: 'constant' wählen.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `lr` | Kommazahl | `0.0025` | ≥ 0.0 | Basis | **Was:** Lernrate – konstant (kein Abklingen nötig). Deutlich höher als bei AdamW mit Plan wählbar.<br>**Nutzen:** Schedule-Free ersetzt den Lernraten-Plan durch Mittelung der Gewichte.<br>**Wofür:** 1e-3…5e-3 (Warmup nutzen). |
+| `weight_decay` | Kommazahl | `0.01` | ≥ 0.0 | Basis | **Was:** Entkoppelter Gewichtsverfall (AdamW).<br>**Nutzen:** Korrekte Regularisierung für adaptive Optimierer – der Grund, AdamW statt Adam zu nehmen.<br>**Wofür:** 0.01…0.1 (LLMs 0.1). |
+| `betas` | Liste[Kommazahl] | `[0.9, 0.999]` | Bereich 0.0 … 1.0 · Länge 2 | Fortgeschritten | **Was:** Abklingraten für 1. Moment (Richtung) und 2. Moment (Skalierung).<br>**Nutzen:** β₂ kleiner (0.95) stabilisiert große Modelle; β₁ steuert die Glättung.<br>**Wofür:** LLMs: [0.9, 0.95]; Standard: [0.9, 0.999]. |
+| `eps` | Kommazahl | `1e-08` | ≥ 0.0 | Experte | **Was:** Stabilisator im Nenner.<br>**Nutzen:** Verhindert Division durch ~0; größer = vorsichtigere Updates.<br>**Wofür:** fp16: 1e-6…1e-5. |
+| `warmup_steps` | Ganzzahl | `100` | ≥ 0 | Basis | **Was:** Schritte, in denen die Lernrate linear ansteigt (im Optimierer selbst).<br>**Nutzen:** Schedule-Free braucht ein kurzes Warmup, aber keinen weiteren Plan.<br>**Wofür:** 100…1000. |
+| `r` | Kommazahl | `0.0` | ≥ 0.0 | Experte | **Was:** Gewichtung später Schritte im Mittelwert (0 = gleichmäßig nach Lernrate).<br>**Nutzen:** Stellt ein, wie stark spätere Gewichte den Mittelwert prägen.<br>**Wofür:** 0. |
+| `weight_lr_power` | Kommazahl | `2.0` | ≥ 0.0 | Experte | **Was:** Exponent der Lernrate in der Mittelungsgewichtung.<br>**Nutzen:** Standard aus der Veröffentlichung.<br>**Wofür:** 2. |
+
+#### `optimizer:lamb` — Stufe Fortgeschritten
+
+**Was:** LAMB: Adam mit schichtweiser Normierung der Schrittgröße.
+
+**Nutzen:** Hält das Training mit sehr großen Batches stabil (Tausende) – kürzere Gesamtlaufzeit auf vielen Geräten.
+
+**Wofür:** Verteiltes Training mit großem Batch (BERT-artig).
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `lr` | Kommazahl | `0.001` | ≥ 0.0 | Basis | **Was:** Lernrate.<br>**Nutzen:** Schrittweite; LAMB verträgt bei großen Batches viel höhere Werte.<br>**Wofür:** 1e-3…1e-2. |
+| `weight_decay` | Kommazahl | `0.0` | ≥ 0.0 | Basis | **Was:** Gewichtsverfall: zieht Gewichte in Richtung 0.<br>**Nutzen:** Regularisiert gegen Überanpassung, hält Gewichte klein.<br>**Wofür:** AdamW: 0.01…0.1; SGD: 1e-4…5e-4.<br>**Tipp:** Biases/Normen werden standardmäßig ausgenommen (training.no_decay_patterns). |
+| `betas` | Liste[Kommazahl] | `[0.9, 0.999]` | Bereich 0.0 … 1.0 · Länge 2 | Fortgeschritten | **Was:** Abklingraten für 1. Moment (Richtung) und 2. Moment (Skalierung).<br>**Nutzen:** β₂ kleiner (0.95) stabilisiert große Modelle; β₁ steuert die Glättung.<br>**Wofür:** LLMs: [0.9, 0.95]; Standard: [0.9, 0.999]. |
+| `eps` | Kommazahl | `1e-06` | ≥ 0.0 | Experte | **Was:** Stabilisator.<br>**Nutzen:** Gegen Division durch 0.<br>**Wofür:** 1e-6. |
+| `max_trust` | Kommazahl | `10.0` | ≥ 0.0 | Experte | **Was:** Obergrenze des schichtweisen Vertrauensverhältnisses.<br>**Nutzen:** Verhindert riesige Schritte bei winzigen Updates.<br>**Wofür:** 10. |
+| `trust_1d` | Ja/Nein | `False` |  | Experte | **Was:** Vertrauensverhältnis auch für Biases/Normen.<br>**Nutzen:** Üblich ist: nur für Matrizen.<br>**Wofür:** aus. |
+
+#### `optimizer:lars` — Stufe Fortgeschritten
+
+**Was:** LARS: SGD mit schichtweiser Lernrate.
+
+**Nutzen:** Stabilisiert Faltungsnetze bei sehr großen Batches.
+
+**Wofür:** ResNet-Training mit Batch ≥ 4096.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `lr` | Kommazahl | `0.1` | ≥ 0.0 | Basis | **Was:** Globale Lernrate.<br>**Nutzen:** Skaliert die schichtweisen Lernraten.<br>**Wofür:** 0.1…10 bei großen Batches. |
+| `weight_decay` | Kommazahl | `0.0` | ≥ 0.0 | Basis | **Was:** Gewichtsverfall: zieht Gewichte in Richtung 0.<br>**Nutzen:** Regularisiert gegen Überanpassung, hält Gewichte klein.<br>**Wofür:** AdamW: 0.01…0.1; SGD: 1e-4…5e-4.<br>**Tipp:** Biases/Normen werden standardmäßig ausgenommen (training.no_decay_patterns). |
+| `momentum` | Kommazahl | `0.9` | Bereich 0.0 … 1.0 | Basis | **Was:** Momentum.<br>**Nutzen:** Glättung der Richtung.<br>**Wofür:** 0.9. |
+| `trust_coef` | Kommazahl | `0.001` | ≥ 0.0 | Fortgeschritten | **Was:** Vertrauenskoeffizient η.<br>**Nutzen:** Bestimmt, welchen Anteil von ‖w‖ ein Schritt höchstens ausmacht.<br>**Wofür:** 0.001. |
+| `eps` | Kommazahl | `1e-09` | ≥ 0.0 | Experte | **Was:** Stabilisator.<br>**Nutzen:** Gegen Division durch 0.<br>**Wofür:** 1e-9. |
+| `trust_1d` | Ja/Nein | `False` |  | Experte | **Was:** Schichtweise Skalierung auch für Biases/Normen.<br>**Nutzen:** Üblich: nur Matrizen.<br>**Wofür:** aus. |
+
+#### `optimizer:adan` — Stufe Fortgeschritten
+
+**Was:** Adan: adaptives Nesterov-Momentum.
+
+**Nutzen:** Erreicht oft dieselbe Güte mit weniger Epochen als AdamW.
+
+**Wofür:** Transformer-/Bildmodelle, wenn Konvergenzgeschwindigkeit zählt.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `lr` | Kommazahl | `0.001` | ≥ 0.0 | Basis | **Was:** Lernrate.<br>**Nutzen:** Schrittweite.<br>**Wofür:** 1e-3 (Adan verträgt 2–5× mehr als AdamW). |
+| `weight_decay` | Kommazahl | `0.02` | ≥ 0.0 | Basis | **Was:** Gewichtsverfall.<br>**Nutzen:** Regularisierung.<br>**Wofür:** 0.02. |
+| `betas` | Liste[Kommazahl] | `[0.98, 0.92, 0.99]` | Bereich 0.0 … 1.0 · Länge 3 | Fortgeschritten | **Was:** β₁ (Momentum), β₂ (Gradienten-Differenz), β₃ (Skalierung).<br>**Nutzen:** Standardwerte der Veröffentlichung.<br>**Wofür:** [0.98, 0.92, 0.99]. |
+| `eps` | Kommazahl | `1e-08` | ≥ 0.0 | Experte | **Was:** Stabilisator.<br>**Nutzen:** Gegen Division durch 0.<br>**Wofür:** 1e-8. |
+
+#### `optimizer:adabelief` — Stufe Fortgeschritten
+
+**Was:** AdaBelief: Adam mit 'Glaube' an die Gradientenrichtung.
+
+**Nutzen:** Große Schritte bei verlässlichen, kleine bei unsicheren Gradienten.
+
+**Wofür:** Stabiles Training (GANs, Transformer), wenn Adam schwankt.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `lr` | Kommazahl | `0.001` | ≥ 0.0 | Basis | **Was:** Lernrate – Schrittweite der Gewichtsänderungen.<br>**Nutzen:** Wichtigster Hyperparameter: zu groß → Divergenz, zu klein → quälend langsam.<br>**Wofür:** Jedes Training.<br>**Tipp:** Adam/AdamW: 1e-4…1e-3 (Transformer 3e-4); SGD: 0.01…0.1; Feintuning: 1e-5. |
+| `weight_decay` | Kommazahl | `0.01` | ≥ 0.0 | Basis | **Was:** Entkoppelter Gewichtsverfall (AdamW).<br>**Nutzen:** Korrekte Regularisierung für adaptive Optimierer – der Grund, AdamW statt Adam zu nehmen.<br>**Wofür:** 0.01…0.1 (LLMs 0.1). |
+| `betas` | Liste[Kommazahl] | `[0.9, 0.999]` | Bereich 0.0 … 1.0 · Länge 2 | Fortgeschritten | **Was:** Abklingraten für 1. Moment (Richtung) und 2. Moment (Skalierung).<br>**Nutzen:** β₂ kleiner (0.95) stabilisiert große Modelle; β₁ steuert die Glättung.<br>**Wofür:** LLMs: [0.9, 0.95]; Standard: [0.9, 0.999]. |
+| `eps` | Kommazahl | `1e-16` | ≥ 0.0 | Experte | **Was:** Stabilisator (viel kleiner als bei Adam).<br>**Nutzen:** Wird zusätzlich ins 2. Moment gerechnet.<br>**Wofür:** 1e-16. |
+
+#### `optimizer:ademamix` — Stufe Experte
+
+**Was:** AdEMAMix: Adam mit Kurz- und Langzeit-Momentum.
+
+**Nutzen:** Bessere Endwerte bei langen Läufen; Daten werden länger 'erinnert'.
+
+**Wofür:** Lange Läufe (viele Schritte), Sprachmodelle.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `lr` | Kommazahl | `0.001` | ≥ 0.0 | Basis | **Was:** Lernrate – Schrittweite der Gewichtsänderungen.<br>**Nutzen:** Wichtigster Hyperparameter: zu groß → Divergenz, zu klein → quälend langsam.<br>**Wofür:** Jedes Training.<br>**Tipp:** Adam/AdamW: 1e-4…1e-3 (Transformer 3e-4); SGD: 0.01…0.1; Feintuning: 1e-5. |
+| `weight_decay` | Kommazahl | `0.01` | ≥ 0.0 | Basis | **Was:** Entkoppelter Gewichtsverfall (AdamW).<br>**Nutzen:** Korrekte Regularisierung für adaptive Optimierer – der Grund, AdamW statt Adam zu nehmen.<br>**Wofür:** 0.01…0.1 (LLMs 0.1). |
+| `betas` | Liste[Kommazahl] | `[0.9, 0.999, 0.9999]` | Bereich 0.0 … 1.0 · Länge 3 | Fortgeschritten | **Was:** β₁ (kurzes Momentum), β₂ (Skalierung), β₃ (sehr langes Momentum).<br>**Nutzen:** β₃ bestimmt das Langzeitgedächtnis.<br>**Wofür:** [0.9, 0.999, 0.9999]. |
+| `eps` | Kommazahl | `1e-08` | ≥ 0.0 | Experte | **Was:** Stabilisator im Nenner.<br>**Nutzen:** Verhindert Division durch ~0; größer = vorsichtigere Updates.<br>**Wofür:** fp16: 1e-6…1e-5. |
+| `alpha` | Kommazahl | `5.0` | ≥ 0.0 | Basis | **Was:** Gewicht des Langzeit-Momentums im Update.<br>**Nutzen:** 0 = gewöhnliches Adam; größer = mehr Gedächtnis.<br>**Wofür:** 2…8. |
+| `warmup_steps` | Ganzzahl | `0` | ≥ 0 | Fortgeschritten | **Was:** Schritte, in denen α linear von 0 ansteigt.<br>**Nutzen:** Verhindert Instabilität am Anfang bei langem Gedächtnis.<br>**Wofür:** Etwa 1000 bei langen Läufen. |
+
+#### `optimizer:signum` — Stufe Experte
+
+**Was:** Signum: Vorzeichen-Momentum.
+
+**Nutzen:** Ein Zustand pro Gewicht, robust gegen Ausreißer-Gradienten.
+
+**Wofür:** Sehr knapper Speicher.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `lr` | Kommazahl | `0.0001` | ≥ 0.0 | Basis | **Was:** Lernrate (Schrittweite je Gewicht).<br>**Nutzen:** Jedes Gewicht bewegt sich um genau lr.<br>**Wofür:** 1e-4…1e-3. |
+| `weight_decay` | Kommazahl | `0.0` | ≥ 0.0 | Basis | **Was:** Gewichtsverfall: zieht Gewichte in Richtung 0.<br>**Nutzen:** Regularisiert gegen Überanpassung, hält Gewichte klein.<br>**Wofür:** AdamW: 0.01…0.1; SGD: 1e-4…5e-4.<br>**Tipp:** Biases/Normen werden standardmäßig ausgenommen (training.no_decay_patterns). |
+| `momentum` | Kommazahl | `0.9` | Bereich 0.0 … 1.0 | Basis | **Was:** Momentum.<br>**Nutzen:** Glättung vor dem Vorzeichen.<br>**Wofür:** 0.9. |
+
+#### `optimizer:galore` (Aliase: `galore_adamw`) — Stufe Fortgeschritten
+
+**Was:** GaLore-AdamW: Optimierer-Zustände im niedrigen Rang der Gradienten.
+
+**Nutzen:** Spart 60–80 % des Optimierer-Speichers bei vollem Gewichtstraining – 7B-Modelle auf 24-GB-GPUs.
+
+**Wofür:** Speicher ist knapp und LoRA ist nicht gewünscht (volle Gewichte trainieren).
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `lr` | Kommazahl | `0.001` | ≥ 0.0 | Basis | **Was:** Lernrate – Schrittweite der Gewichtsänderungen.<br>**Nutzen:** Wichtigster Hyperparameter: zu groß → Divergenz, zu klein → quälend langsam.<br>**Wofür:** Jedes Training.<br>**Tipp:** Adam/AdamW: 1e-4…1e-3 (Transformer 3e-4); SGD: 0.01…0.1; Feintuning: 1e-5. |
+| `weight_decay` | Kommazahl | `0.01` | ≥ 0.0 | Basis | **Was:** Entkoppelter Gewichtsverfall (AdamW).<br>**Nutzen:** Korrekte Regularisierung für adaptive Optimierer – der Grund, AdamW statt Adam zu nehmen.<br>**Wofür:** 0.01…0.1 (LLMs 0.1). |
+| `betas` | Liste[Kommazahl] | `[0.9, 0.999]` | Bereich 0.0 … 1.0 · Länge 2 | Fortgeschritten | **Was:** Abklingraten für 1. Moment (Richtung) und 2. Moment (Skalierung).<br>**Nutzen:** β₂ kleiner (0.95) stabilisiert große Modelle; β₁ steuert die Glättung.<br>**Wofür:** LLMs: [0.9, 0.95]; Standard: [0.9, 0.999]. |
+| `eps` | Kommazahl | `1e-08` | ≥ 0.0 | Experte | **Was:** Stabilisator im Nenner.<br>**Nutzen:** Verhindert Division durch ~0; größer = vorsichtigere Updates.<br>**Wofür:** fp16: 1e-6…1e-5. |
+| `rank` | Ganzzahl | `128` | ≥ 1 | Basis | **Was:** Rang der Gradienten-Projektion. Zustands-Speicher ∝ rank statt Zeilenzahl.<br>**Nutzen:** Kleiner = weniger Speicher, aber gröbere Updates; der volle Rang entspricht AdamW.<br>**Wofür:** 128…512 (Modellbreite/4). |
+| `update_proj_gap` | Ganzzahl | `200` | ≥ 1 | Fortgeschritten | **Was:** Schritte zwischen zwei SVD-Neubestimmungen der Projektion.<br>**Nutzen:** Die SVD ist teuer; selten genügt.<br>**Wofür:** 200. |
+| `scale` | Kommazahl | `0.25` | ≥ 0.0 | Fortgeschritten | **Was:** Skalierung der zurückprojizierten Updates (wirkt wie ein Lernraten-Faktor der Matrizen).<br>**Nutzen:** Gleicht die kleinere Update-Energie im niedrigen Rang aus.<br>**Wofür:** 0.25. |
+| `min_dim` | Ganzzahl | `256` | ≥ 1 | Experte | **Was:** Matrizen mit kleinerer Seite als dies laufen mit gewöhnlichem AdamW.<br>**Nutzen:** Kleine Matrizen sparen kaum Speicher.<br>**Wofür:** 256. |
+
 
 ### Registry `paradigm`
 
@@ -4710,6 +6232,7 @@ Fabrik-Signatur: `factory(args) -> Paradigm`
 | `pad_token_id` | Ganzzahl (oder None) | `None` |  | Basis | **Was:** Padding-Token, das im Verlust ignoriert wird.<br>**Nutzen:** Unterschiedlich lange Sequenzen.<br>**Wofür:** Wenn gepaddet wird. |
 | `z_loss_coef` | Kommazahl | `0.0` | ≥ 0.0 | Experte | **Was:** z-Loss: bestraft große log Σ exp(Logits) (PaLM).<br>**Nutzen:** Stabilisiert große Sprachmodelle numerisch.<br>**Wofür:** Große LMs: 1e-4. |
 | `label_smoothing` | Kommazahl | `0.0` | Bereich 0.0 … 1.0 | Fortgeschritten | **Was:** Label Smoothing auf die Token-Ziele.<br>**Nutzen:** Weniger Überkonfidenz.<br>**Wofür:** Selten bei LMs. |
+| `loss_chunk` | Ganzzahl | `0` | ≥ 0 | Fortgeschritten | **Was:** Positionen pro Block, wenn Ausgabekopf und Verlust blockweise berechnet werden (0 = aus).<br>**Nutzen:** Bei großem Vokabular ist der Logit-Tensor [Batch, Länge, Vokabular] der größte Speicherfresser. Blockweise (mit Neuberechnung im Backward) bleibt immer nur ein Block im Speicher – das Ergebnis ist mathematisch dasselbe.<br>**Wofür:** 256–1024 bei Vokabular > 30 000 oder knappem GPU-Speicher. Nur im Training; mit eigenen Verlusten/z-Loss gilt der normale Weg. |
 
 #### `paradigm:masked_lm` (Aliase: `mlm`) — Stufe Basis
 
@@ -4785,12 +6308,14 @@ Fabrik-Signatur: `factory(args) -> Paradigm`
 |---|---|---|---|---|---|
 | `teacher` | Komponente aus Registry 'model' (oder None) | None | Auswahl: autoencoder \| cnn \| ensemble \| pipeline \| fusion \| mixture_of_models \| multitask \| extern \| mlp \| gan \| diffusion \| gnn \| graph \| … | Basis | **Was:** Lehrer-Modell (beliebiges Modell aus der Registry; meist größer).<br>**Nutzen:** Liefert 'weiche' Ziele mit mehr Information als Labels.<br>**Wofür:** Modellkompression.<br>**Tipp:** Alternativ teacher_project / teacher_export – oder Project.distill(), das den Lehrer direkt übergibt. |
 | `teacher_checkpoint` | Text (oder None) | `None` |  | Basis | **Was:** Pfad zu trainierten Lehrer-Gewichten (.pt) für 'teacher'.<br>**Nutzen:** Ohne Gewichte lehrt der Lehrer Zufall!<br>**Wofür:** Pflicht in der Praxis, wenn 'teacher' gesetzt ist. |
+| `allow_pickle` | Ja/Nein | `False` |  | Experte | **Was:** Die Lehrer-Datei auch dann laden, wenn sie beliebige Python-Objekte enthält (Pickle – kann beim Laden Code ausführen).<br>**Nutzen:** Standardmäßig wird nur geladen, was keinen Code ausführen kann (weights_only).<br>**Wofür:** Nur bei Dateien aus vertrauenswürdiger Quelle. |
 | `teacher_project` | Text (oder None) | `None` |  | Basis | **Was:** Ordner eines gespeicherten Projekts als Lehrer (Project.save).<br>**Nutzen:** Bequemster Weg: trainiertes Projekt komplett als Lehrer verwenden.<br>**Wofür:** ausgaben/mein_grosses_modell. |
 | `teacher_export` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** torch.export-Datei (.pt2) als Lehrer – auch Modelle von außerhalb des Baukastens.<br>**Nutzen:** Lehrer muss nicht mit dem Baukasten gebaut sein.<br>**Wofür:** Importierte/exportierte Modelle. |
 | `task` | Text | `'auto'` | Auswahl: auto \| supervised \| causal_lm \| none | Basis | **Was:** Wozu der harte Verlust (Anteil 1-α) dient.<br>**Nutzen:** Kombiniert Lehrerwissen mit echten Daten.<br>**Wofür:** auto. |
 | `temperature` | Kommazahl | `2.0` | ≥ 0.001 | Basis | **Was:** Temperatur zum Weichzeichnen der Lehrer-Verteilung.<br>**Nutzen:** Macht 'dunkles Wissen' über Nebenklassen sichtbar.<br>**Wofür:** 2–5; Sprachmodelle 1–2. |
 | `alpha` | Kommazahl | `0.5` | Bereich 0.0 … 1.0 | Basis | **Was:** Gewicht des Distillationsverlusts (1-α für echte Labels).<br>**Nutzen:** Balance Lehrer vs. Daten.<br>**Wofür:** 0.5–0.9. |
 | `kd_loss` | Text | `'kl'` | Auswahl: kl \| reverse_kl \| js \| mse \| cosine | Basis | **Was:** Art des Distillationsverlusts.<br>**Nutzen:** kl für Klassifikation; reverse_kl/js für Sprachmodelle.<br>**Wofür:** kl. |
+| `topk` | Ganzzahl (oder None) | `None` | ≥ 2 | Fortgeschritten | **Was:** Nur die k wahrscheinlichsten Lehrer-Token in den KL-Term nehmen (None = ganze Verteilung).<br>**Nutzen:** Bei großem Vokabular tragen fast alle Tokens nichts bei – der Verlust wird billiger, ohne die Hauptinformation zu verlieren (nur kl).<br>**Wofür:** 50–200 bei Sprachmodellen mit Vokabular > 30 000. |
 | `feature_weight` | Kommazahl | `0.0` | ≥ 0.0 | Basis | **Was:** Gewicht der Feature-Distillation (innere Block-Ausgaben angleichen; 0 = aus).<br>**Nutzen:** Der Schüler lernt nicht nur WAS, sondern WIE der Lehrer rechnet – hilft besonders bei starkem Pruning.<br>**Wofür:** 0.1–1. Blöcke werden proportional zugeordnet (Schüler-Block i ↔ Lehrer-Block i·N_L/N_S). |
 | `feature_loss` | Text | `'auto'` | Auswahl: auto \| mse \| cosine \| gram | Fortgeschritten | **Was:** Wie innere Zustände verglichen werden.<br>**Nutzen:** gram braucht keine Projektionsschicht.<br>**Wofür:** auto. |
 
@@ -4852,7 +6377,10 @@ Fabrik-Signatur: `factory(args) -> Paradigm`
 | `beta` | Kommazahl | `0.1` | ≥ 0.0 | Basis | **Was:** Stärke der Bindung an das Referenzmodell (β).<br>**Nutzen:** Klein = stärkere Anpassung an Präferenzen.<br>**Wofür:** 0.1–0.5. |
 | `variant` | Text | `'sigmoid'` | Auswahl: sigmoid \| ipo \| hinge | Basis | **Was:** DPO-Verlustvariante.<br>**Nutzen:** Unterschiedliche Robustheit.<br>**Wofür:** sigmoid. |
 | `label_smoothing` | Kommazahl | `0.0` | Bereich 0.0 … 0.5 | Fortgeschritten | **Was:** Annahme verrauschter Präferenzen (cDPO).<br>**Nutzen:** Robust gegen falsch gelabelte Paare.<br>**Wofür:** 0–0.1. |
+| `reference` | Text | `'auto'` | Auswahl: auto \| copy \| adapter_off \| precomputed | Fortgeschritten | **Was:** Woher die Referenz-Richtlinie kommt.<br>**Nutzen:** Mit LoRA ist die Referenz einfach das Modell ohne Adapter – das spart eine komplette Modellkopie im Speicher.<br>**Wofür:** auto. |
+| `logprob_chunk` | Ganzzahl | `0` | ≥ 0 | Experte | **Was:** Positionen pro Block bei der Berechnung der Log-Wahrscheinlichkeiten (0 = alles auf einmal).<br>**Nutzen:** Bei großem Vokabular entsteht sonst ein riesiger float32-Tensor [Batch, Länge, Vokabular]; blockweise (mit Neuberechnung im Backward) bleibt der Spitzenbedarf klein.<br>**Wofür:** 256–1024 bei Vokabular > 30 000. |
 | `reference_checkpoint` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Gewichte des Referenzmodells (None = Kopie des Start-Modells).<br>**Nutzen:** Ankerpunkt der Optimierung.<br>**Wofür:** Meist None. |
+| `allow_pickle` | Ja/Nein | `False` |  | Experte | **Was:** Die Referenz-Datei auch dann laden, wenn sie beliebige Python-Objekte enthält (Pickle – kann beim Laden Code ausführen).<br>**Nutzen:** Standardmäßig wird nur geladen, was keinen Code ausführen kann (weights_only).<br>**Wofür:** Nur bei Dateien aus vertrauenswürdiger Quelle. |
 
 #### `paradigm:evolution_strategies` (Aliase: `es`) — Stufe Experimentell
 
@@ -4868,6 +6396,52 @@ Fabrik-Signatur: `factory(args) -> Paradigm`
 | `pairs` | Ganzzahl | `8` | ≥ 1 | Basis | **Was:** Anzahl Störungspaare (±ε) pro Schritt – Population = 2 × pairs.<br>**Nutzen:** Mehr Paare = genauere Schätzung der Richtung, mehr Forward-Durchläufe.<br>**Wofür:** 4–64. |
 | `sigma` | Kommazahl | `0.02` | ≥ 0.0 | Basis | **Was:** Stärke der zufälligen Störung der Gewichte.<br>**Nutzen:** Zu klein: verrauscht; zu groß: ungenau.<br>**Wofür:** 0.01–0.05. |
 | `rank_shaping` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Fitness-Formung über Ränge statt Rohwerte (OpenAI-ES).<br>**Nutzen:** Robust gegen Ausreißer und Skalen.<br>**Wofür:** an. |
+
+#### `paradigm:orpo` — Stufe Fortgeschritten
+
+**Was:** ORPO: Odds-Ratio-Präferenzoptimierung ohne Referenzmodell.
+
+**Nutzen:** Ein Schritt statt zwei (SFT + DPO) und kein zweites Modell im Speicher.
+
+**Wofür:** Feintuning von Sprachmodellen mit Präferenzpaaren bei knappem Speicher.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `lam` | Kommazahl | `0.1` | ≥ 0.0 | Basis | **Was:** Gewicht der Odds-Ratio-Strafe (λ).<br>**Nutzen:** Größer = Präferenz wichtiger als reines Nachsprechen der guten Antwort.<br>**Wofür:** 0.05–0.5 (Original 0.1). |
+| `logprob_chunk` | Ganzzahl | `0` | ≥ 0 | Experte | **Was:** Positionen pro Block bei den Log-Wahrscheinlichkeiten (0 = alles auf einmal).<br>**Nutzen:** Spart Speicher bei großem Vokabular (blockweise mit Neuberechnung im Backward).<br>**Wofür:** 256–1024. |
+
+#### `paradigm:simpo` — Stufe Fortgeschritten
+
+**Was:** SimPO: einfache, referenzfreie Präferenzoptimierung mit längennormierter Belohnung.
+
+**Nutzen:** Kein Referenzmodell → halber Speicher; die Längennormierung verhindert Vorliebe für lange Antworten.
+
+**Wofür:** Präferenz-Feintuning von Sprachmodellen.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `beta` | Kommazahl | `2.0` | ≥ 0.0 | Basis | **Was:** Skalierung der längennormierten Belohnung.<br>**Nutzen:** Größer = schärfere Trennung gut/schlecht.<br>**Wofür:** 2.0–2.5. |
+| `gamma` | Kommazahl | `0.5` | ≥ 0.0 | Basis | **Was:** Ziel-Abstand (Margin) zwischen guter und schlechter Antwort.<br>**Nutzen:** Erzwingt einen Sicherheitsabstand.<br>**Wofür:** 0.5–1.5. |
+| `sft_weight` | Kommazahl | `0.0` | ≥ 0.0 | Fortgeschritten | **Was:** Zusätzlicher NLL-Anteil auf der guten Antwort (stabilisiert).<br>**Nutzen:** Verhindert, dass beide Wahrscheinlichkeiten sinken.<br>**Wofür:** 0 (aus) bis 0.1. |
+| `logprob_chunk` | Ganzzahl | `0` | ≥ 0 | Experte | **Was:** Positionen pro Block bei den Log-Wahrscheinlichkeiten (0 = alles auf einmal).<br>**Nutzen:** Spart Speicher bei großem Vokabular (blockweise mit Neuberechnung im Backward).<br>**Wofür:** 256–1024. |
+
+#### `paradigm:kto` — Stufe Experte
+
+**Was:** KTO: Präferenz-Lernen aus einzelnen Antworten mit gut/schlecht-Etikett.
+
+**Nutzen:** Keine Paare nötig – Daumen-hoch/-runter-Daten genügen.
+
+**Wofür:** Nutzer-Feedback ohne direkten Vergleich.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `beta` | Kommazahl | `0.1` | ≥ 0.0 | Basis | **Was:** Stärke der Bindung an die Referenz.<br>**Nutzen:** Klein = stärkere Anpassung.<br>**Wofür:** 0.1. |
+| `desirable_weight` | Kommazahl | `1.0` | ≥ 0.0 | Basis | **Was:** Gewicht guter Beispiele (λ_D).<br>**Nutzen:** Gleicht ungleich viele gute/schlechte Beispiele aus.<br>**Wofür:** n_schlecht/n_gut · 1.0 bis 1.33. |
+| `undesirable_weight` | Kommazahl | `1.0` | ≥ 0.0 | Basis | **Was:** Gewicht schlechter Beispiele (λ_U).<br>**Nutzen:** Wie oben.<br>**Wofür:** 1.0. |
+| `reference` | Text | `'auto'` | Auswahl: auto \| copy \| adapter_off \| precomputed | Fortgeschritten | **Was:** Woher die Referenz-Richtlinie kommt.<br>**Nutzen:** Mit LoRA ohne zusätzlichen Speicher.<br>**Wofür:** auto. |
+| `reference_checkpoint` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Gewichte der Referenz (None = Start-Modell).<br>**Nutzen:** Ankerpunkt.<br>**Wofür:** Meist None. |
+| `allow_pickle` | Ja/Nein | `False` |  | Experte | **Was:** Referenz-Datei mit beliebigen Python-Objekten laden (Pickle).<br>**Nutzen:** Standard: nur reine Tensoren.<br>**Wofür:** Nur bei vertrauenswürdigen Dateien. |
+| `logprob_chunk` | Ganzzahl | `0` | ≥ 0 | Experte | **Was:** Positionen pro Block bei den Log-Wahrscheinlichkeiten (0 = alles auf einmal).<br>**Nutzen:** Spart Speicher bei großem Vokabular (blockweise mit Neuberechnung im Backward).<br>**Wofür:** 256–1024. |
 
 #### `paradigm:reinforcement` (Aliase: `rl`) — Stufe Basis
 
@@ -5135,6 +6709,23 @@ Fabrik-Signatur: `factory(args, optimizer, total_steps)`
 | `mode` | Text | `'auto'` | Auswahl: auto \| min \| max | Basis | **Was:** Ob die Metrik kleiner (Verlust) oder größer (Genauigkeit) besser ist.<br>**Nutzen:** Richtung.<br>**Wofür:** auto. |
 | `threshold` | Kommazahl | `0.0001` | ≥ 0.0 | Experte | **Was:** Mindestverbesserung (relativ).<br>**Nutzen:** Rauschen ignorieren.<br>**Wofür:** 1e-4. |
 
+#### `scheduler:formel` (Aliase: `formula`) — Stufe Basis
+
+**Was:** Eigener Lernraten-Verlauf als Formel.
+
+**Nutzen:** Volle Kontrolle über jeden Schritt.
+
+**Wofür:** Verläufe aus Artikeln, Zyklen, Stufen: 0.1 ** floor(progress * 3).
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `warmup_steps` | Ganzzahl (oder None) | `None` | ≥ 0 | Basis | **Was:** Anzahl Aufwärmschritte (überschreibt warmup_ratio).<br>**Nutzen:** Lernrate steigt langsam an – schützt vor Divergenz am Anfang.<br>**Wofür:** Transformer: 1–5 % der Schritte bzw. 500–2000 Schritte. |
+| `warmup_ratio` | Kommazahl | `0.05` | Bereich 0.0 … 1.0 | Basis | **Was:** Aufwärmphase als Anteil aller Schritte.<br>**Nutzen:** Skaliert automatisch mit der Trainingslänge.<br>**Wofür:** 0.01–0.1. |
+| `warmup_type` | Text | `'linear'` | Auswahl: linear \| cosine \| exponential | Experte | **Was:** Form des Anstiegs.<br>**Nutzen:** Feinheit; linear ist Standard.<br>**Wofür:** Selten zu ändern. |
+| `warmup_start_factor` | Kommazahl | `0.0` | Bereich 0.0 … 1.0 | Experte | **Was:** Startfaktor der Lernrate im Warmup (0 = bei 0 beginnen).<br>**Nutzen:** Sanfter oder härterer Start.<br>**Wofür:** 0–0.1. |
+| `min_lr_ratio` | Kommazahl | `0.0` | Bereich 0.0 … 1.0 | Fortgeschritten | **Was:** Untergrenze der Lernrate relativ zur Start-Lernrate.<br>**Nutzen:** Verhindert, dass das Training am Ende 'einfriert'.<br>**Wofür:** LLMs: 0.1. |
+| `expression` | Text | `'min(1, (step + 1) / max(1, warmup)) * 0.5 * (1 + cos(pi * p` |  | Basis | **Was:** Faktor auf die Lernrate als Formel von step, total, progress (0…1) und warmup.<br>**Nutzen:** Jeder Lernraten-Verlauf ohne Programmieren; die Formel bestimmt ihn vollständig.<br>**Wofür:** Standard: Aufwärmen + Kosinus. Zyklisch: 0.5 * (1 + cos(2 * pi * progress * 4)).<br>**Tipp:** Funktionen: abs(x), acos(x), amax(x), amin(x), asin(x), atan(x), atan2(a, b), ceil(x), clamp(a, b, c), cos(x), cosh(x), erf(x), exp(x), expm1(x), floor(x), gelu(x), hypot(a, b), log(x), log1p(x), logsigmoid(x), max(a, b), mean(x), min(a, b), pow(a, b), relu(x), round(x), sigmoid(x), sign(x), silu(x), sin(x), sinh(x), softplus(x), sqrt(x), std(x), sum(x), tan(x), tanh(x), where(a, b, c); Konstanten: pi, e, tau. |
+
 
 ### Registry `log_backend`
 
@@ -5233,7 +6824,34 @@ Fabrik-Signatur: `factory(args) -> LogBackend`
 | `level` | Text (oder None) | `None` | Auswahl: still \| minimal \| normal \| ausfuehrlich \| debug | Basis | **Was:** Eigene Stufe für dieses Ziel (None = Stufe des Loggers).<br>**Nutzen:** z. B. Konsole knapp, Datei ausführlich.<br>**Wofür:** None. |
 | `project` | Text | `'ki-baukasten'` |  | Basis | **Was:** W&B-Projekt.<br>**Nutzen:** Läufe gruppieren.<br>**Wofür:** Projektname. |
 | `entity` | Text (oder None) | `None` |  | Basis | **Was:** W&B-Team/Benutzer (None = Standard). |
-| `mode` | Text | `'online'` | Auswahl: online \| offline \| disabled | Basis | **Was:** online, offline (später synchronisieren) oder aus.<br>**Nutzen:** Ohne Internet: offline.<br>**Wofür:** online. |
+| `mode` | Text | `'offline'` | Auswahl: online \| offline \| disabled | Basis | **Was:** offline (lokal speichern, später mit 'wandb sync' hochladen), online oder aus. Bei runtime.offline wird 'online' automatisch zu 'offline'.<br>**Nutzen:** Ohne Internet: offline – nichts verlässt den Rechner.<br>**Wofür:** offline. |
+
+#### `log_backend:sqlite` (Aliase: `experimente`) — Stufe Fortgeschritten
+
+**Was:** Experiment-Datenbank (SQLite-Datei): jeder Lauf mit Konfiguration, Kennzahlen, Status und Daten-Fingerabdruck.
+
+**Nutzen:** Läufe vergleichen, das Beste finden, Unterschiede der Konfiguration sehen – ohne Zusatzpaket und ohne Konto.
+
+**Wofür:** Viele Läufe, Suchen, Teamarbeit auf einem Rechner.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `level` | Text (oder None) | `None` | Auswahl: still \| minimal \| normal \| ausfuehrlich \| debug | Basis | **Was:** Eigene Stufe für dieses Ziel (None = Stufe des Loggers).<br>**Nutzen:** z. B. Konsole knapp, Datei ausführlich.<br>**Wofür:** None. |
+| `path` | Text | `'experimente.db'` |  | Basis | **Was:** SQLite-Datei der Experiment-Verwaltung (jeder Lauf: Konfiguration, Kennzahlen, Ergebnis).<br>**Nutzen:** Läufe lassen sich später abfragen, vergleichen und nach dem Besten durchsuchen – ohne Zusatzpaket.<br>**Wofür:** experimente.db – ein Ordner für alle Projekte. |
+| `tags` | Liste[Text] | `[]` |  | Basis | **Was:** Kennzeichen, die jedem Lauf mitgegeben werden.<br>**Nutzen:** Läufe gruppieren und wiederfinden.<br>**Wofür:** ['tabelle', 'baseline']. |
+| `note` | Text (oder None) | `None` |  | Basis | **Was:** Freie Notiz zum Lauf.<br>**Nutzen:** Wofür der Lauf gedacht war.<br>**Wofür:** None. |
+
+#### `log_backend:events` (Aliase: `ereignisse`) — Stufe Fortgeschritten
+
+**Was:** Meldungen und Kennzahlen als Ereignisse auf dem Ereignisbus (core.events).
+
+**Nutzen:** Eigene Oberflächen und Auswertungen hören live mit, ohne den Baukasten zu ändern.
+
+**Wofür:** Dashboards, Integrationen.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `level` | Text (oder None) | `None` | Auswahl: still \| minimal \| normal \| ausfuehrlich \| debug | Basis | **Was:** Eigene Stufe für dieses Ziel (None = Stufe des Loggers).<br>**Nutzen:** z. B. Konsole knapp, Datei ausführlich.<br>**Wofür:** None. |
 
 #### `log_backend:mlflow` — Stufe Fortgeschritten
 
@@ -5651,792 +7269,6 @@ Fabrik-Signatur: `factory(args) -> RLAlgorithm mit run(trainer, rl_cfg)`
 | `beta_start` | Kommazahl | `0.4` | Bereich 0.0 … 1.0 | Experte | **Was:** Start der Importance-Sampling-Korrektur (steigt auf 1).<br>**Nutzen:** Korrigiert den Priorisierungs-Bias.<br>**Wofür:** 0.4. |
 
 
-### Registry `module_op`
-
-<a id="registry-module-op"></a>
-
-**Modul-Operationen** – Eingriffe in ganze Schichten/Module (ersetzen, umbauen, einfrieren, Datenfluss verändern …). Jede Schicht jeder Art einzeln anpassen – auch nach dem Bau, ohne Code.
-
-Fabrik-Signatur: `factory(args) -> callable(model, name, module, ctx)`
-
-#### `module_op:freeze` — Stufe Basis
-
-**Was:** Alle Parameter des Moduls einfrieren.
-
-**Nutzen:** Schützt Wissen, spart Gradienten.
-
-**Wofür:** Transfer-Learning.
-
-#### `module_op:unfreeze` — Stufe Basis
-
-**Was:** Alle Parameter des Moduls auftauen.
-
-**Nutzen:** Hebt freeze auf.
-
-**Wofür:** 'Alles einfrieren außer …'.
-
-#### `module_op:replace_activation` — Stufe Basis
-
-**Was:** Aktivierungsmodul ersetzen.
-
-**Nutzen:** Andere Nichtlinearität in einzelnen Schichten.
-
-**Wofür:** Ablationen, Experimente.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `activation` | Komponente aus Registry 'activation' | `gelu` | Auswahl: relu \| leaky_relu \| prelu \| rrelu \| elu \| celu \| selu \| gelu \| quick_gelu \| silu \| swish \| mish \| tanh \| sigmoid \| … | Basis | **Was:** Neue Aktivierung.<br>**Nutzen:** Austausch der Nichtlinearität einzelner Schichten.<br>**Wofür:** silu, gelu, relu … |
-| `activation.approximate` | Text | `'none'` | Auswahl: none \| tanh | Fortgeschritten | **Was:** Berechnungsart der GELU.<br>**Nutzen:** Die tanh-Näherung ist auf mancher Hardware schneller, numerisch minimal anders.<br>**Wofür:** Kompatibilität mit vortrainierten Gewichten (GPT-2 nutzt tanh). |
-
-#### `module_op:replace_norm` — Stufe Basis
-
-**Was:** Normalisierungsmodul ersetzen.
-
-**Nutzen:** Andere Norm in einzelnen Schichten.
-
-**Wofür:** LayerNorm → RMSNorm.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `norm` | Komponente aus Registry 'normalization' | `rmsnorm` | Auswahl: layernorm \| rmsnorm \| batchnorm \| groupnorm \| instancenorm \| scalenorm \| l2norm \| dyt \| identity | Basis | **Was:** Neue Normalisierung.<br>**Nutzen:** Austausch einzelner Normschichten.<br>**Wofür:** rmsnorm, layernorm … |
-| `norm.eps` | Kommazahl | `1e-06` | ≥ 0.0 | Experte | **Was:** Kleine Zahl gegen Division durch 0.<br>**Nutzen:** Zu klein → numerische Probleme bei niedriger Präzision; zu groß → verfälschte Normalisierung.<br>**Wofür:** fp16/bf16-Training (dann eher 1e-5 bis 1e-6 statt 1e-8). |
-| `norm.learnable` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Lernbare Skala pro Feature.<br>**Nutzen:** Wie γ bei LayerNorm.<br>**Wofür:** Standard: an. |
-| `norm.scale_offset` | Ja/Nein | `False` |  | Experte | **Was:** Skala als (1 + w) parametrisieren, w startet bei 0.<br>**Nutzen:** Weight-Decay zieht die Skala Richtung 1 statt Richtung 0.<br>**Wofür:** Gemma-Stil. |
-| `norm.compute_in_fp32` | Ja/Nein | `True` |  | Experte | **Was:** Normalisierung intern in 32-Bit rechnen.<br>**Nutzen:** Verhindert Genauigkeitsverlust bei fp16/bf16-Training.<br>**Wofür:** Mixed-Precision-Training. |
-| `num_features` | Ganzzahl (oder None) | `None` | ≥ 1 | Experte | **Was:** Merkmalsbreite (None = vom alten Modul übernehmen).<br>**Nutzen:** Nur nötig, wenn nicht erkennbar.<br>**Wofür:** None. |
-
-#### `module_op:identity` (Aliase: `entfernen`) — Stufe Basis
-
-**Was:** Modul durch Identität ersetzen (entfernen).
-
-**Nutzen:** Ablationen: Was passiert ohne diese Schicht?
-
-**Wofür:** Form muss erhalten bleiben (z. B. Dropout, Norm, Aktivierung, ganzer Residual-Block).
-
-#### `module_op:set_attr` — Stufe Basis
-
-**Was:** Beliebiges Attribut setzen.
-
-**Nutzen:** Feinste Eingriffe in gebaute Module.
-
-**Wofür:** Dropout.p, eps, scale …
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `attribute` | Text | `'p'` |  | Basis | **Was:** Attributname (auch Punkt-Pfad, z. B. 'attn.scale').<br>**Nutzen:** Verändert Eigenschaften gebauter Module, die im Forward gelesen werden.<br>**Wofür:** Dropout 'p', Norm 'eps', Attention 'scale', LeakyReLU 'negative_slope'. |
-| `value` | Ganzzahl oder Kommazahl oder Ja/Nein oder Text (oder None) | `0.0` |  | Basis | **Was:** Neuer Wert.<br>**Nutzen:** Wird unverändert gesetzt.<br>**Wofür:** Je nach Attribut. |
-| `must_exist` | Ja/Nein | `True` |  | Experte | **Was:** Fehler, wenn das Attribut nicht existiert.<br>**Nutzen:** Schützt vor Tippfehlern.<br>**Wofür:** an. |
-
-#### `module_op:dtype` — Stufe Fortgeschritten
-
-**Was:** Datentyp des Moduls ändern.
-
-**Nutzen:** Gemischte Präzision pro Schicht.
-
-**Wofür:** Normen/Router in fp32.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `dtype` | Text | `'float32'` | Auswahl: float32 \| bfloat16 \| float16 \| float64 | Basis | **Was:** Datentyp der Parameter dieses Moduls.<br>**Nutzen:** Empfindliche Teile (Normen, Router) in fp32 halten, Rest in bf16.<br>**Wofür:** float32 für Normen. |
-
-#### `module_op:quantize` — Stufe Fortgeschritten
-
-**Was:** Lineare Schichten in diesem Modul quantisieren.
-
-**Nutzen:** Gezielte Kompression einzelner Teile.
-
-**Wofür:** Große FFNs.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `format` | Text | `'int8'` | Auswahl: int8 \| int4 \| nf4 \| pal4 | Basis | **Was:** Quantisierungsformat (eigene Implementierung).<br>**Nutzen:** Speicher dieses Moduls verkleinern.<br>**Wofür:** int8. |
-| `group_size` | Ganzzahl (oder None) | `128` | ≥ 8 | Basis | **Was:** Gruppengröße (None = pro Kanal).<br>**Nutzen:** Genauigkeit vs. Skalen-Speicher.<br>**Wofür:** 128. |
-
-#### `module_op:lora` — Stufe Fortgeschritten
-
-**Was:** LoRA-Adapter für die linearen Schichten dieses Moduls.
-
-**Nutzen:** Adapter nur dort, wo gewünscht.
-
-**Wofür:** Feintuning ausgewählter Schichten.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `rank` | Ganzzahl | `8` | ≥ 1 | Basis | **Was:** Rang.<br>**Nutzen:** Adapter-Kapazität.<br>**Wofür:** 8–32. |
-| `alpha` | Kommazahl | `16.0` | ≥ 0.0 | Basis | **Was:** Skalierung α.<br>**Nutzen:** Faktor α/r.<br>**Wofür:** 2·rank. |
-| `dropout` | Kommazahl | `0.0` | Bereich 0.0 … 1.0 | Basis | **Was:** Dropout.<br>**Nutzen:** Regularisierung.<br>**Wofür:** 0–0.1. |
-| `use_dora` | Ja/Nein | `False` |  | Experimentell | **Was:** DoRA.<br>**Nutzen:** Betrag + Richtung.<br>**Wofür:** Experimente. |
-| `freeze_module` | Ja/Nein | `True` |  | Basis | **Was:** Basisgewichte dieses Moduls einfrieren.<br>**Nutzen:** Nur die Adapter lernen.<br>**Wofür:** an. |
-
-#### `module_op:spectral_norm` — Stufe Fortgeschritten
-
-**Was:** Spektralnormierung des Gewichts.
-
-**Nutzen:** Begrenzt die Lipschitz-Konstante → stabile GANs/Diskriminatoren.
-
-**Wofür:** GAN-Diskriminatoren.
-
-#### `module_op:weight_norm` — Stufe Fortgeschritten
-
-**Was:** Gewichtsnormierung (Richtung + Betrag).
-
-**Nutzen:** Schnellere, stabilere Optimierung.
-
-**Wofür:** Audio-/RL-Netze.
-
-#### `module_op:checkpoint` — Stufe Fortgeschritten
-
-**Was:** Gradient-Checkpointing für dieses Modul.
-
-**Nutzen:** Spart Aktivierungsspeicher genau hier.
-
-**Wofür:** Speicherintensive Teile.
-
-#### `module_op:init` — Stufe Basis
-
-**Was:** Alle Parameter des Moduls neu initialisieren.
-
-**Nutzen:** Gezielte Startwerte.
-
-**Wofür:** Neuer Kopf, Re-Init.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `weight` | Komponente aus Registry 'initializer' | `xavier_uniform` | Auswahl: keep \| zeros \| ones \| constant \| normal \| uniform \| trunc_normal \| xavier_uniform \| xavier_normal \| kaiming_uniform \| kaiming_normal \| … | Basis | **Was:** Initialisierer für Gewichte (≥ 2 Dimensionen).<br>**Nutzen:** Neue Startwerte.<br>**Wofür:** xavier_uniform, orthogonal … |
-| `weight.gain` | Kommazahl | `1.0` | ≥ 0.0 | Basis | **Was:** Skalierungsfaktor der Streuung.<br>**Nutzen:** Kompensiert die Varianzänderung durch die Aktivierung.<br>**Wofür:** Wird ignoriert, wenn 'nonlinearity' gesetzt ist (dann automatisch berechnet). |
-| `weight.nonlinearity` | Text (oder None) | `None` | Auswahl: linear \| conv1d \| conv2d \| conv3d \| sigmoid \| tanh \| relu \| leaky_relu \| selu | Fortgeschritten | **Was:** Aktivierung, für die der Gain automatisch berechnet wird.<br>**Nutzen:** z. B. relu → √2, tanh → 5/3.<br>**Wofür:** Wenn die nachfolgende Aktivierung bekannt ist. |
-| `bias` | Komponente aus Registry 'initializer' (oder None) | `zeros` | Auswahl: keep \| zeros \| ones \| constant \| normal \| uniform \| trunc_normal \| xavier_uniform \| xavier_normal \| kaiming_uniform \| kaiming_normal \| … | Basis | **Was:** Initialisierer für Biases/1D-Parameter (None = unverändert).<br>**Nutzen:** Startwerte.<br>**Wofür:** zeros. |
-
-#### `module_op:reset` — Stufe Basis
-
-**Was:** PyTorch-Standard-Initialisierung (reset_parameters).
-
-**Nutzen:** Zurück auf Anfang.
-
-**Wofür:** Re-Init einzelner Schichten.
-
-#### `module_op:copy_from` (Aliase: `uebernehmen`) — Stufe Basis
-
-**Was:** Gewichte eines anderen Moduls gleicher Struktur übernehmen.
-
-**Nutzen:** Übernahme ganzer Schichten (alle Tensoren auf einmal).
-
-**Wofür:** Schichten klonen, Block-Wiederholung.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `source` | Text | `''` |  | Basis | **Was:** Name des Quellmoduls mit gleicher Struktur (z. B. 'blocks.0').<br>**Nutzen:** Übernimmt alle Gewichte und Puffer eines anderen Moduls.<br>**Wofür:** Schichten klonen, Warm-Start. |
-| `mode` | Text | `'replace'` | Auswahl: replace \| interpolate | Basis | **Was:** Art der Übernahme.<br>**Nutzen:** Vollständig oder anteilig.<br>**Wofür:** replace. |
-| `alpha` | Kommazahl | `0.5` | Bereich 0.0 … 1.0 | Basis | **Was:** Anteil der Quelle (interpolate).<br>**Nutzen:** Mischung.<br>**Wofür:** 0.5. |
-
-#### `module_op:scale_output` — Stufe Basis
-
-**Was:** Ausgabe mit Faktor multiplizieren (Hook).
-
-**Nutzen:** Beitrag einzelner Module dämpfen/verstärken.
-
-**Wofür:** Ablationen.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `factor` | Kommazahl | `1.0` |  | Basis | **Was:** Faktor auf die Ausgabe.<br>**Nutzen:** Dämpft/verstärkt den Beitrag des Moduls.<br>**Wofür:** 0.5. |
-
-#### `module_op:output_noise` — Stufe Fortgeschritten
-
-**Was:** Rauschen auf die Ausgabe (Hook).
-
-**Nutzen:** Robustheit, Regularisierung.
-
-**Wofür:** Experimente.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `std` | Kommazahl | `0.01` | ≥ 0.0 | Basis | **Was:** Standardabweichung.<br>**Nutzen:** Stärke des Rauschens.<br>**Wofür:** 0.01–0.1. |
-| `only_training` | Ja/Nein | `True` |  | Basis | **Was:** Nur im Training.<br>**Nutzen:** Inferenz bleibt deterministisch.<br>**Wofür:** an. |
-
-#### `module_op:clamp_output` — Stufe Fortgeschritten
-
-**Was:** Ausgabe begrenzen (Hook).
-
-**Nutzen:** Gegen Aktivierungsausreißer.
-
-**Wofür:** Stabilisierung.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `min` | Kommazahl (oder None) | `None` |  | Basis | **Was:** Untergrenze.<br>**Nutzen:** Begrenzt Aktivierungen.<br>**Wofür:** -10. |
-| `max` | Kommazahl (oder None) | `None` |  | Basis | **Was:** Obergrenze.<br>**Nutzen:** Begrenzt Ausreißer.<br>**Wofür:** 10. |
-
-#### `module_op:stop_gradient` — Stufe Fortgeschritten
-
-**Was:** Gradient an der Ausgabe abschneiden (Hook).
-
-**Nutzen:** Alles davor lernt nicht über diesen Pfad.
-
-**Wofür:** Experimente.
-
-#### `module_op:record` — Stufe Basis
-
-**Was:** Statistik der Ausgabe aufzeichnen (Mittelwert, Std, Max) → ModuleSurgeon.activation_report().
-
-**Nutzen:** Analyse: Wo explodieren oder verschwinden Aktivierungen?
-
-**Wofür:** Debugging, Interpretierbarkeit.
-
-#### `module_op:resize_linear` — Stufe Experte
-
-**Was:** Lineare Schicht mit neuer Breite anlegen (Struktur nach Pruning).
-
-**Nutzen:** Hält die Form eines komprimierten Modells beim Speichern/Laden reproduzierbar.
-
-**Wofür:** Wird automatisch von der Kompression eingetragen.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `in_features` | Ganzzahl (oder None) | `None` | ≥ 1 | Basis | **Was:** Neue Eingabebreite (None = unverändert).<br>**Nutzen:** Formänderung nach Pruning.<br>**Wofür:** Wird von der Kompression gesetzt. |
-| `out_features` | Ganzzahl (oder None) | `None` | ≥ 1 | Basis | **Was:** Neue Ausgabebreite (None = unverändert).<br>**Nutzen:** Formänderung nach Pruning.<br>**Wofür:** Wird von der Kompression gesetzt. |
-
-#### `module_op:resize_norm` — Stufe Experte
-
-**Was:** Normalisierung mit neuer Breite (Struktur nach Pruning).
-
-**Nutzen:** Wie resize_linear.
-
-**Wofür:** Automatisch.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `num_features` | Ganzzahl | `1` | ≥ 1 | Basis | **Was:** Neue Merkmalsbreite.<br>**Nutzen:** Formänderung nach Neuronen-Pruning.<br>**Wofür:** Wird von der Kompression gesetzt. |
-
-#### `module_op:resize_attention` — Stufe Experte
-
-**Was:** Attention mit weniger Köpfen (Struktur nach Kopf-Pruning).
-
-**Nutzen:** Wie resize_linear.
-
-**Wofür:** Automatisch.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `num_heads` | Ganzzahl | `1` | ≥ 1 | Basis | **Was:** Verbleibende Query-Köpfe.<br>**Nutzen:** Nach Kopf-Pruning.<br>**Wofür:** Automatisch gesetzt. |
-| `num_kv_heads` | Ganzzahl | `1` | ≥ 1 | Basis | **Was:** Verbleibende KV-Köpfe.<br>**Nutzen:** Nach Kopf-Pruning.<br>**Wofür:** Automatisch gesetzt. |
-
-#### `module_op:factorize` — Stufe Fortgeschritten
-
-**Was:** Lineare Schicht per SVD in zwei schmale Schichten zerlegen (Rang r).
-
-**Nutzen:** Spart Parameter und Rechenzeit, wenn die Matrix 'eigentlich' niedrigrangig ist.
-
-**Wofür:** Kompression großer Projektionen; auch manuell als Modul-Regel nutzbar.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `rank` | Ganzzahl | `8` | ≥ 1 | Basis | **Was:** Rang r der Zerlegung W ≈ B·A.<br>**Nutzen:** Kleiner = weniger Parameter, größerer Fehler.<br>**Wofür:** Automatisch gesetzt. |
-
-#### `module_op:drop_items` — Stufe Fortgeschritten
-
-**Was:** Einträge einer ModuleList entfernen (z. B. Transformer-Blöcke).
-
-**Nutzen:** Tiefe reduzieren: weniger Schichten = schneller und kleiner.
-
-**Wofür:** Layer-Pruning (wird von der Kompression gesetzt, auch manuell nutzbar).
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `indices` | Liste[Ganzzahl] | `[]` |  | Basis | **Was:** Zu entfernende Positionen der ModuleList (Original-Nummerierung).<br>**Nutzen:** Entfernt z. B. ganze Transformer-Blöcke.<br>**Wofür:** Automatisch gesetzt. |
-
-
-### Registry `tensor_op`
-
-<a id="registry-tensor-op"></a>
-
-**Tensor-Operationen** – Eingriffe in einzelne Gewichtstensoren (oder Ausschnitte). Feinste Kontrolle: Einfrieren, Initialisieren, Beschneiden, Beschränken, eigene Lernraten ...
-
-Fabrik-Signatur: `factory(args) -> TensorOp`
-
-#### `tensor_op:freeze` — Stufe Basis
-
-**Was:** Einfrieren: nicht mehr trainieren (mit index: nur der Ausschnitt).
-
-**Nutzen:** Schützt vortrainiertes Wissen, spart Rechenzeit und Speicher.
-
-**Wofür:** Transfer-Learning, Adapter-Training.
-
-#### `tensor_op:unfreeze` — Stufe Basis
-
-**Was:** Auftauen: wieder trainierbar machen.
-
-**Nutzen:** Hebt ein früheres freeze auf (Regeln wirken in Reihenfolge).
-
-**Wofür:** 'Alles einfrieren außer ...'.
-
-#### `tensor_op:init` — Stufe Basis
-
-**Was:** Neu initialisieren mit beliebigem Initialisierer.
-
-**Nutzen:** Gezielte Startwerte einzelner Tensoren.
-
-**Wofür:** Zero-Init von Ausgangsschichten, Re-Init von Köpfen.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `initializer` | Komponente aus Registry 'initializer' | `normal` | Auswahl: keep \| zeros \| ones \| constant \| normal \| uniform \| trunc_normal \| xavier_uniform \| xavier_normal \| kaiming_uniform \| kaiming_normal \| … | Basis | **Was:** Initialisierer für diesen Tensor(-Ausschnitt).<br>**Nutzen:** Gezielte Startwerte.<br>**Wofür:** z. B. zeros für Zero-Init. |
-| `initializer.mean` | Kommazahl | `0.0` |  | Basis | **Was:** Mittelwert der Normalverteilung.<br>**Nutzen:** Verschiebt alle Startwerte.<br>**Wofür:** Fast immer 0. |
-| `initializer.std` | Kommazahl | `0.02` | ≥ 0.0 | Basis | **Was:** Standardabweichung.<br>**Nutzen:** Bestimmt die Startgröße der Gewichte.<br>**Wofür:** Transformer: 0.02 (GPT/BERT-Konvention). |
-
-#### `tensor_op:scale` — Stufe Basis
-
-**Was:** Werte mit Faktor multiplizieren.
-
-**Nutzen:** Abschwächen/Verstärken einzelner Verbindungen.
-
-**Wofür:** Experimente.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `factor` | Kommazahl | `1.0` |  | Basis | **Was:** Faktor.<br>**Nutzen:** Skaliert Werte bzw. Lernrate/Gradienten.<br>**Wofür:** 0.1–10. |
-
-#### `tensor_op:add` — Stufe Basis
-
-**Was:** Konstante addieren.
-
-**Nutzen:** Verschieben von Werten (z. B. Gate-Bias).
-
-**Wofür:** Forget-Gate-Bias +1.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `value` | Kommazahl | `0.0` |  | Basis | **Was:** Wert.<br>**Nutzen:** Wird gesetzt bzw. addiert.<br>**Wofür:** Beliebig. |
-
-#### `tensor_op:set` — Stufe Basis
-
-**Was:** Auf festen Wert setzen.
-
-**Nutzen:** Exakte Kontrolle.
-
-**Wofür:** Ablationen (z. B. einen Kopf auf 0).
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `value` | Kommazahl | `0.0` |  | Basis | **Was:** Wert.<br>**Nutzen:** Wird gesetzt bzw. addiert.<br>**Wofür:** Beliebig. |
-
-#### `tensor_op:noise` — Stufe Basis
-
-**Was:** Rauschen hinzufügen.
-
-**Nutzen:** Symmetriebruch, Robustheitstests, 'Shrink & Perturb'.
-
-**Wofür:** Warm-Starts.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `std` | Kommazahl | `0.01` | ≥ 0.0 | Basis | **Was:** Rauschstärke.<br>**Nutzen:** Störung der Werte.<br>**Wofür:** 1e-3–1e-1. |
-| `distribution` | Text | `'normal'` | Auswahl: normal \| uniform | Basis | **Was:** Verteilung.<br>**Nutzen:** Form des Rauschens.<br>**Wofür:** normal. |
-| `relative` | Ja/Nein | `False` |  | Basis | **Was:** Relativ zur Streuung des Tensors.<br>**Nutzen:** Skaleninvariante Störung.<br>**Wofür:** Robustheitstests. |
-
-#### `tensor_op:clamp` — Stufe Basis
-
-**Was:** Werte einmalig begrenzen.
-
-**Nutzen:** Entfernt Ausreißer.
-
-**Wofür:** Reparatur.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `min` | Kommazahl (oder None) | `None` |  | Basis | **Was:** Untergrenze.<br>**Nutzen:** Begrenzt Werte nach unten.<br>**Wofür:** Beliebig. |
-| `max` | Kommazahl (oder None) | `None` |  | Basis | **Was:** Obergrenze.<br>**Nutzen:** Begrenzt Werte nach oben.<br>**Wofür:** Beliebig. |
-
-#### `tensor_op:prune` — Stufe Basis
-
-**Was:** Pruning: Gewichte entfernen (Maske bleibt im Training erhalten).
-
-**Nutzen:** Kleinere, spärliche Modelle.
-
-**Wofür:** Kompression, Lottery-Ticket-Experimente.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `amount` | Kommazahl | `0.5` | Bereich 0.0 … 1.0 | Basis | **Was:** Anteil zu entfernender Gewichte.<br>**Nutzen:** Mehr = kleineres/schnelleres, aber schwächeres Modell.<br>**Wofür:** 0.3–0.9. |
-| `method` | Text | `'magnitude'` | Auswahl: magnitude \| random | Basis | **Was:** Auswahlkriterium.<br>**Nutzen:** Magnitude ist fast immer besser.<br>**Wofür:** magnitude. |
-| `structure` | Text | `'none'` | Auswahl: none \| rows \| cols | Fortgeschritten | **Was:** Struktur des Prunings.<br>**Nutzen:** Strukturiertes Pruning beschleunigt echte Hardware.<br>**Wofür:** Kompression. |
-
-#### `tensor_op:low_rank` — Stufe Fortgeschritten
-
-**Was:** Auf niedrigen Rang projizieren (SVD).
-
-**Nutzen:** Begrenzt die Komplexität einer Abbildung.
-
-**Wofür:** Kompressionsstudien.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `rank` | Ganzzahl | `8` | ≥ 1 | Basis | **Was:** Ziel-Rang (SVD-Abschneiden).<br>**Nutzen:** Entfernt 'feine' Richtungen, glättet die Abbildung.<br>**Wofür:** Kompressionsstudien. |
-
-#### `tensor_op:orthogonalize` — Stufe Fortgeschritten
-
-**Was:** Einmalig orthogonalisieren.
-
-**Nutzen:** Normerhaltende Abbildung.
-
-**Wofür:** RNNs, tiefe Netze.
-
-#### `tensor_op:load` — Stufe Basis
-
-**Was:** Werte aus Datei laden.
-
-**Nutzen:** Externe/vortrainierte Gewichte für einzelne Tensoren.
-
-**Wofür:** Transfer, Experimente.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `path` | Text | `'gewichte.pt'` |  | Basis | **Was:** Datei mit Werten (.pt: Tensor oder dict; .npy: NumPy-Array).<br>**Nutzen:** Übernimmt externe Gewichte.<br>**Wofür:** Transfer. |
-| `key` | Text (oder None) | `None` |  | Basis | **Was:** Schlüssel im dict (.pt).<br>**Nutzen:** Welcher Tensor.<br>**Wofür:** Bei dict-Dateien. |
-
-#### `tensor_op:custom` — Stufe Experte
-
-**Was:** Eigene Funktion anwenden.
-
-**Nutzen:** Unbegrenzte Freiheit.
-
-**Wofür:** Forschung.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `function` | Komponente aus Registry 'tensor_function' | `identity` | Auswahl: identity \| abs \| sign \| normalize_rows \| flip \| shuffle | Basis | **Was:** Eigene Funktion aus der Registry 'tensor_function'.<br>**Nutzen:** Beliebige Manipulation.<br>**Wofür:** Eigene Registrierung. |
-
-#### `tensor_op:copy` (Aliase: `kopieren`, `uebernehmen`) — Stufe Basis
-
-**Was:** Werte aus einem anderen Parameter übernehmen (kopieren, addieren, mitteln, interpolieren).
-
-**Nutzen:** Übernahme von Gewichten zwischen Schichten – ganz oder ausschnittsweise.
-
-**Wofür:** Gleiche Startgewichte für mehrere Schichten, Wissenstransfer zwischen Köpfen.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `source` | Text | `''` |  | Basis | **Was:** Name des Quell-Parameters (z. B. 'blocks.0.mixer.attn.q_proj.weight').<br>**Nutzen:** Werte eines anderen Tensors übernehmen (statt nur Einstellungen).<br>**Wofür:** Schichten gleich initialisieren, Gewichte von Schicht 0 in Schicht 5 übernehmen. |
-| `source_index` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Ausschnitt der Quelle (Python-Syntax wie 'index').<br>**Nutzen:** Nur Teile übernehmen (z. B. einen Kopf).<br>**Wofür:** '0:8, :'. |
-| `mode` | Text | `'replace'` | Auswahl: replace \| add \| mean \| interpolate | Basis | **Was:** Wie Quelle und Ziel kombiniert werden.<br>**Nutzen:** Vom Kopieren bis zum sanften Angleichen.<br>**Wofür:** replace. |
-| `alpha` | Kommazahl | `0.5` | Bereich 0.0 … 1.0 | Fortgeschritten | **Was:** Anteil der Quelle bei mode = interpolate.<br>**Nutzen:** Mischungsverhältnis.<br>**Wofür:** 0.5. |
-
-#### `tensor_op:tie` — Stufe Fortgeschritten
-
-**Was:** Gewichte mit anderem Parameter teilen (gleiches Tensor-Objekt).
-
-**Nutzen:** Weight Tying.
-
-**Wofür:** Kopplung von Schichten.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `source` | Text | `''` |  | Basis | **Was:** Exakter Name des Quellparameters, dessen Gewichte geteilt werden.<br>**Nutzen:** Weight Tying: beide Stellen nutzen denselben Tensor (weniger Parameter, Regularisierung).<br>**Wofür:** Encoder/Decoder-Kopplung, Siamesische Teile. |
-
-#### `tensor_op:lr_scale` — Stufe Basis
-
-**Was:** Eigene Lernrate (Faktor auf die Basis-Lernrate).
-
-**Nutzen:** Langsameres/schnelleres Lernen einzelner Teile.
-
-**Wofür:** Kleine LR für Embeddings, große für neue Köpfe.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `factor` | Kommazahl | `1.0` |  | Basis | **Was:** Faktor.<br>**Nutzen:** Skaliert Werte bzw. Lernrate/Gradienten.<br>**Wofür:** 0.1–10. |
-
-#### `tensor_op:weight_decay` — Stufe Basis
-
-**Was:** Eigener Weight-Decay.
-
-**Nutzen:** Individuelle Regularisierung.
-
-**Wofür:** Feintuning.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `value` | Kommazahl | `0.0` | ≥ 0.0 | Basis | **Was:** Weight-Decay nur für diese Parameter.<br>**Nutzen:** Individuelle Regularisierung.<br>**Wofür:** 0 (aus) bis 0.1. |
-
-#### `tensor_op:grad_scale` — Stufe Basis
-
-**Was:** Gradienten skalieren.
-
-**Nutzen:** Wie lr_scale, aber unabhängig vom Optimierer-Zustand.
-
-**Wofür:** Experimente.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `factor` | Kommazahl | `1.0` |  | Basis | **Was:** Faktor.<br>**Nutzen:** Skaliert Werte bzw. Lernrate/Gradienten.<br>**Wofür:** 0.1–10. |
-
-#### `tensor_op:grad_clip` — Stufe Basis
-
-**Was:** Gradientennorm dieses Tensors begrenzen.
-
-**Nutzen:** Lokale Stabilität.
-
-**Wofür:** Instabile Einzelschichten.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `max_norm` | Kommazahl | `1.0` | ≥ 0.0 | Basis | **Was:** Maximale Norm des Gradienten dieses Tensors.<br>**Nutzen:** Lokale Stabilisierung einzelner Schichten.<br>**Wofür:** 0.1–10. |
-
-#### `tensor_op:grad_noise` — Stufe Fortgeschritten
-
-**Was:** Rauschen auf Gradienten.
-
-**Nutzen:** Regularisierung/Erkundung.
-
-**Wofür:** Experimente.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `std` | Kommazahl | `0.001` | ≥ 0.0 | Basis | **Was:** Rauschstärke auf den Gradienten.<br>**Nutzen:** Erkundung, Regularisierung.<br>**Wofür:** 1e-4–1e-2. |
-
-#### `tensor_op:grad_mask` — Stufe Fortgeschritten
-
-**Was:** Gradienten nullen (Werte können sich durch Weight-Decay/Momentum noch ändern; freeze hält sie fest).
-
-**Nutzen:** Weiches Einfrieren.
-
-**Wofür:** Experimente.
-
-#### `tensor_op:constraint` — Stufe Basis
-
-**Was:** Beschränkung nach jedem Schritt erzwingen.
-
-**Nutzen:** Stabilität, physikalische/strukturelle Randbedingungen.
-
-**Wofür:** Max-Norm-Regularisierung, nicht-negative Gewichte, Orthogonalität.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `kind` | Text | `'max_norm'` | Auswahl: max_norm \| unit_norm \| non_negative \| clip \| orthogonal | Basis | **Was:** Art der Beschränkung.<br>**Nutzen:** Wird nach jedem Optimierungsschritt erzwungen.<br>**Wofür:** Stabilität, Interpretierbarkeit, physikalische Randbedingungen. |
-| `value` | Kommazahl | `1.0` | ≥ 0.0 | Basis | **Was:** Grenzwert.<br>**Nutzen:** Stärke der Beschränkung.<br>**Wofür:** 1–4. |
-| `every_n_steps` | Ganzzahl | `1` | ≥ 1 | Fortgeschritten | **Was:** Nur alle n Schritte erzwingen.<br>**Nutzen:** Spart Zeit (orthogonal ist teuer).<br>**Wofür:** 1; orthogonal: 10. |
-
-
-### Registry `tensor_function`
-
-<a id="registry-tensor-function"></a>
-
-**Tensor-Funktionen (Chirurgie)** – Eigene Funktionen f(tensor) → tensor für die Operation 'custom'. Beliebige, selbst definierte Gewichtsmanipulationen.
-
-Fabrik-Signatur: `factory(args) -> callable(tensor) -> tensor`
-
-#### `tensor_function:identity` — Stufe Basis
-
-**Was:** Unverändert.
-
-**Nutzen:** Platzhalter.
-
-**Wofür:** Test.
-
-#### `tensor_function:abs` — Stufe Basis
-
-**Was:** Beträge.
-
-**Nutzen:** Nur positive Gewichte.
-
-**Wofür:** Experimente.
-
-#### `tensor_function:sign` — Stufe Basis
-
-**Was:** Vorzeichen (-1/0/1).
-
-**Nutzen:** Binäre Gewichte.
-
-**Wofür:** Binarisierungs-Experimente.
-
-#### `tensor_function:normalize_rows` — Stufe Basis
-
-**Was:** Zeilen auf Länge 1.
-
-**Nutzen:** Normierte Gewichtsvektoren.
-
-**Wofür:** Kosinus-Klassifikatoren.
-
-#### `tensor_function:flip` — Stufe Basis
-
-**Was:** Reihenfolge umkehren (Achse 0).
-
-**Nutzen:** Permutation.
-
-**Wofür:** Ablationen.
-
-#### `tensor_function:shuffle` — Stufe Basis
-
-**Was:** Werte zufällig permutieren (Verteilung bleibt, Struktur geht verloren).
-
-**Nutzen:** Kontrollexperiment.
-
-**Wofür:** Ablationen.
-
-
-### Registry `compress_step`
-
-<a id="registry-compress-step"></a>
-
-**Kompressions-Schritte** – Einzelne Schritte der Modell-Kompression ('eindampfen'). Kleinere, schnellere Modelle für schwächere Geräte – mit messbarem Qualitätsverlust bzw. Heilung.
-
-Fabrik-Signatur: `factory(args) -> callable(ctx: CompressionContext) -> str (Beschreibung)`
-
-#### `compress_step:prune_ffn` (Aliase: `ffn_pruning`) — Stufe Basis
-
-**Was:** FFN-Neuronen entfernen (strukturiert).
-
-**Nutzen:** Echte Ersparnis an Parametern und Rechenzeit.
-
-**Wofür:** Transformer/SSM/Hybrid (MLP-, GLU- und MoE-Experten-FFNs).
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `amount` | Kommazahl | `0.3` | Bereich 0.0 … 0.95 | Basis | **Was:** Anteil der FFN-Neuronen, die entfernt werden.<br>**Nutzen:** FFNs enthalten meist ~⅔ der Parameter.<br>**Wofür:** 0.2–0.5. |
-| `importance` | Text | `'activation'` | Auswahl: magnitude \| activation \| taylor \| random | Basis | **Was:** Wie die Wichtigkeit bestimmt wird.<br>**Nutzen:** Entscheidet, WAS entfernt wird – großer Einfluss auf die Qualität.<br>**Wofür:** activation (mit Daten), magnitude (ohne Daten). |
-| `layers` | Text (oder None) | `None` |  | Basis | **Was:** Nur in diesen Blöcken (Selektor).<br>**Nutzen:** Z. B. hintere Schichten stärker beschneiden.<br>**Wofür:** None = alle. |
-| `multiple_of` | Ganzzahl | `8` | ≥ 1 | Experte | **Was:** Neue Breite auf ein Vielfaches runden.<br>**Nutzen:** Vielfache von 8/64 rechnen auf GPUs schneller.<br>**Wofür:** 8. |
-
-#### `compress_step:prune_heads` (Aliase: `head_pruning`) — Stufe Basis
-
-**Was:** Attention-Köpfe entfernen.
-
-**Nutzen:** Weniger Rechenaufwand in der Attention, bei 'group' auch kleinerer KV-Cache.
-
-**Wofür:** Transformer, Hybride.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `amount` | Kommazahl | `0.25` | Bereich 0.0 … 0.95 | Basis | **Was:** Anteil der Attention-Köpfe, die entfernt werden.<br>**Nutzen:** Viele Köpfe sind redundant (Michel et al. 2019).<br>**Wofür:** 0.2–0.5. |
-| `importance` | Text | `'activation'` | Auswahl: magnitude \| activation \| taylor \| random | Basis | **Was:** Wie die Wichtigkeit bestimmt wird.<br>**Nutzen:** Entscheidet, WAS entfernt wird – großer Einfluss auf die Qualität.<br>**Wofür:** activation (mit Daten), magnitude (ohne Daten). |
-| `layers` | Text (oder None) | `None` |  | Basis | **Was:** Nur in diesen Blöcken.<br>**Nutzen:** Selektiv.<br>**Wofür:** None = alle. |
-| `granularity` | Text | `'auto'` | Auswahl: auto \| query \| group | Fortgeschritten | **Was:** Was als Einheit entfernt wird.<br>**Nutzen:** group spart zusätzlich KV-Cache.<br>**Wofür:** auto. |
-
-#### `compress_step:drop_layers` (Aliase: `layer_pruning`) — Stufe Basis
-
-**Was:** Ganze Blöcke entfernen.
-
-**Nutzen:** Proportional schneller (Tiefe) – oft erstaunlich verlustarm.
-
-**Wofür:** Tiefe Modelle.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `count` | Ganzzahl (oder None) | `1` | ≥ 0 | Basis | **Was:** Anzahl zu entfernender Blöcke (None = 'amount' verwenden).<br>**Nutzen:** Weniger Tiefe = proportional schneller.<br>**Wofür:** 1–25 % der Blöcke. |
-| `amount` | Kommazahl (oder None) | `None` | Bereich 0.0 … 0.9 | Basis | **Was:** Anteil zu entfernender Blöcke (wenn count = None).<br>**Nutzen:** Relativ zur Tiefe.<br>**Wofür:** 0.25. |
-| `importance` | Text | `'block_influence'` | Auswahl: block_influence \| last \| magnitude \| random | Basis | **Was:** Auswahl der Blöcke.<br>**Nutzen:** Block-Einfluss ist meist am besten.<br>**Wofür:** block_influence. |
-| `keep_first_last` | Ja/Nein | `True` |  | Basis | **Was:** Ersten und letzten Block nie entfernen.<br>**Nutzen:** Sie sind fast immer besonders wichtig.<br>**Wofür:** an. |
-
-#### `compress_step:prune_mlp` — Stufe Basis
-
-**Was:** Neuronen eines MLP-Modells entfernen.
-
-**Nutzen:** Schmalere Schichten.
-
-**Wofür:** Modell 'mlp'.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `amount` | Kommazahl | `0.3` | Bereich 0.0 … 0.95 | Basis | **Was:** Anteil der Neuronen je versteckter Schicht (Modell 'mlp').<br>**Nutzen:** Schmalere Schichten.<br>**Wofür:** 0.2–0.5. |
-| `importance` | Text | `'magnitude'` | Auswahl: magnitude \| activation \| taylor \| random | Basis | **Was:** Wie die Wichtigkeit bestimmt wird.<br>**Nutzen:** Entscheidet, WAS entfernt wird – großer Einfluss auf die Qualität.<br>**Wofür:** activation (mit Daten), magnitude (ohne Daten). |
-| `multiple_of` | Ganzzahl | `1` | ≥ 1 | Experte | **Was:** Rundung der Breite.<br>**Nutzen:** GPU-freundliche Breiten.<br>**Wofür:** 1. |
-
-#### `compress_step:low_rank` (Aliase: `svd`) — Stufe Basis
-
-**Was:** Lineare Schichten per SVD zerlegen.
-
-**Nutzen:** Spart Parameter, wo Matrizen 'eigentlich' niedrigrangig sind.
-
-**Wofür:** Große Projektionen, nach dem Training.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `energy` | Kommazahl | `0.9` | Bereich 0.1 … 1.0 | Basis | **Was:** Anteil der 'Energie' (Σ Singulärwerte²), der erhalten bleibt.<br>**Nutzen:** Höher = genauer, weniger Ersparnis.<br>**Wofür:** 0.85–0.95. |
-| `rank_ratio` | Kommazahl (oder None) | `None` | Bereich 0.01 … 1.0 | Fortgeschritten | **Was:** Fester Rang als Anteil von min(in, out) (statt energy).<br>**Nutzen:** Planbare Größe.<br>**Wofür:** 0.25–0.5. |
-| `targets` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Regex: nur diese Schichten.<br>**Nutzen:** Z. B. nur FFN ('ffn').<br>**Wofür:** None = alle linearen. |
-| `exclude` | Text (oder None) | `'lm_head\|embed\|router'` |  | Fortgeschritten | **Was:** Regex: nie zerlegen.<br>**Nutzen:** Empfindliche Teile schützen.<br>**Wofür:** lm_head\|embed\|router. |
-| `min_saving` | Kommazahl | `0.1` | Bereich 0.0 … 0.9 | Experte | **Was:** Nur zerlegen, wenn mindestens dieser Anteil Parameter gespart wird.<br>**Nutzen:** Verhindert Zerlegung ohne Nutzen.<br>**Wofür:** 0.1. |
-
-#### `compress_step:sparsify` (Aliase: `magnitude_pruning`) — Stufe Basis
-
-**Was:** Unstrukturiertes Pruning (kleinste Gewichte = 0).
-
-**Nutzen:** Hohe Kompressionsraten mit Sparse-Formaten/Zip.
-
-**Wofür:** Speichergröße, Vorbereitung auf Sparse-Kernel.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `sparsity` | Kommazahl | `0.5` | Bereich 0.0 … 0.99 | Basis | **Was:** Anteil der Gewichte, die auf 0 gesetzt werden.<br>**Nutzen:** Mit Sparse-Formaten/Zip kleiner; bis ~50 % oft fast verlustfrei.<br>**Wofür:** 0.3–0.7. |
-| `scope` | Text | `'global'` | Auswahl: global \| layer | Basis | **Was:** Wie die Schwelle bestimmt wird.<br>**Nutzen:** global schont wichtige Schichten.<br>**Wofür:** global. |
-| `targets` | Text (oder None) | `None` |  | Fortgeschritten | **Was:** Regex: nur diese Gewichte.<br>**Nutzen:** Selektiv.<br>**Wofür:** None. |
-| `exclude` | Text (oder None) | `'embed\|norm\|lm_head'` |  | Fortgeschritten | **Was:** Regex: auslassen.<br>**Nutzen:** Empfindliche Teile schützen.<br>**Wofür:** embed\|norm\|lm_head. |
-
-#### `compress_step:heal` (Aliase: `distill`, `heilen`) — Stufe Basis
-
-**Was:** Kurze Distillation vom unkomprimierten Original.
-
-**Nutzen:** Holt einen Großteil der durch Pruning verlorenen Qualität zurück.
-
-**Wofür:** Nach jedem stärkeren Strukturschritt.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `steps` | Ganzzahl | `200` | ≥ 1 | Basis | **Was:** Trainingsschritte der Heilung.<br>**Nutzen:** Mehr Schritte holen mehr Qualität zurück.<br>**Wofür:** 100–2000. |
-| `lr` | Kommazahl | `0.0005` | ≥ 0.0 | Basis | **Was:** Lernrate.<br>**Nutzen:** Klein halten – das Modell ist schon trainiert.<br>**Wofür:** 1e-4–1e-3. |
-| `temperature` | Kommazahl | `2.0` | ≥ 0.001 | Basis | **Was:** Distillations-Temperatur.<br>**Nutzen:** Weiche Ziele.<br>**Wofür:** 1–4. |
-| `alpha` | Kommazahl | `0.7` | Bereich 0.0 … 1.0 | Basis | **Was:** Anteil Lehrer-Verlust (Rest: echte Labels/nächstes Token).<br>**Nutzen:** Balance.<br>**Wofür:** 0.5–0.9. |
-| `feature_weight` | Kommazahl | `0.5` | ≥ 0.0 | Basis | **Was:** Gewicht der Feature-Distillation (innere Zustände).<br>**Nutzen:** Hilft nach starkem Strukturumbau.<br>**Wofür:** 0.1–1. |
-| `kd_loss` | Text | `'kl'` | Auswahl: kl \| reverse_kl \| js \| mse | Basis | **Was:** Distillationsverlust.<br>**Nutzen:** kl Standard; reverse_kl für Sprachmodelle.<br>**Wofür:** kl. |
-| `batch_size` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Batchgröße (None = wie im Projekt).<br>**Nutzen:** Speicher vs. Tempo.<br>**Wofür:** None. |
-
-#### `compress_step:finetune` — Stufe Basis
-
-**Was:** Normales Nachtraining.
-
-**Nutzen:** Ohne Lehrer.
-
-**Wofür:** Wenn kein Original vorliegt.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `steps` | Ganzzahl | `200` | ≥ 1 | Basis | **Was:** Trainingsschritte mit dem normalen Paradigma.<br>**Nutzen:** Nachtraining.<br>**Wofür:** 100–1000. |
-| `lr` | Kommazahl | `0.0003` | ≥ 0.0 | Basis | **Was:** Lernrate.<br>**Nutzen:** Klein halten.<br>**Wofür:** 1e-4–5e-4. |
-
-#### `compress_step:quantize` — Stufe Basis
-
-**Was:** Gewichte quantisieren (int8/int4/nf4/pal4).
-
-**Nutzen:** ¼ bis ⅛ des Speichers.
-
-**Wofür:** Als letzter Schritt.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `format` | Text | `'int8'` | Auswahl: int8 \| int4 \| nf4 \| pal4 | Basis | **Was:** Format der Gewichte.<br>**Nutzen:** int8 ≈ ¼, int4/nf4/pal4 ≈ ⅛ des float32-Speichers.<br>**Wofür:** int8 (sicher), nf4 (normalverteilte Gewichte), pal4 (k-means-Palette, Apple-artig). |
-| `group_size` | Ganzzahl (oder None) | `64` | ≥ 8 | Basis | **Was:** Gruppengröße der Skalen (None = pro Kanal).<br>**Nutzen:** Kleinere Gruppen = genauer.<br>**Wofür:** 64. |
-| `skip` | Text (oder None) | `'lm_head'` |  | Basis | **Was:** Regex: nicht quantisieren.<br>**Nutzen:** Ausgabeschicht schützen.<br>**Wofür:** lm_head. |
-
-#### `compress_step:dtype` (Aliase: `half`) — Stufe Basis
-
-**Was:** Alle Gewichte in 16 Bit.
-
-**Nutzen:** Halber Speicher, auf GPUs/Apple oft schneller.
-
-**Wofür:** GPU-/Mobil-Deployment.
-
-| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
-|---|---|---|---|---|---|
-| `dtype` | Text | `'bfloat16'` | Auswahl: float16 \| bfloat16 | Basis | **Was:** Ziel-Datentyp aller Gewichte.<br>**Nutzen:** Halber Speicher; bfloat16 robust, float16 für Mobil-GPUs/Apple.<br>**Wofür:** GPU: bfloat16, Smartphone/Apple: float16. |
-
-#### `compress_step:merge_lora` — Stufe Basis
-
-**Was:** LoRA-Adapter in die Gewichte einrechnen.
-
-**Nutzen:** Keine Zusatzkosten bei der Inferenz.
-
-**Wofür:** Vor dem Export.
-
-
 ### Registry `dataset`
 
 <a id="registry-dataset"></a>
@@ -6526,8 +7358,47 @@ Fabrik-Signatur: `factory(args) -> DatasetBundle(train, val, info)`
 | `seq_len` | Ganzzahl | `64` | ≥ 2 | Basis | **Was:** Länge der Trainingsausschnitte.<br>**Nutzen:** Kontextlänge beim Training.<br>**Wofür:** 32–512. |
 | `stride` | Ganzzahl | `8` | ≥ 1 | Basis | **Was:** Schrittweite der Ausschnitte.<br>**Nutzen:** Kleiner = mehr (überlappende) Beispiele.<br>**Wofür:** seq_len/4. |
 | `repeat` | Ganzzahl | `4` | ≥ 1 | Fortgeschritten | **Was:** Text so oft wiederholen (für sehr kurze Texte).<br>**Nutzen:** Mehr Trainingsbeispiele.<br>**Wofür:** 1–20. |
-| `tokenizer` | Text | `'zeichen'` | Auswahl: zeichen \| wort \| bpe | Basis | **Was:** Tokenizer für den Text.<br>**Nutzen:** Zeichen: winziges Vokabular; BPE: kürzere Folgen, mehr Inhalt pro Kontext (wie GPT/LLaMA).<br>**Wofür:** Kleine Texte: zeichen; größere Korpora: bpe. |
+| `tokenizer` | Text | `'zeichen'` | Auswahl: zeichen \| wort \| bpe \| bytebpe | Basis | **Was:** Tokenizer für den Text.<br>**Nutzen:** Zeichen: winziges Vokabular; BPE: kürzere Folgen, mehr Inhalt pro Kontext (wie GPT/LLaMA).<br>**Wofür:** Kleine Texte: zeichen; größere Korpora: bpe. |
 | `vocab_size` | Ganzzahl | `500` | ≥ 8 | Fortgeschritten | **Was:** Vokabulargröße für wort/bpe.<br>**Nutzen:** Größer = kürzere Folgen, größere Einbettungen.<br>**Wofür:** 500–32.000. |
+
+#### `dataset:packed_text` (Aliase: `gepackter_text`, `packing`) — Stufe Basis
+
+**Was:** Texte in Dokumente trennen, optional Dubletten entfernen, tokenisieren (Byte-BPE) und zu Zeilen packen – Verlust und Attention bleiben an Dokumentgrenzen sauber.
+
+**Nutzen:** Kaum Auffüllung: bei vielen kurzen Dokumenten oft mehrfach schneller als einzeln aufgefüllte Beispiele.
+
+**Wofür:** Sprachmodelle auf eigenen Korpora.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `text` | Text (oder None) | `None` |  | Basis | **Was:** Eigener Text (None = eingebauter Beispieltext).<br>**Nutzen:** Trainingsmaterial.<br>**Wofür:** Beliebiger Text. |
+| `path` | Text (oder None) | `None` |  | Basis | **Was:** Textdatei (UTF-8) statt 'text'.<br>**Nutzen:** Eigene Korpora.<br>**Wofür:** z. B. korpus.txt. |
+| `separator` | Text | `'\n\n'` |  | Basis | **Was:** Trennzeichen zwischen Dokumenten (Leerzeile; '\n' = eine Zeile je Dokument).<br>**Nutzen:** Jedes Dokument wird einzeln tokenisiert und mit Ende-Token abgeschlossen.<br>**Wofür:** '\n\n' oder '\n'. |
+| `seq_len` | Ganzzahl | `64` | ≥ 2 | Basis | **Was:** Kontextlänge je Zeile (Eingabe; Ziele sind um eins verschoben).<br>**Nutzen:** Länge der Trainingszeilen.<br>**Wofür:** 64–2048. |
+| `packing` | Text | `'best_fit'` | Auswahl: best_fit \| concat | Basis | **Was:** Wie Dokumente zu Zeilen zusammengefasst werden.<br>**Nutzen:** Ohne Packing gehen bei kurzen Dokumenten oft die meisten Rechenschritte an Auffüllzeichen.<br>**Wofür:** best_fit. |
+| `tokenizer` | Text | `'bytebpe'` | Auswahl: zeichen \| wort \| bpe \| bytebpe | Basis | **Was:** Tokenizer.<br>**Nutzen:** bytebpe kennt jedes Zeichen (kein <unk>) und hat echte Spezial-Tokens.<br>**Wofür:** bytebpe für echte Korpora. |
+| `vocab_size` | Ganzzahl | `500` | ≥ 8 | Basis | **Was:** Vokabulargröße (wort/bpe/bytebpe).<br>**Nutzen:** Größer = kürzere Folgen.<br>**Wofür:** 500–32.000. |
+| `dedup` | Text | `'keine'` | Auswahl: keine \| exakt \| fast_gleich | Basis | **Was:** Doppelte Dokumente entfernen.<br>**Nutzen:** Dubletten lassen das Modell auswendig lernen und verfälschen die Bewertung.<br>**Wofür:** fast_gleich bei Web-/Sammeltexten. |
+| `dedup_threshold` | Kommazahl | `0.8` | Bereich 0.1 … 1.0 | Fortgeschritten | **Was:** Ähnlichkeit (Jaccard der Wortgruppen), ab der Dokumente als fast gleich gelten.<br>**Nutzen:** Höher = nur sehr ähnliche.<br>**Wofür:** 0.7–0.9. |
+| `min_doc_tokens` | Ganzzahl | `1` | ≥ 1 | Fortgeschritten | **Was:** Kürzere Dokumente verwerfen.<br>**Nutzen:** Sehr kurze Fetzen bringen kaum Lernsignal.<br>**Wofür:** 1–16. |
+| `cache` | Ja/Nein | `False` |  | Fortgeschritten | **Was:** Tokenizer und Token-IDs im Zwischenspeicher ablegen (runtime.cache_dir).<br>**Nutzen:** Große Korpora starten beim nächsten Mal sofort.<br>**Wofür:** an bei großen Texten. |
+
+#### `dataset:memmap_tokens` (Aliase: `token_datei`, `streaming_tokens`) — Stufe Basis
+
+**Was:** Vorab tokenisierte Binärdatei, per Memory-Map gelesen – nichts liegt im RAM.
+
+**Nutzen:** Beliebig große Korpora; Fenster werden erst beim Zugriff gelesen.
+
+**Wofür:** Sehr große Textmengen (write_token_file erzeugt die Datei).
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `path` | Text | `'tokens.bin'` |  | Basis | **Was:** Binärdatei mit Token-IDs (siehe write_token_file).<br>**Nutzen:** Beliebig große Korpora ohne RAM.<br>**Wofür:** tokens.bin. |
+| `dtype` | Text | `'int32'` | Auswahl: uint16 \| int32 \| int64 | Basis | **Was:** Zahlentyp der IDs in der Datei.<br>**Nutzen:** uint16 spart Platz bei Vokabular ≤ 65 536.<br>**Wofür:** int32. |
+| `seq_len` | Ganzzahl | `64` | ≥ 2 | Basis | **Was:** Kontextlänge (Fenster = seq_len + 1).<br>**Nutzen:** Länge der Trainingszeilen.<br>**Wofür:** 64–2048. |
+| `stride` | Ganzzahl | `64` | ≥ 1 | Basis | **Was:** Schrittweite der Fenster.<br>**Nutzen:** Gleich seq_len = ohne Überlappung.<br>**Wofür:** seq_len. |
+| `vocab_size` | Ganzzahl (oder None) | `None` | ≥ 2 | Basis | **Was:** Vokabulargröße (None = größte ID + 1, einmal ermittelt).<br>**Nutzen:** Größe der Einbettung.<br>**Wofür:** None. |
+| `eos_token_id` | Ganzzahl (oder None) | `None` |  | Fortgeschritten | **Was:** Ende-Token (für Generierung).<br>**Nutzen:** Optional.<br>**Wofür:** None. |
 
 #### `dataset:seq2seq_toy` (Aliase: `seq2seq`) — Stufe Basis
 
@@ -6681,7 +7552,7 @@ Fabrik-Signatur: `factory(args) -> DatasetBundle(train, val, info)`
 | `text_column` | Text | `'text'` |  | Basis | **Was:** Spalte mit dem Text.<br>**Nutzen:** Eingabe.<br>**Wofür:** text. |
 | `label_column` | Text | `'label'` |  | Basis | **Was:** Spalte mit dem Label.<br>**Nutzen:** Ziel.<br>**Wofür:** label. |
 | `delimiter` | Text | `'auto'` |  | Fortgeschritten | **Was:** Trennzeichen ('auto' = Tab bei .tsv, sonst Komma).<br>**Nutzen:** Dateiformat.<br>**Wofür:** auto. |
-| `tokenizer` | Text | `'bpe'` | Auswahl: zeichen \| wort \| bpe | Basis | **Was:** Tokenizer.<br>**Nutzen:** BPE ist der heutige Standard: kompakte Folgen, keine unbekannten Wörter.<br>**Wofür:** bpe. |
+| `tokenizer` | Text | `'bpe'` | Auswahl: zeichen \| wort \| bpe \| bytebpe | Basis | **Was:** Tokenizer.<br>**Nutzen:** BPE ist der heutige Standard: kompakte Folgen, keine unbekannten Wörter.<br>**Wofür:** bpe. |
 | `vocab_size` | Ganzzahl | `1000` | ≥ 8 | Basis | **Was:** Vokabulargröße (wort/bpe).<br>**Nutzen:** Größer = kürzere Folgen, mehr Parameter.<br>**Wofür:** 500–30.000. |
 | `seq_len` | Ganzzahl | `64` | ≥ 4 | Basis | **Was:** Länge nach Auffüllen/Kürzen.<br>**Nutzen:** Längere Texte werden abgeschnitten.<br>**Wofür:** 95 % der Texte sollten passen. |
 | `n_samples` | Ganzzahl | `800` | ≥ 10 | Basis | **Was:** Anzahl Beispiele im eingebauten Beispiel.<br>**Nutzen:** Nur ohne path.<br>**Wofür:** 800. |
@@ -6763,7 +7634,7 @@ Fabrik-Signatur: `factory(args) -> DatasetBundle(train, val, info)`
 | `response_key` | Text | `'response'` |  | Basis | **Was:** Feld/Spalte der Antwort.<br>**Nutzen:** Ziel.<br>**Wofür:** response (auch: output). |
 | `template` | Text | `'Frage: {prompt}\nAntwort: '` |  | Basis | **Was:** Vorlage vor der Antwort ({prompt} wird ersetzt).<br>**Nutzen:** Das Modell lernt das Format – bei Benutzung (Project.ask) wird dieselbe Vorlage verwendet.<br>**Wofür:** Chat-Formate: '<\|user\|>{prompt}<\|assistant\|>'. |
 | `train_on_prompt` | Ja/Nein | `False` |  | Basis | **Was:** Verlust auch auf der Anweisung (aus = nur auf der Antwort, Standard beim SFT).<br>**Nutzen:** Das Modell soll antworten lernen, nicht Fragen nachplappern.<br>**Wofür:** aus. |
-| `tokenizer` | Text | `'zeichen'` | Auswahl: zeichen \| wort \| bpe | Basis | **Was:** Tokenizer.<br>**Nutzen:** zeichen: sicher bei kleinen Daten; bpe: kompakter bei viel Text.<br>**Wofür:** zeichen/bpe. |
+| `tokenizer` | Text | `'zeichen'` | Auswahl: zeichen \| wort \| bpe \| bytebpe | Basis | **Was:** Tokenizer.<br>**Nutzen:** zeichen: sicher bei kleinen Daten; bpe: kompakter bei viel Text.<br>**Wofür:** zeichen/bpe. |
 | `vocab_size` | Ganzzahl | `1000` | ≥ 8 | Fortgeschritten | **Was:** Vokabular (wort/bpe).<br>**Nutzen:** Größe.<br>**Wofür:** 500–30.000. |
 | `seq_len` | Ganzzahl | `64` | ≥ 8 | Basis | **Was:** Maximale Länge (Anweisung + Antwort).<br>**Nutzen:** Längere Beispiele werden gekürzt.<br>**Wofür:** 64–2048. |
 | `n_samples` | Ganzzahl | `2000` | ≥ 10 | Basis | **Was:** Anzahl Beispielaufgaben (höchstens so viele, wie es verschiedene gibt: ≈ 1.600).<br>**Nutzen:** Nur ohne path.<br>**Wofür:** 2000. |
@@ -6782,6 +7653,7 @@ Fabrik-Signatur: `factory(args) -> DatasetBundle(train, val, info)`
 |---|---|---|---|---|---|
 | `path` | Text | `'daten.pt'` |  | Basis | **Was:** torch.save-Datei mit dict von Tensoren (z. B. inputs/targets).<br>**Nutzen:** Beliebige vorbereitete Daten.<br>**Wofür:** Eigene Daten. |
 | `val_path` | Text (oder None) | `None` |  | Basis | **Was:** Optionale Validierungsdatei.<br>**Nutzen:** Eigene Validierung.<br>**Wofür:** Optional. |
+| `allow_pickle` | Ja/Nein | `False` |  | Experte | **Was:** Die Datendatei auch dann laden, wenn sie beliebige Python-Objekte enthält (Pickle – kann beim Laden Code ausführen).<br>**Nutzen:** Standardmäßig wird nur geladen, was keinen Code ausführen kann (weights_only).<br>**Wofür:** Nur bei Dateien aus vertrauenswürdiger Quelle. |
 
 #### `dataset:none` (Aliase: `keine`) — Stufe Basis
 

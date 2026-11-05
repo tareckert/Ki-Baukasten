@@ -107,7 +107,21 @@ class OffloadManager:
     def _path(self, idx: int) -> Path:
         return Path(self.cfg.directory) / f"block_{idx:04d}.pt"
 
+    def _mapped(self, idx: int) -> dict:
+        """Speicherabbild (mmap) der Block-Datei – einmal geöffnet und wiederverwendet statt bei jedem Zugriff neu geparst
+        (nur die zuletzt genutzten Blöcke bleiben abgebildet)."""
+        cache = self.__dict__.setdefault("_maps", OrderedDict())
+        if idx in cache:
+            cache.move_to_end(idx)
+            return cache[idx]
+        state = torch.load(self._path(idx), map_location="cpu", mmap=True, weights_only=True)
+        cache[idx] = state
+        while len(cache) > max(4, 2 * self.cfg.keep_resident + 2):
+            cache.popitem(last=False)
+        return state
+
     def _to_disk(self, idx: int, name: str, block: nn.Module) -> None:
+        self.__dict__.setdefault("_maps", OrderedDict()).pop(idx, None)          # Datei wird neu geschrieben
         path = self._path(idx)
         path.parent.mkdir(parents=True, exist_ok=True)
         torch.save({k: v.detach().cpu() for k, v in block.state_dict().items()}, path)
@@ -120,7 +134,7 @@ class OffloadManager:
     # ------------------------------------------------------------ Hooks
     def _load(self, idx: int, block: nn.Module) -> None:
         if self.cfg.mode == "disk":
-            state = torch.load(self._path(idx), map_location="cpu", mmap=True, weights_only=True)
+            state = self._mapped(idx)
             for k, v in state.items():
                 owner, attr = _owner(block, k)
                 if attr in owner._parameters and owner._parameters[attr] is not None:

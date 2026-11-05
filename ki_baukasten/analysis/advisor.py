@@ -63,11 +63,7 @@ def _mb(n: float) -> str:
     return f"{format_number(n / 2**20, 1)} MiB"
 
 
-def _get(cfg: Any, path: str, default: Any = None) -> Any:
-    try:
-        return cfg.get(path)
-    except Exception:  # noqa: BLE001 - Pfad existiert bei diesem Modell nicht
-        return default
+from ..core.config import safe_get as _get  # noqa: E402 - gemeinsame, präzise Variante
 
 
 def advise(project: Any, batch_size: int | None = None, measure: bool = True) -> list[Advice]:

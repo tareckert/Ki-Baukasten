@@ -190,6 +190,15 @@ def _classification(cfg: BaseConfig) -> bool:
         "regression", "time_series", "none")
 
 
+def _optimizer_available(name: str) -> Callable[[BaseConfig], bool]:
+    """Technik nur anbieten, wenn der Optimierer in dieser PyTorch-Version registriert ist."""
+    def check(cfg: BaseConfig) -> bool:
+        from .core.registry import registry
+
+        return name in registry("optimizer")
+    return check
+
+
 def _K(key, title, cat, tip, changes, used_by="", hint="", level=Level.BASIC, also=(), check=None,
        applies=None, off=None) -> Technique:
     return Technique(key, title, cat, tip, changes, used_by, hint, level, also, check, applies, off)
@@ -347,11 +356,28 @@ CATALOG: list[Technique] = [
         {"training.optimizer.name": "adamw8bit"}, "bitsandbytes (Hugging Face)"),
     _K("adafactor", "Adafactor", "grosse_modelle", T(
         "Faktorisierte zweite Momente statt voller Matrizen.", "Optimierer-Speicher fast null.", "Sehr große Modelle."),
-        {"training.optimizer.name": "adafactor"}, "T5, PaLM (Google)", level=Level.ADVANCED),
+        {"training.optimizer.name": "adafactor"}, "T5, PaLM (Google)", "PyTorch ≥ 2.5", level=Level.ADVANCED,
+        applies=_optimizer_available("adafactor")),
     _K("lora", "LoRA-Adapter", "grosse_modelle", T(
         "Basis einfrieren, kleine Zusatzmatrizen trainieren.", "Gradienten/Optimierer nur für ~1 % der Parameter.",
         "Feintuning großer Modelle."), {"memory.lora.enabled": True}, "Microsoft LoRA, Hugging Face PEFT",
         applies=_linear_blocks),
+    _K("lora_plus", "LoRA+ (B lernt 16× schneller)", "grosse_modelle", T(
+        "Schaltet LoRA ein und gibt der Matrix B die 16-fache Lernrate von A.",
+        "Schnellere Konvergenz bei gleichem Speicher.", "Feintuning, wenn LoRA zu langsam lernt."),
+        {"memory.lora.enabled": True, "memory.lora.plus_ratio": 16.0}, "Hayou et al. (2024)", level=Level.ADVANCED,
+        applies=_linear_blocks),
+    _K("rslora", "rsLoRA (stabile Skalierung bei hohem Rang)", "grosse_modelle", T(
+        "Schaltet LoRA ein und skaliert mit α/√r statt α/r.",
+        "Hoher Rang lernt sonst zu langsam; die Lernrate muss nicht mit dem Rang neu abgestimmt werden.",
+        "LoRA mit Rang ≥ 16."), {"memory.lora.enabled": True, "memory.lora.rslora": True},
+        "Kalajdzievski (2023)", level=Level.ADVANCED, applies=_linear_blocks),
+    _K("vera", "VeRA (gemeinsame Zufallsmatrizen, nur Vektoren trainieren)", "grosse_modelle", T(
+        "Gemeinsame, eingefrorene Zufallsmatrizen; je Schicht nur zwei kleine Vektoren werden gelernt.",
+        "Oft 10× weniger trainierbare Parameter als LoRA; A/B stammen aus dem Seed und werden nicht gespeichert.",
+        "Sehr wenig Speicher oder sehr viele Adapter."), {"memory.lora.enabled": True, "memory.lora.vera": True,
+                                                         "memory.lora.rank": 64}, "Kopiczko et al. (2024)",
+        level=Level.EXPERIMENTAL, applies=_linear_blocks),
     _K("qlora", "QLoRA (4-Bit-Basis + LoRA)", "grosse_modelle", T(
         "Basis in 4 Bit (nf4), Adapter in voller Präzision.", "Feintuning von Modellen, die sonst nie passen würden.",
         "Große Sprachmodelle auf einer GPU."), {"memory.quantization": "nf4", "memory.lora.enabled": True},
@@ -423,6 +449,35 @@ CATALOG: list[Technique] = [
     _K("gittersuche", "Gittersuche", "automl", T(
         "Alle Kombinationen weniger Werte ausprobieren.", "Vollständig und nachvollziehbar.", "Wenige Einstellungen."),
         {"workflow.search.method": "grid"}, "scikit-learn GridSearch"),
+    _K("tpe_suche", "TPE-Suche (lernt aus früheren Versuchen)", "automl", T(
+        "Merkt sich, wo gute und schlechte Einstellungen lagen, und probiert dort, wo Gutes wahrscheinlich ist.",
+        "Bei gleicher Versuchszahl meist deutlich besser als Zufall.", "Mittleres Budget (20–200 Versuche)."),
+        {"workflow.search.method": "tpe"}, "Optuna, Hyperopt (Bergstra et al. 2011)", level=Level.ADVANCED),
+    _K("cmaes_suche", "CMA-ES-Suche", "automl", T(
+        "Passt eine Normalverteilung an die besten Punkte an (Mittelwert, Streuung, Korrelationen).",
+        "Sehr stark bei glatten Zahlenräumen (Lernrate, Weight-Decay, Dropout …).", "Wenige Zahlen-Einstellungen."),
+        {"workflow.search.method": "cmaes"}, "Hansen & Ostermeier (2001), Optuna", level=Level.ADVANCED),
+    _K("successive_halving", "Successive Halving / ASHA (Versuche früh aussortieren)", "automl", T(
+        "Viele Kandidaten kurz anspielen, nur das beste Drittel bekommt jeweils mehr Schritte.",
+        "Spart den Großteil der Rechenzeit gegenüber voll durchgerechneten Versuchen.", "Teure Versuche, viele Kandidaten."),
+        {"workflow.search.method": "asha"}, "Li et al. (2018), Ray Tune", level=Level.ADVANCED),
+    _K("hyperband", "Hyperband", "automl", T(
+        "Mehrere Successive-Halving-Läufe mit unterschiedlich aggressivem Aussortieren.",
+        "Robust, wenn unklar ist, wie früh ein Versuch aussagekräftig ist.", "Große Suchräume."),
+        {"workflow.search.method": "hyperband"}, "Li et al. (2017)", level=Level.EXPERT),
+    _K("mehrziel_suche", "Mehrziel-Suche (NSGA-II): Verlust und Größe zugleich", "automl", T(
+        "Optimiert mehrere Ziele gleichzeitig; Ergebnis ist eine Pareto-Front statt eines einzelnen Siegers.",
+        "Zeigt die möglichen Kompromisse, z. B. Genauigkeit gegen Parameterzahl.", "Modelle für kleine Geräte."),
+        {"workflow.search.method": "nsga2"}, "Deb et al. (2002)", level=Level.EXPERT),
+    _K("suche_journal", "Such-Journal (Wiederaufnahme nach Abbruch)", "automl", T(
+        "Schreibt jeden Versuch in eine JSONL-Datei und rechnet nach einem Abbruch ab dem letzten fertigen Versuch weiter.",
+        "Suchen über Stunden überstehen Abstürze; alle Ergebnisse bleiben auswertbar.", "Nächtliche Suchen."),
+        {"workflow.search.journal": "suche.jsonl"}, "Optuna-Storage, W&B Sweeps", level=Level.ADVANCED),
+    _K("suche_finalisten", "Finalisten mit mehreren Seeds bewerten", "automl", T(
+        "Die besten Versuche mit anderen Seeds wiederholen und nach dem Mittelwert wählen.",
+        "Ein einzelner Lauf ist verrauscht – der „Beste“ ist oft nur der Glücklichste.", "Vor der Endauswahl."),
+        {"workflow.search.finalists": 3}, "Standardpraxis (Bouthillier et al. 2021)", level=Level.ADVANCED,
+        also=("generalisierung",)),
 
     # ------------------------------------------------------------------ Schwarmintelligenz
     _K("partikelschwarm", "Partikelschwarm-Optimierung (PSO)", "schwarm", T(
@@ -443,6 +498,14 @@ CATALOG: list[Technique] = [
         "Google (Wortsman et al. 2022)", also=("generalisierung",), level=Level.ADVANCED, applies=_not_rl),
 
     # ------------------------------------------------------------------ Evolution
+    _K("inselmodell", "Inselmodell (getrennte Populationen mit Austausch)", "evolution", T(
+        "Mehrere Populationen entwickeln sich getrennt und schicken ihre Besten zur Nachbarinsel.",
+        "Mehr Vielfalt, weniger frühes Festfahren in einem Bereich.", "Schwierige, vielgipflige Suchräume."),
+        {"workflow.search.method": "island"}, "Whitley et al. (1999)", also=("automl",), level=Level.EXPERT),
+    _K("map_elites", "MAP-Elites (Qualität und Vielfalt)", "evolution", T(
+        "Ein Raster über zwei Einstellungen; jede Zelle behält ihren besten Versuch.",
+        "Zeigt, wo im Suchraum Gutes liegt – nicht nur das eine Optimum.", "Verstehen statt nur optimieren."),
+        {"workflow.search.method": "map_elites"}, "Mouret & Clune (2015)", also=("automl",), level=Level.EXPERIMENTAL),
     _K("genetisch", "Genetischer Algorithmus", "evolution", T(
         "Die besten Einstellungen überleben, werden gekreuzt und mutiert.", "Findet Kombinationen jenseits der Intuition.",
         "Hyperparameter-/Architektursuche."), {"workflow.search.method": "evolution"}, "Neuroevolution (Uber, Google)",
@@ -474,6 +537,31 @@ CATALOG: list[Technique] = [
     _K("klassen_ausgleich", "Seltene Klassen ausgleichen", "daten", T(
         "Seltene Klassen häufiger ziehen.", "Unausgewogene Daten werden fair gelernt.", "Betrug, Diagnosen."),
         {"training.balance_classes": True}, "Standard bei unbalancierten Daten", applies=_classification),
+    _K("neftune", "NEFTune (Rauschen auf Einbettungen)", "generalisierung", T(
+        "Im Training gleichverteiltes Rauschen auf die Einbettungen (α/√(Länge·Dimension)).",
+        "Verbessert die Antwortqualität beim Feintuning von Sprachmodellen ohne Mehrkosten.", "Instruction-Tuning (SFT)."),
+        {"training.regularization.neftune_alpha": 5.0}, "Jain et al. (2023), TRL/Axolotl", also=("daten",),
+        level=Level.ADVANCED, applies=lambda c: _tokens(c) and c.get("training.paradigm").name in ("causal_lm", "supervised")),
+    _K("spec_augment", "SpecAugment (Audio-Augmentierung)", "daten", T(
+        "Zufällige Frequenzbänder und Zeitabschnitte im Spektrogramm auf 0 setzen.",
+        "Standard-Augmentierung für Audio: das Modell lernt, mit Lücken zu arbeiten.", "Audio-Klassifikation."),
+        {"training.augmentation.spec_freq_masks": 2, "training.augmentation.spec_time_masks": 2}, "Park et al. (2019), Whisper",
+        level=Level.ADVANCED, applies=lambda c: c.get("data").name == "audio"),
+    _K("token_budget", "Token-Budget statt fester Batchgröße", "tempo", T(
+        "Beispiele ähnlicher Länge gruppieren; Länge × Anzahl bleibt unter dem Budget.",
+        "Gleicher Speicherbedarf je Schritt, kaum Rechenzeit für Auffüllung.", "Texte mit stark schwankender Länge."),
+        {"training.max_tokens_per_batch": 8192}, "fairseq, Hugging Face (group_by_length)", level=Level.ADVANCED,
+        applies=lambda c: c.get("training.paradigm").name in ("causal_lm", "masked_lm", "seq2seq") or _tokens(c)),
+    _K("epochen_nach_schritten", "Epochen nach Schritten (Datenströme)", "daten", T(
+        "Eine „Epoche“ sind so viele Optimierungsschritte statt ein Durchlauf durch die Daten.",
+        "Nötig bei endlosen/sehr großen Datenströmen; sonst häufigeres Bewerten und Sichern.", "Große Korpora."),
+        {"training.steps_per_epoch": 1000}, "Megatron-LM, nanoGPT", level=Level.ADVANCED),
+    _K("gruppen_aufteilung", "Aufteilung nach Gruppen (kein Leck)", "daten", T(
+        "Jede Gruppe (Patient, Kunde, Dokument) liegt ganz im Training oder ganz in der Validierung.",
+        "Verhindert, dass das Modell Personen/Dokumente wiedererkennt und die Validierung geschönt ist.",
+        "Mehrere Beispiele je Person/Dokument; braucht das Datenfeld 'groups'."),
+        {"training.validation_strategy": "gruppe"}, "scikit-learn GroupKFold", level=Level.ADVANCED,
+        also=("generalisierung",), applies=lambda c: c.get("data").name in ("tensor_file", "csv")),
     _K("bpe_tokenizer", "BPE-Tokenizer", "daten", T(
         "Häufige Zeichenfolgen werden zu einem Token zusammengefasst (wie GPT/LLaMA).",
         "Kürzere Folgen als Zeichen-Tokens, keine unbekannten Wörter wie beim Wort-Tokenizer.",
@@ -514,6 +602,19 @@ CATALOG: list[Technique] = [
     _K("wandb", "Weights & Biases", "ueberwachung", T(
         "Läufe im Team-Dashboard.", "Vergleich vieler Läufe, Teilen von Ergebnissen.", "Teams."),
         {"+training.logging.backends": "wandb"}, "OpenAI, viele Forschungsteams", "Paket 'wandb'", level=Level.ADVANCED),
+    _K("experiment_datenbank", "Experiment-Datenbank (SQLite)", "ueberwachung", T(
+        "Jeder Lauf mit Konfiguration, Kennzahlen, Status und Daten-Fingerabdruck in einer SQLite-Datei.",
+        "Läufe vergleichen, das Beste finden, Konfigurationsunterschiede sehen – ohne Zusatzpaket und ohne Konto.",
+        "Viele Läufe, Suchen, Berichte."), {"+training.logging.backends": "sqlite"}, "MLflow/W&B-Ersatz, lokal"),
+    _K("ereignis_protokoll", "Ereignis-Protokoll (JSONL)", "ueberwachung", T(
+        "Alle Ereignisse (Training, Suche, Ablauf) lückenlos in eine JSONL-Datei.",
+        "Nachvollziehbarkeit und eigene Auswertungen ohne Logger-Einstellungen.", "Audit, Dashboards."),
+        {"runtime.events_file": "ereignisse.jsonl", "+training.logging.backends": "events"}, "Event-Sourcing",
+        level=Level.ADVANCED),
+    _K("ablauf_journal", "Ablauf mit Wiederaufnahme", "ueberwachung", T(
+        "Project.run() führt ein Stufen-Journal: nach einem Abbruch wird nur der Rest gerechnet.",
+        "Lange Abläufe überstehen Abstürze, ohne das Training zu wiederholen.", "Nächtliche Läufe, Cluster-Zeitslots."),
+        {"workflow.journal": "ablauf.jsonl"}, "Workflow-Engines (Airflow, Prefect)", level=Level.ADVANCED),
     _K("mlflow", "MLflow-Tracking", "ueberwachung", T(
         "Experimente und Modelle zentral verwalten.", "Nachvollziehbarkeit im Unternehmen.", "MLOps."),
         {"+training.logging.backends": "mlflow"}, "Databricks, Unternehmen", "Paket 'mlflow'", level=Level.ADVANCED),

@@ -80,6 +80,10 @@ class ExternalModelConfig(ModelConfig):
     strict = Param(True, tooltip=T(
         "Fehlende/überzählige Gewichte als Fehler behandeln.",
         "Aus: teilweise laden (z. B. neuer Kopf); der Bericht zeigt, was fehlte.", "an."), level=Level.ADVANCED)
+    trust_remote_code = Param(False, level=Level.EXPERT, tooltip=T(
+        "Beim Hugging-Face-Import Python-Code aus dem Modellordner ausführen lassen.",
+        "Standardmäßig wird nie fremder Code ausgeführt – nur Gewichte werden gelesen.",
+        "Nur bei Modellen aus vertrauenswürdiger Quelle."))
     hf_task = Param("auto", choices={
         "auto": "Kopf aus der Hugging-Face-Konfiguration", "causal_lm": "Sprachmodell", "base": "nur Rumpf",
         "sequence_classification": "Klassifikation"}, tooltip=T(
@@ -135,11 +139,16 @@ def _remap(state: dict[str, torch.Tensor], key_map: dict[str, str]) -> dict[str,
 
 def _load_state(path: Path, fmt: str, allow_pickle: bool) -> dict[str, torch.Tensor]:
     if fmt == "safetensors":
-        try:
-            from safetensors.torch import load_file  # type: ignore
-        except ImportError as exc:
-            raise ImportError("safetensors-Import braucht 'pip install safetensors'.") from exc
-        return load_file(str(path))
+        from ..core.tensorfile import load_safetensors
+
+        if path.is_dir():                                   # geteiltes Modell: alle Teile zusammenführen
+            state: dict[str, torch.Tensor] = {}
+            for shard in sorted(path.glob("*.safetensors")):
+                state.update(load_safetensors(shard))
+            if not state:
+                raise ConfigError(f"'{path}' enthält keine .safetensors-Dateien.")
+            return state
+        return load_safetensors(path)                       # eigener, streng prüfender Leser (ohne Fremdpaket)
     try:
         state = torch.load(str(path), map_location="cpu", weights_only=True)
     except Exception as exc:  # noqa: BLE001
@@ -158,19 +167,40 @@ def _load_state(path: Path, fmt: str, allow_pickle: bool) -> dict[str, torch.Ten
     return {k: v for k, v in state.items() if isinstance(v, torch.Tensor)}
 
 
-def _load_hf(path: str, task: str) -> nn.Module:
+def _load_hf(path: str, task: str, trust_remote_code: bool = False) -> nn.Module:
+    """Hugging-Face-Modell laden – im Offline-Modus (Standard) nur aus einem lokalen Ordner, ohne Netzwerkzugriff und
+    ohne fremden Python-Code (``trust_remote_code`` nur auf ausdrücklichen Wunsch)."""
+    from ..core.offline import is_offline, require_network
+
     try:
         import transformers  # type: ignore
     except ImportError as exc:
         raise ImportError("Hugging-Face-Import braucht 'pip install transformers'.") from exc
+    local = Path(path).is_dir()
+    if not local:
+        require_network(f"Das Laden von '{path}' vom Modell-Hub")       # kein Ordner → wäre eine Hub-Anfrage
+    kw = {"local_files_only": is_offline() or local, "trust_remote_code": bool(trust_remote_code)}
     classes = {"causal_lm": "AutoModelForCausalLM", "sequence_classification": "AutoModelForSequenceClassification",
                "base": "AutoModel"}
     if task == "auto":
-        cfg = transformers.AutoConfig.from_pretrained(path)
+        cfg = transformers.AutoConfig.from_pretrained(path, **kw)
         archs = getattr(cfg, "architectures", None) or []
         task = "causal_lm" if any("CausalLM" in a or "LMHead" in a for a in archs) else (
             "sequence_classification" if any("SequenceClassification" in a for a in archs) else "base")
-    return getattr(transformers, classes[task]).from_pretrained(path)
+    return getattr(transformers, classes[task]).from_pretrained(path, **kw)
+
+
+def _preflight(path: Path, report: dict[str, Any]) -> None:
+    """Prüft vor dem Laden, ob die Dateien vollständig sind (abgeschnitten, Teile fehlen) – verständliche Meldung
+    statt eines kryptischen Ladefehlers mitten im Import."""
+    from ..core.catalog import inspect_model
+
+    info = inspect_model(path)
+    report["katalog"] = {"art": info.kind, "parameter": info.parameters, "quantisierung": info.quantization,
+                         "vollstaendig": info.complete}
+    if info.problems:
+        raise ConfigError(f"Das Modell '{path}' ist unvollständig oder beschädigt:\n  - " + "\n  - ".join(info.problems),
+                          "model.path")
 
 
 class ExternalModel(BaseModel):
@@ -185,6 +215,8 @@ class ExternalModel(BaseModel):
         fmt = _detect(path, c.format)
         self.import_format = fmt
         self.import_report: dict[str, Any] = {"format": fmt}
+        if c.path and path.exists():
+            _preflight(path, self.import_report)
         if fmt == "export":
             self.inner = torch.export.load(str(path)).module()
         elif fmt == "torchscript":
@@ -210,11 +242,17 @@ class ExternalModel(BaseModel):
                 state = _remap(_load_state(path, fmt, c.allow_pickle), c.key_map)
                 missing, unexpected = self.inner.load_state_dict(state, strict=False)
                 self.import_report.update(missing=list(missing), unexpected=list(unexpected), loaded=len(state))
+                params = dict(self.inner.named_parameters())
+                for key in missing:                      # nicht aus der Datei geladen = neu initialisiert (z. B. neuer Kopf)
+                    if key in params:
+                        params[key]._ki_new = True
                 if c.strict and (missing or unexpected):
                     raise ConfigError(f"Gewichte passen nicht: fehlend {list(missing)[:5]}, überzählig "
                                       f"{list(unexpected)[:5]} – key_map anpassen oder strict = false.")
         elif fmt == "huggingface":
-            self.inner = _load_hf(c.path, c.hf_task)
+            from ..core.offline import trust_remote_code_allowed
+
+            self.inner = _load_hf(c.path, c.hf_task, c.trust_remote_code or trust_remote_code_allowed())
         else:
             raise ConfigError(f"Unbekanntes Format '{fmt}'.")
         try:

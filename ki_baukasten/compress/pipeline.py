@@ -275,13 +275,38 @@ class SparsifyConfig(BaseConfig):
 
 
 class QuantizeStepConfig(BaseConfig):
-    format = Param("int8", choices=["int8", "int4", "nf4", "pal4"], tooltip=T(
-        "Format der Gewichte.", "int8 ≈ ¼, int4/nf4/pal4 ≈ ⅛ des float32-Speichers.",
+    format = Param("int8", choices=["int8", "int4", "nf4", "pal4", "ternary"], tooltip=T(
+        "Format der Gewichte.", "int8 ≈ ¼, int4/nf4/pal4 ≈ ⅛ des float32-Speichers; ternary ≈ 1/16 (nur mit Heilung sinnvoll).",
         "int8 (sicher), nf4 (normalverteilte Gewichte), pal4 (k-means-Palette, Apple-artig)."))
+    method = Param("rtn", choices={
+        "rtn": "einfaches Runden (ohne Daten, schnell)",
+        "clip": "datenfrei mit optimiertem Clipping (HQQ-artig)",
+        "gptq": "GPTQ: Rundungsfehler mit Kalibrierungsdaten ausgleichen (beste 4-Bit-Qualität; nur int4/int8)",
+        "awq": "AWQ: wichtige Eingangskanäle vor dem Runden hochskalieren (nur int4/int8)"},
+        tooltip=T("Wie die Gewichte gerundet werden.",
+                  "Bei 4 Bit entscheidet das Verfahren über viel Qualität: GPTQ/AWQ nutzen Kalibrierungsdaten.",
+                  "gptq (Standard für 4 Bit), rtn für 8 Bit."))
     group_size = Param(64, type=int, min=8, nullable=True, tooltip=T(
         "Gruppengröße der Skalen (None = pro Kanal).", "Kleinere Gruppen = genauer.", "64."))
     skip = Param("lm_head", type=str, nullable=True, tooltip=T(
         "Regex: nicht quantisieren.", "Ausgabeschicht schützen.", "lm_head."))
+    actorder = Param(False, tooltip=T("GPTQ: wichtige Spalten zuerst.", "Leicht bessere Qualität, etwas langsamer.", "aus."),
+                     level=Level.EXPERT)
+
+
+class QuantizeMixedConfig(BaseConfig):
+    target_bits = Param(5.0, min=1.6, max=8.0, tooltip=T(
+        "Mittlere Bits pro Gewicht (zwischen den gewählten Formaten).",
+        "Empfindliche Schichten bekommen 8 Bit, robuste 4 Bit (oder ternär) – das Budget wird nach Nutzen verteilt.",
+        "5–6 für nahezu verlustfrei, 4.5 knapp."))
+    method = Param("gptq", choices=["rtn", "clip", "gptq", "awq"], tooltip=T(
+        "Rundungsverfahren.", "Siehe Schritt 'quantize'.", "gptq."))
+    formats = Param(["int8", "int4"], item_type=str, tooltip=T(
+        "Erlaubte Formate (niedrigste zuerst gefüllt).", "Mit 'ternary' sind sehr kleine Modelle möglich.",
+        "['int8', 'int4']."))
+    group_size = Param(64, type=int, min=8, nullable=True, tooltip=T("Gruppengröße.", "Genauigkeit vs. Skalen.", "64."))
+    skip = Param("lm_head", type=str, nullable=True, tooltip=T("Regex: nicht quantisieren.", "Ausgabeschicht schützen.",
+                                                               "lm_head."))
 
 
 class DtypeStepConfig(BaseConfig):
@@ -374,10 +399,40 @@ def _heal(a: HealConfig):
 def _quantize(a: QuantizeStepConfig):
     def run(ctx: CompressionContext) -> str:
         from ..memory.quant import quantize_model
-        done = quantize_model(ctx.model, a.format, a.group_size, a.skip)
+        if a.method == "rtn" and a.format != "ternary":
+            done = quantize_model(ctx.model, a.format, a.group_size, a.skip)
+            formats = dict.fromkeys(done, a.format)
+            note = f"{len(done)} lineare Schichten → {a.format}"
+        else:
+            from ..memory.quant_extra import quantize_calibrated
+            if a.method in ("gptq", "awq") and a.format not in ("int4", "int8"):
+                raise ConfigError(f"{a.method} unterstützt int4 und int8 (gewählt: {a.format}).")
+            if a.method in ("gptq", "awq") and not ctx.calibration:
+                raise ConfigError(f"{a.method} braucht Kalibrierungsdaten (compression.calibration_batches > 0 und Daten).")
+            rep = quantize_calibrated(ctx.model, a.method, ctx.calibration, a.format, a.group_size, a.skip,
+                                      actorder=a.actorder)
+            formats = {n: v["format"] for n, v in rep["schichten"].items()}
+            note = (f"{len(formats)} lineare Schichten → {a.format} ({a.method}), mittlerer Ausgabefehler "
+                    f"{rep['mittlerer_fehler']:.2e}")
         ctx.rules += [{"label": "Kompression: Quantisierung", "target": n, "match": "exact",
-                       "op": {"name": "quantize", "format": a.format, "group_size": a.group_size}} for n in done]
-        return f"{len(done)} lineare Schichten → {a.format}"
+                       "op": {"name": "quantize", "format": f, "group_size": a.group_size}} for n, f in formats.items()]
+        return note
+    return run
+
+
+def _quantize_mixed(a: QuantizeMixedConfig):
+    def run(ctx: CompressionContext) -> str:
+        from ..memory.quant_extra import quantize_mixed
+        if not ctx.calibration:
+            raise ConfigError("quantize_mixed braucht Kalibrierungsdaten (compression.calibration_batches > 0 und Daten).")
+        rep = quantize_mixed(ctx.model, ctx.calibration, a.target_bits, a.method, tuple(a.formats), a.group_size, a.skip)
+        ctx.rules += [{"label": "Kompression: gemischte Quantisierung", "target": n, "match": "exact",
+                       "op": {"name": "quantize", "format": f, "group_size": a.group_size}} for n, f in rep["plan"].items()]
+        counts: dict[str, int] = {}
+        for f in rep["plan"].values():
+            counts[f] = counts.get(f, 0) + 1
+        return (f"gemischte Bits ({a.method}): " + ", ".join(f"{n}× {f}" for f, n in sorted(counts.items()))
+                + f" → {rep['bits_pro_gewicht']:.2f} Bit/Gewicht")
     return run
 
 
@@ -437,7 +492,13 @@ R("heal", lambda a: _heal(a), config=HealConfig, aliases=("distill", "heilen"), 
 R("finetune", lambda a: (lambda ctx: "Nachtraining: " + _train_steps(ctx, a.steps, a.lr, None, None)),
   config=FinetuneConfig, tooltip=T("Normales Nachtraining.", "Ohne Lehrer.", "Wenn kein Original vorliegt."))
 R("quantize", lambda a: _quantize(a), config=QuantizeStepConfig, tooltip=T(
-    "Gewichte quantisieren (int8/int4/nf4/pal4).", "¼ bis ⅛ des Speichers.", "Als letzter Schritt."))
+    "Gewichte quantisieren (int8/int4/nf4/pal4/ternary) – wahlweise mit GPTQ/AWQ (Kalibrierungsdaten).",
+    "¼ bis ⅛ des Speichers; GPTQ/AWQ erhalten bei 4 Bit deutlich mehr Qualität als einfaches Runden.",
+    "Als letzter Schritt."))
+R("quantize_mixed", lambda a: _quantize_mixed(a), config=QuantizeMixedConfig, level=Level.ADVANCED, tooltip=T(
+    "Gemischte Bitbreiten: empfindliche Schichten 8 Bit, robuste 4 Bit (oder ternär) nach einem Bit-Budget.",
+    "Bei gleicher Gesamtgröße deutlich bessere Qualität als überall dieselbe Bitbreite.",
+    "Als letzter Schritt; braucht Kalibrierungsdaten."))
 R("dtype", lambda a: _dtype(a), config=DtypeStepConfig, aliases=("half",), tooltip=T(
     "Alle Gewichte in 16 Bit.", "Halber Speicher, auf GPUs/Apple oft schneller.", "GPU-/Mobil-Deployment."))
 R("merge_lora", lambda a: _merge(a), tooltip=T(

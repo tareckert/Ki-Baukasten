@@ -31,7 +31,7 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
-from ..core import BaseConfig, ComponentParam, Level, NestedParam, Param, T, create_registry
+from ..core import BaseConfig, ComponentParam, ConfigError, Level, NestedParam, Param, T, create_registry
 from .attention import AttentionConfig, MultiHeadAttention
 from .normalization import build_norm
 
@@ -139,6 +139,8 @@ class DropPath(nn.Module):
         if not self.training or self.p == 0:
             return x
         keep = 1 - self.p
+        if keep <= 0:                    # p = 1: Pfad immer weglassen (vorher x·0/0 = NaN → Training hing fest)
+            return x * 0
         mask = x.new_empty((x.shape[0],) + (1,) * (x.dim() - 1)).bernoulli_(keep)
         return x * mask / keep
 
@@ -624,22 +626,60 @@ class GatedMerge(nn.Module):
         return g * a + (1 - g) * b
 
 
+def _same_shapes(name: str, shapes: Any, exactly: int | None = None) -> Any:
+    """Prüft beim Bauen, ob alle Eingänge dieselbe Form haben (sonst klare Meldung statt Formfehler im Training)."""
+    shapes = [tuple(sh) for sh in (shapes or [])]
+    if exactly is not None and shapes and len(shapes) != exactly:
+        raise ConfigError(f"Zusammenführung '{name}' braucht genau {exactly} Eingänge, bekommen: {len(shapes)}.")
+    if len(set(shapes)) > 1:
+        raise ConfigError(f"Zusammenführung '{name}' braucht Eingänge gleicher Form, bekommen: "
+                          + ", ".join(str(list(sh)) for sh in shapes)
+                          + " – Breiten der Zweige angleichen oder 'concat' verwenden.")
+    return shapes
+
+
+def _concat_shapes(dim: int, shapes: Any) -> None:
+    """concat: alle Achsen außer der Verkettungsachse müssen übereinstimmen."""
+    shapes = [list(sh) for sh in (shapes or [])]
+    if len(shapes) < 2:
+        return
+    if len({len(sh) for sh in shapes}) > 1:
+        raise ConfigError(f"Zusammenführung 'concat': Eingänge haben verschiedene Achsenzahl {shapes}.")
+    d = dim - 1 if dim > 0 else dim                    # shapes ohne Batch-Achse
+    rest = [sh[:d] + sh[d + 1:] if d != -1 else sh[:-1] for sh in shapes]
+    if any(r != rest[0] for r in rest):
+        raise ConfigError(f"Zusammenführung 'concat' (Achse {dim}): die übrigen Achsen passen nicht {shapes}.")
+
+
+def _checked(name: str, build: Callable[[Any, Any], nn.Module], exactly: int | None = None) -> Callable:
+    """Fabrik einer Zusammenführung, die vorher die Eingangsformen prüft (``_same_shapes``)."""
+    def factory(a: Any, shapes: Any) -> nn.Module:
+        _same_shapes(name, shapes, exactly)
+        return build(a, shapes)
+    return factory
+
+
+def _concat_factory(a: Any, shapes: Any) -> nn.Module:
+    _concat_shapes(a.dim, shapes)
+    return _Merge(lambda xs: torch.cat(xs, dim=a.dim), "concat")
+
+
 M = MERGES.register
-M("concat", lambda a, shapes: _Merge(lambda xs: torch.cat(xs, dim=a.dim), "concat"), config=ConcatConfig,
+M("concat", _concat_factory, config=ConcatConfig,
   aliases=("cat",), tooltip=T("Verketten entlang einer Achse.", "Behält alle Informationen getrennt bei.", "Fusion."))
-M("add", lambda a, shapes: _Merge(lambda xs: torch.stack(xs).sum(0), "add"), aliases=("sum", "residual"), tooltip=T(
+M("add", _checked("add", lambda a, shapes: _Merge(lambda xs: torch.stack(xs).sum(0), "add")), aliases=("sum", "residual"), tooltip=T(
     "Elementweise Summe.", "Residualverbindungen; Formen müssen gleich sein.", "ResNet-artige Skips."))
-M("mul", lambda a, shapes: _Merge(lambda xs: torch.stack(xs).prod(0), "mul"), aliases=("product",), tooltip=T(
+M("mul", _checked("mul", lambda a, shapes: _Merge(lambda xs: torch.stack(xs).prod(0), "mul")), aliases=("product",), tooltip=T(
     "Elementweises Produkt.", "Multiplikative Interaktion / Gating.", "Attention-artige Gates."))
-M("mean", lambda a, shapes: _Merge(lambda xs: torch.stack(xs).mean(0), "mean"), aliases=("average",), tooltip=T(
+M("mean", _checked("mean", lambda a, shapes: _Merge(lambda xs: torch.stack(xs).mean(0), "mean")), aliases=("average",), tooltip=T(
     "Elementweiser Mittelwert.", "Skalenneutral bei vielen Eingängen.", "Ensembles."))
-M("max", lambda a, shapes: _Merge(lambda xs: torch.stack(xs).amax(0), "max"), tooltip=T(
+M("max", _checked("max", lambda a, shapes: _Merge(lambda xs: torch.stack(xs).amax(0), "max")), tooltip=T(
     "Elementweises Maximum.", "Stärkstes Signal gewinnt.", "Robuste Fusion."))
-M("stack", lambda a, shapes: _Merge(lambda xs: torch.stack(xs, dim=a.dim), "stack"), config=ConcatConfig, tooltip=T(
+M("stack", _checked("stack", lambda a, shapes: _Merge(lambda xs: torch.stack(xs, dim=a.dim), "stack")), config=ConcatConfig, tooltip=T(
     "Stapeln entlang neuer Achse.", "Behält Eingänge als eigene Achse.", "Spätere Attention über Quellen."))
-M("weighted_sum", lambda a, shapes: WeightedSum(len(shapes), a.softmax), config=WeightedSumConfig,
+M("weighted_sum", _checked("weighted_sum", lambda a, shapes: WeightedSum(len(shapes), a.softmax)), config=WeightedSumConfig,
   level=Level.ADVANCED, tooltip=T("Lernbar gewichtete Summe.", "Netz lernt die Wichtigkeit der Eingänge.", "Fusion."))
-M("gated", lambda a, shapes: GatedMerge(shapes[0][-1]), level=Level.ADVANCED, tooltip=T(
+M("gated", _checked("gated", lambda a, shapes: GatedMerge(shapes[0][-1]), exactly=2), level=Level.ADVANCED, tooltip=T(
     "Lernbares Gate zwischen genau zwei Eingängen.", "Elementweise weiche Auswahl.", "Highway-artige Verbindungen."))
 M("first", lambda a, shapes: _Merge(lambda xs: xs[0], "first"), level=Level.EXPERT, tooltip=T(
     "Nur den ersten Eingang verwenden.", "Für Ablationen (Zweig abschalten ohne Umbau).", "Experimente."))

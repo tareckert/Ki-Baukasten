@@ -22,6 +22,8 @@ Registry               Inhalt
 """
 
 from . import activations, attention, feedforward, initializers, layers, mixers, normalization, positional  # noqa: F401
+from . import mixers_extra  # noqa: F401  (diff_attention, retention, hyena)
+from . import formulas  # noqa: F401  (Formel-Bausteine: activation, function, merge, initializer)
 from .activations import ACTIVATIONS, build_activation
 from .attention import AttentionConfig, MaskInfo, MultiHeadAttention
 from .feedforward import FEEDFORWARDS

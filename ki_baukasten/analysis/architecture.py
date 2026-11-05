@@ -90,7 +90,8 @@ def _markers(module: nn.Module) -> list[str]:
         elif frozen:
             out.append("teilweise eingefroren")
     if getattr(module, "_ki_lora", False):
-        out.append(f"LoRA r={module.lora_A.shape[0]}" + (" (DoRA)" if module.lora_magnitude is not None else ""))
+        out.append(f"LoRA r={module.lora_A.shape[0]}" + (" (VeRA)" if getattr(module, "lora_vera_d", None) is not None else
+                                                      " (DoRA)" if module.lora_magnitude is not None else ""))
     if type(module).__name__ == "QuantLinear":
         out.append(f"quantisiert {module.fmt}")
     if getattr(module, "_ki_checkpointed", False):
