@@ -296,9 +296,12 @@ def torch_export(model: nn.Module, args: tuple, kwargs: dict | None = None, **op
     Code normal aus und zeichnet nur die Tensor-Operationen auf – in neueren Versionen ohnehin der Standard."""
     import inspect
 
+    from ..core.runtime import export_scope
+
     if "strict" in inspect.signature(torch.export.export).parameters:
         options.setdefault("strict", False)
-    return torch.export.export(model, args, kwargs, **options)
+    with export_scope():                         # auch ältere Versionen erkennen so den Export (core.runtime)
+        return torch.export.export(model, args, kwargs, **options)
 
 
 def _unused_from_graph(model: nn.Module, args: tuple, kwargs: dict) -> set[str] | None:

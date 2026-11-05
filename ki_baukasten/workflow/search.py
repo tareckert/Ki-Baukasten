@@ -550,18 +550,25 @@ def _pbt(project, dims, s, rng, result: SearchResult, say, journal=None) -> None
             break
         k = max(1, len(members) // 4)
         for loser, winner in zip(members[-k:], members[:k]):
-            if not math.isfinite(winner["score"]):
-                continue
-            lq, wq = loser["project"], winner["project"]
-            lq.model.load_state_dict(wq.model.state_dict())                                  # Exploit: Gewichte …
-            lt, wt = lq.trainer, wq.trainer
-            _copy_optimizer_state(loser, winner)                                             # … Optimierer-Zustand …
-            if getattr(lt, "ema", None) is not None and getattr(wt, "ema", None) is not None:   # … und EMA
-                lt.ema.shadow = {n: v.clone() for n, v in wt.ema.shadow.items()}
-            old = dict(winner["params"])
-            params = {d.path: _explore(d, winner["params"][d.path], rng) for d in tdims}      # Explore
-            loser["params"] = params
-            for path, value in params.items():
-                lq.config.set(path, value)                    # direkt: Modell bleibt erhalten
-            _apply_optimizer_hparams(lt, old, params)
+            if math.isfinite(winner["score"]):
+                _exploit_explore(loser, winner, tdims, rng)
     result.pbt_best = members[0]          # Modell + genau die Einstellungen, mit denen es trainiert wurde
+
+
+def _exploit_explore(loser: dict[str, Any], winner: dict[str, Any], tdims: list[Dim], rng: random.Random) -> None:
+    """Ein PBT-Tausch: der Verlierer übernimmt Gewichte, Optimierer- und EMA-Zustand des Siegers (Exploit) und
+    trainiert mit leicht veränderten Einstellungen des Siegers weiter (Explore)."""
+    lq, wq = loser["project"], winner["project"]
+    lq.model.load_state_dict(wq.model.state_dict())                                  # Exploit: Gewichte …
+    lt, wt = lq.trainer, wq.trainer
+    _copy_optimizer_state(loser, winner)                                             # … Optimierer-Zustand …
+    if getattr(lt, "ema", None) is not None and getattr(wt, "ema", None) is not None:   # … und EMA
+        lt.ema.shadow = {n: v.clone() for n, v in wt.ema.shadow.items()}
+    # Bezug für das Umrechnen der Lernrate sind die Werte, mit denen der *laufende Optimierer des Verlierers* noch
+    # arbeitet – nicht die des Siegers (nur der Zustand je Parameter wurde kopiert, die Parametergruppen nicht).
+    old = dict(loser["params"])
+    params = {d.path: _explore(d, winner["params"][d.path], rng) for d in tdims}      # Explore
+    loser["params"] = params
+    for path, value in params.items():
+        lq.config.set(path, value)                    # direkt: Modell bleibt erhalten
+    _apply_optimizer_hparams(lt, old, params)

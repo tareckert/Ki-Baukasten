@@ -97,3 +97,34 @@ def test_wrong_error_types_are_now_config_errors():
         _train("tabellen_klassifikation", **{"training.validation_strategy": "gruppe"})
     with pytest.raises(ConfigError, match="num_heads"):
         _train("sprachmodell_mini", **{"model.d_model": 65})
+
+
+# ================================================================================================ ältere PyTorch-Versionen
+def test_fused_optimizer_falls_back_when_the_kernel_is_missing(monkeypatch):
+    """PyTorch 2.3 baut AdamW(fused=True) auf der CPU, scheitert aber erst im ersten Schritt – der Probeschritt fängt das."""
+    from ki_baukasten.training import optimizers as opt_mod
+
+    class NoFusedKernel(torch.optim.AdamW):
+        def step(self, closure=None):
+            if self.defaults.get("fused"):
+                raise NotImplementedError("Could not run 'aten::_fused_adamw_' with arguments from the 'CPU' backend.")
+            return super().step(closure)
+
+    params = [torch.nn.Parameter(torch.randn(3))]
+    monkeypatch.setattr(opt_mod, "_FUSED_OK", {})
+    assert not opt_mod._fused_works(NoFusedKernel, params, {"lr": 0.1})
+    automatic = opt_mod._fast(NoFusedKernel, None, params, lr=0.1)
+    assert not automatic.defaults.get("fused")
+    params[0].grad = torch.ones(3)
+    automatic.step()                                                     # rechnet mit der Ersatz-Ausführung
+    with pytest.raises(ConfigError, match="fused"):
+        opt_mod._fast(NoFusedKernel, None, params, lr=0.1, fused=True)   # ausdrücklich gewünscht → klare Meldung
+
+
+def test_export_scope_marks_exports_for_older_torch_versions():
+    from ki_baukasten.core.runtime import export_scope, is_exporting
+
+    assert not is_exporting()
+    with export_scope():
+        assert is_exporting()
+    assert not is_exporting()

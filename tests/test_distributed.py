@@ -66,7 +66,16 @@ def _single_process_reference() -> dict:
     return tr.model.state_dict()
 
 
-@pytest.mark.parametrize("strategy", ["ddp", "zero1", "fsdp"])
+def _has_fully_shard() -> bool:
+    try:
+        from torch.distributed.fsdp import CPUOffloadPolicy, fully_shard  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("strategy", ["ddp", "zero1", pytest.param("fsdp", marks=pytest.mark.skipif(
+    not _has_fully_shard(), reason="FSDP (fully_shard) braucht PyTorch ≥ 2.6"))])
 def test_two_processes_match_single_process(tmp_path, strategy):
     out = _run(tmp_path, strategy)
     ref = _single_process_reference()

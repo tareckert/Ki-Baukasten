@@ -153,6 +153,7 @@ pip install -e .             # dieses Paket (optional: .[yaml,rl,dev])
 ```
 
 Optional: `pyyaml` (Konfiguration als YAML), `gymnasium` (Standard-RL-Umgebungen), `pytest`.
+Ältere PyTorch-Versionen (2.3–2.5) werden in der CI mitgeprüft. Dort fehlen nur wenige Dinge: FSDP (`fully_shard`) gibt es erst ab 2.6 (klare Meldung), der fusionierte Optimierer auf der CPU erst ab 2.4 (dann automatisch die nächstschnellere Ausführung).
 Die grafische Oberfläche nutzt Tkinter (in Python enthalten; unter Debian/Ubuntu ggf. `sudo apt install python3-tk`).
 
 ---

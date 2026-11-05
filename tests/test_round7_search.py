@@ -299,6 +299,26 @@ def test_apply_optimizer_hparams_scales_learning_rates_per_group():
     assert [g["weight_decay"] for g in opt.param_groups] == [0.1, 0.1]
 
 
+def test_pbt_exploit_rescales_the_losers_running_learning_rate():
+    """Regression: Bezug war die Lernrate des Siegers – der Verlierer lief danach mit falscher Lernrate weiter."""
+    import random
+
+    from ki_baukasten.workflow.search import _exploit_explore, parse_space
+
+    tdims = parse_space({"training.optimizer.lr": {"min": 1e-3, "max": 3e-2, "log": True}})
+    members = []
+    for lr in (0.02, 0.002):
+        q = _tab(**{"training.optimizer.lr": lr, "training.max_steps": 2})
+        q.train(keep_trainer=True)
+        members.append({"project": q, "params": {"training.optimizer.lr": lr}, "score": 0.0})
+    winner, loser = members
+    _exploit_explore(loser, winner, tdims, random.Random(0))
+    new_lr = loser["params"]["training.optimizer.lr"]
+    assert loser["project"].config.training.optimizer.args.lr == pytest.approx(new_lr)
+    groups = loser["project"].trainer.optimizers["main"].param_groups
+    assert all(g["initial_lr"] == pytest.approx(new_lr, rel=1e-6) for g in groups)
+
+
 def test_pbt_members_keep_their_trainer_and_inherit_state():
     p = _tab(**{"training.ema.enabled": True})
     res = p.tune("pbt", space=SPACE, population=4, generations=3, steps_per_trial=5, apply_best=False)

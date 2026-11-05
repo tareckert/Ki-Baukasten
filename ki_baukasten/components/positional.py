@@ -34,6 +34,7 @@ import torch
 from torch import nn
 
 from ..core import ConfigError, BaseConfig, ComponentListParam, Level, Param, T, create_registry
+from ..core.runtime import is_exporting
 
 POSITIONALS = create_registry(
     "positional",
@@ -148,6 +149,10 @@ class RotaryPositional(PositionalEncoding):
                 ratio = self.original_context / (2 * math.pi / inv)       # Umdrehungen im Originalkontext
                 keep = ((ratio - self.beta_slow) / (self.beta_fast - self.beta_slow)).clamp(0.0, 1.0)
                 inv = inv / self.factor * (1 - keep) + inv * keep
+            if type(inv) is not torch.Tensor or is_exporting():
+                # Beim Export/Tracing entstehen Platzhalter-Tensoren (Fake/Functional). Zwischengespeichert würden sie
+                # danach im normalen Betrieb benutzt und scheitern („FunctionalTensor on its own“, PyTorch 2.5).
+                return rot, inv
             self._cache[key] = inv
         return rot, self._cache[key]
 

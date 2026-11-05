@@ -43,6 +43,7 @@ from torch import nn
 import torch.nn.functional as F
 
 from ..core import ConfigError, BaseConfig, ComponentParam, Level, Param, T, create_registry
+from ..core.runtime import export_marked
 from .normalization import build_norm
 
 KERNELS = create_registry(
@@ -132,6 +133,7 @@ _TRACE_CHECKS = tuple(fn for fn in (
     getattr(getattr(torch, "_dynamo", None), "is_compiling", None),
     getattr(torch.compiler, "is_exporting", None) if hasattr(torch, "compiler") else None,   # nicht-strikter Export
     getattr(torch.jit, "is_tracing", None),
+    export_marked,                                                                            # torch_export älterer Versionen
 ) if fn is not None)
 
 
