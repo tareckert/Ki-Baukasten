@@ -164,6 +164,18 @@ def is_main_process() -> bool:
     return env_info().rank == 0
 
 
+def _shutdown_process_group() -> None:
+    """Prozessgruppe vor dem Programmende schließen. Ohne das brechen die Hintergrund-Threads von gloo/NCCL den Prozess
+    beim Aufräumen gelegentlich mit SIGABRT ab („terminate called without an active exception“)."""
+    import torch.distributed as dist
+
+    if dist.is_available() and dist.is_initialized():
+        try:
+            dist.destroy_process_group()
+        except Exception:  # noqa: BLE001 - beim Beenden nur noch aufräumen, nie neue Fehler werfen
+            pass
+
+
 class DistributedContext:
     """Richtet Prozessgruppe, Gerät, Modell-Wrapper und Daten-Sampler für den Trainer ein."""
 
@@ -188,6 +200,9 @@ class DistributedContext:
         backend = cfg.backend if cfg.backend != "auto" else ("nccl" if self.device.type == "cuda" else "gloo")
         if not dist.is_initialized():
             dist.init_process_group(backend, timeout=datetime.timedelta(minutes=cfg.timeout_minutes))
+            import atexit
+
+            atexit.register(_shutdown_process_group)      # selbst geöffnet → beim Beenden auch selbst schließen
 
     @property
     def active(self) -> bool:
