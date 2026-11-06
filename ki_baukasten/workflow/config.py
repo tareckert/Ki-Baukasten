@@ -48,6 +48,22 @@ class SearchConfig(BaseConfig):
         "Suchraum: {pfad: [werte]} oder {pfad: {'min':…, 'max':…, 'log': true, 'type': 'int'}} (leer = automatisch).",
         "Bestimmt, was variiert wird – jede Einstellung des Projekts ist möglich.",
         "z. B. {'training.optimizer.lr': {'min': 1e-4, 'max': 1e-2, 'log': true}, 'model.dropout': [0, 0.1]}."))
+    auto_space = Param("standard", choices={
+        "basis": "nur Lernrate, Weight Decay, Dropout, Batchgröße (frühere Voreinstellung)",
+        "standard": "automatisch aus den Beschreibungen aller Modell- und Trainingseinstellungen der Basis-Stufe",
+        "erweitert": "wie standard, zusätzlich Einstellungen der Stufe 'fortgeschritten'",
+        "experte": "alles bis zur Experten-Stufe",
+        "komponenten": "wie erweitert, zusätzlich Komponenten tauschen (Aktivierung, Normalisierung, Optimierer …)",
+    }, tooltip=T(
+        "Woraus der Suchraum entsteht, wenn 'space' leer ist.",
+        "Jede Einstellung beschreibt Typ, Bereich und Auswahl selbst – daraus wird der Raum abgeleitet "
+        "(siehe projekt.search_space()); ungültige Werte fallen vorab heraus.",
+        "standard; für Architektur-Suchen erweitert oder komponenten."), on="erweitert")
+    inherit_weights = Param(True, tooltip=T(
+        "evolution: Nachkommen erben die trainierten Gewichte des besseren Elternteils (auch bei anderer Breite/Tiefe, "
+        "tensor.morph) und trainieren von dort weiter.",
+        "Mutationen müssen nicht von vorn lernen – jede Generation wird viel billiger bzw. kommt mit denselben "
+        "Schritten weiter.", "an; aus für streng vergleichbare Einzelläufe."))
     trials = Param(12, min=1, tooltip=T(
         "Anzahl Versuche (random/grid) bzw. Obergrenze.", "Mehr Versuche = bessere Chancen, mehr Rechenzeit.", "10–100."))
     population = Param(6, min=2, tooltip=T(
@@ -93,7 +109,7 @@ class SearchConfig(BaseConfig):
         "asha/hyperband: kleinstes Budget (Schritte) der ersten Stufe (None = steps_per_trial / eta²).",
         "Wie kurz ein erster Eindruck sein darf.", "None."))
     objectives = Param([], item_type=str, group="Verfahren", level=Level.ADVANCED, tooltip=T(
-        "nsga2: Ziele (Metriknamen oder 'parameters', 'seconds'); leer = [metric, 'parameters'].",
+        "nsga2: Ziele (Metriknamen oder 'parameters', 'seconds', 'macs'); leer = [metric, 'parameters'].",
         "Welche Größen gleichzeitig verbessert werden sollen.", "['val_loss', 'parameters']."))
     islands = Param(3, min=2, group="Verfahren", level=Level.ADVANCED, tooltip=T(
         "island: Zahl der Inseln.", "Mehr Inseln = mehr Vielfalt.", "3–6."))

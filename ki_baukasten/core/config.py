@@ -262,6 +262,112 @@ class ParamRef:
 
 
 # ---------------------------------------------------------------------------
+# Such-Hinweise und Wirk-Bedingungen (für automatische Suchräume)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Choice:
+    """Such-Hinweis: diese Werte ausprobieren (``Param(..., search=Choice(1, 2, 4, 8))``)."""
+
+    values: tuple
+
+    def __init__(self, *values: Any):
+        object.__setattr__(self, "values", tuple(values[0]) if len(values) == 1 and isinstance(values[0], (list, tuple))
+                           else tuple(values))
+
+    def to_space(self) -> list:
+        return list(self.values)
+
+
+@dataclass(frozen=True)
+class Range:
+    """Such-Hinweis: Kommazahl-Bereich, optional logarithmisch (``search=Range(1e-5, 1e-1, log=True)``)."""
+
+    low: float
+    high: float
+    log: bool = False
+
+    def to_space(self) -> dict:
+        out: dict[str, Any] = {"min": self.low, "max": self.high}
+        if self.log:
+            out["log"] = True
+        return out
+
+
+@dataclass(frozen=True)
+class IntRange:
+    """Such-Hinweis: Ganzzahl-Bereich (``search=IntRange(1, 12)``)."""
+
+    low: int
+    high: int
+    log: bool = False
+
+    def to_space(self) -> dict:
+        out: dict[str, Any] = {"min": self.low, "max": self.high, "type": "int"}
+        if self.log:
+            out["log"] = True
+        return out
+
+
+#: Such-Hinweis „nie durchsuchen“ (``search=NO_SEARCH``), z. B. für Einstellungen, die die Daten festlegen.
+NO_SEARCH = Choice()
+
+
+def _cond_value(node: Any, cfg: "BaseConfig", base: str) -> Any:
+    import ast
+
+    if isinstance(node, (ast.Name, ast.Attribute)):
+        parts = []
+        while isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+        parts.append(node.id)
+        path = ".".join(reversed(parts))
+        if path.startswith("_."):                                  # _.x = Geschwister-Einstellung (gleicher Baustein)
+            path = (base + "." if base else "") + path[2:]
+        value = safe_get(cfg, path)
+        return getattr(value, "name", value)                       # Komponente → ihr Name
+    return ast.literal_eval(node)
+
+
+def condition_holds(expr: Any, cfg: "BaseConfig", base: str = "") -> bool:
+    """Wertet eine Wirk-Bedingung (``Param(..., active_if=…)``) aus.
+
+    ``expr`` ist eine Funktion ``f(cfg) -> bool`` oder ein Text aus Vergleichen mit ``==``, ``!=``, ``in``,
+    ``not in``, ``<``, ``>``, verknüpft mit ``and``/``or``/``not``: ``"model.block.mixer.name == 'attention'"``,
+    ``"_.mode in ('norm', 'value')"`` (``_.`` = Einstellung im selben Baustein). Nicht auswertbar → ``True``
+    (im Zweifel gilt eine Einstellung als wirksam)."""
+    if expr is None:
+        return True
+    if callable(expr):
+        try:
+            return bool(expr(cfg))
+        except Exception:  # noqa: BLE001
+            return True
+    import ast
+
+    ops = {ast.Eq: lambda a, b: a == b, ast.NotEq: lambda a, b: a != b, ast.In: lambda a, b: a in b,
+           ast.NotIn: lambda a, b: a not in b, ast.Lt: lambda a, b: a < b, ast.Gt: lambda a, b: a > b,
+           ast.LtE: lambda a, b: a <= b, ast.GtE: lambda a, b: a >= b}
+
+    def ev(node: Any) -> bool:
+        if isinstance(node, ast.BoolOp):
+            vals = [ev(v) for v in node.values]
+            return all(vals) if isinstance(node.op, ast.And) else any(vals)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return not ev(node.operand)
+        if isinstance(node, ast.Compare) and len(node.ops) == 1 and type(node.ops[0]) in ops:
+            return bool(ops[type(node.ops[0])](_cond_value(node.left, cfg, base),
+                                                _cond_value(node.comparators[0], cfg, base)))
+        return bool(_cond_value(node, cfg, base))
+
+    try:
+        return ev(ast.parse(str(expr), mode="eval").body)
+    except Exception:  # noqa: BLE001 - unklare Bedingung blockiert nichts
+        return True
+
+
+# ---------------------------------------------------------------------------
 # Param – eine einzelne Einstellung
 # ---------------------------------------------------------------------------
 
@@ -292,6 +398,12 @@ class Param:
         on:        Wert für den Schalter **An**, wenn der Standardwert selbst "aus" ist
                    (z. B. ``0.2`` für Mixup).
         switchable: ``False`` = Pflicht-Einstellung ohne Aus-Zustand (nur An/Eigen).
+        search:    Such-Hinweis für automatische Suchräume: ``Choice(…)``, ``Range(lo, hi, log=…)``,
+                   ``IntRange(lo, hi)`` oder ``NO_SEARCH``. Ohne Angabe wird der Raum aus Typ, ``min``/``max``,
+                   ``choices`` und dem aktuellen Wert abgeleitet (``workflow.space``).
+        active_if: Wirk-Bedingung – Text wie ``"model.block.mixer.name == 'attention'"`` (``_.`` = Geschwister) oder
+                   ``f(cfg) -> bool``. Wirkt die Einstellung gerade nicht, wird sie nicht durchsucht und eine
+                   Änderung als wirkungslos gemeldet (``Project.inactive_settings``).
     """
 
     kind: ClassVar[str] = "value"
@@ -316,6 +428,8 @@ class Param:
         off: Any = UNSET,
         on: Any = UNSET,
         switchable: bool | None = None,
+        search: Any = None,
+        active_if: Any = None,
     ):
         if not isinstance(tooltip, Tooltip):
             raise TypeError("Param braucht ein Tooltip (T(...)) – jede Einstellung muss erklärt sein.")
@@ -350,6 +464,8 @@ class Param:
         self.off = off
         self.on = on
         self.switchable = switchable
+        self.search = search
+        self.active_if = active_if
 
     # ------------------------------------------------------------ Deskriptor
     def __set_name__(self, owner: type, name: str) -> None:
@@ -391,7 +507,7 @@ class Param:
         if value is None:
             if self.nullable:
                 return None
-            raise ConfigError("darf nicht None/leer sein.", path)
+            raise ConfigError("darf nicht None/leer sein.", path, "KB-006")
         for t in self.types:
             ok, converted = _convert(value, t, self.item_types)
             if ok:
@@ -399,7 +515,7 @@ class Param:
         else:
             names = " oder ".join(_type_label(t) for t in self.types)
             raise ConfigError(
-                f"erwartet {names}, erhalten {value!r} (Typ {type(value).__name__}).", path
+                f"erwartet {names}, erhalten {value!r} (Typ {type(value).__name__}).", path, "KB-002"
             )
         converted = self._match_choice(converted, path)
         self._check_range(converted, path)
@@ -407,9 +523,9 @@ class Param:
         if self.validator is not None:
             result = self.validator(converted)
             if isinstance(result, str):
-                raise ConfigError(result, path)
+                raise ConfigError(result, path, "KB-005")
             if result is False:
-                raise ConfigError(f"ungültiger Wert {converted!r}.", path)
+                raise ConfigError(f"ungültiger Wert {converted!r}.", path, "KB-005")
         return converted
 
     def _match_choice(self, value: Any, path: str | None) -> Any:
@@ -427,7 +543,7 @@ class Param:
         msg = f"ungültige Auswahl {value!r}. Erlaubt: {', '.join(map(repr, choices))}."
         if hint:
             msg += f" Meinten Sie {hint}?"
-        raise ConfigError(msg, path)
+        raise ConfigError(msg, path, "KB-004")
 
     def _check_range(self, value: Any, path: str | None) -> None:
         if self.min is None and self.max is None:
@@ -441,9 +557,9 @@ class Param:
             return
         for v in numbers:
             if self.min is not None and v < self.min:
-                raise ConfigError(f"Wert {v} ist kleiner als das Minimum {self.min}.", path)
+                raise ConfigError(f"Wert {v} ist kleiner als das Minimum {self.min}.", path, "KB-003")
             if self.max is not None and v > self.max:
-                raise ConfigError(f"Wert {v} ist größer als das Maximum {self.max}.", path)
+                raise ConfigError(f"Wert {v} ist größer als das Maximum {self.max}.", path, "KB-003")
 
     def _check_length(self, value: Any, path: str | None) -> None:
         if self.length is None or not isinstance(value, (list, tuple)):
@@ -451,7 +567,7 @@ class Param:
         lo, hi = (self.length, self.length) if isinstance(self.length, int) else self.length
         if not (lo <= len(value) <= hi):
             want = str(lo) if lo == hi else f"{lo}..{hi}"
-            raise ConfigError(f"Liste muss {want} Elemente haben, hat {len(value)}.", path)
+            raise ConfigError(f"Liste muss {want} Elemente haben, hat {len(value)}.", path, "KB-007")
 
     # ------------------------------------------------------------ Beschreibung
     def type_label(self) -> str:
@@ -1049,7 +1165,7 @@ class BaseConfig:
         """Wirft ``ConfigError`` mit *allen* gefundenen Problemen, sonst ``self``."""
         found = self.problems()
         if found:
-            raise ConfigError("Konfiguration ungültig:\n  - " + "\n  - ".join(found))
+            raise ConfigError("Konfiguration ungültig:\n  - " + "\n  - ".join(found), code="KB-010")
         return self
 
     # ------------------------------------------------------------ Darstellung

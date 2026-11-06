@@ -88,6 +88,17 @@ class ProjectConfig(BaseConfig):
             _preload_plugins({path: value} if path == "runtime.plugins" else {"runtime": value})
         return super().set(path, value, _path=_path)
 
+    def check_compat(self, has_data: bool = False) -> list:
+        """**Trockenlauf ohne Bau**: alle Unverträglichkeiten mit Code und Pfad – die deklarierten Regeln
+        (``core.rules``, KB-2xx/KB-3xx) und die Querprüfungen der Bausteine (KB-010). Kein Modell, keine Daten."""
+        from ..core.rules import RuleIssue, check_rules
+
+        found = check_rules(self, has_data=has_data)
+        for text in self.problems():
+            path, _, message = text.partition("] ")
+            found.append(RuleIssue("KB-010", "fehler", path.lstrip("[") or "?", message or text))
+        return found
+
 
 def _preload_plugins(changes: Any) -> None:
     """Erweiterungen (``runtime.plugins``) laden, **bevor** Bausteine daraus geprüft werden.

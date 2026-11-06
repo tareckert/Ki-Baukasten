@@ -12,7 +12,7 @@ kombinieren, trainieren und speichern lassen – mit einer **Erklärung zu jeder
   fusionierter Optimierer, Grouped-Query-Attention ohne KV-Kopien, eine GPU-Synchronisation je Schritt
 - **Export ohne Ballast**: Trainings-Hüllen entfernt, EMA übernommen, LoRA exakt eingerechnet, BatchNorm gefaltet,
   ungenutzte Gewichte/Puffer entfernt, Ausgabe gegen das Original geprüft – jeder Schritt schaltbar
-- **Über 1.900 einzeln dokumentierte Einstellungen** (alle Parameter aller 338 Konfigurationsklassen) – jede mit
+- **Über 1.900 einzeln dokumentierte Einstellungen** (alle Parameter aller 342 Konfigurationsklassen) – jede mit
   Tooltip: *Was ist das? Warum/Nutzen? Wofür wichtig? Tipp* – und jede mit Schalter **An · Aus · Eigen**
 - **Anforderungs-Katalog & Perfektions-Check**: 56 Anforderungen, die eine KI je nach Anwendung (Tabellen, Bilder,
   Segmentierung, Sprache, Generierung, Zeitreihen, Audio, RL, Entscheidungen über Menschen …) und Phase (Daten →
@@ -22,13 +22,13 @@ kombinieren, trainieren und speichern lassen – mit einer **Erklärung zu jeder
 - **Übersichtlich in drei Ebenen**: **Ziel-Assistent** (Zweck und Prioritäten angeben → passende Modelle werden
   empfohlen, unpassende abgeraten), **Techniken-Katalog** (134 Verfahren aus Community, Forschung und Industrie in
   14 Kategorien, je mit einem Häkchen an/aus) und **Einstellungen** (jede einzeln, mit Ansichtsfilter)
-- **455 austauschbare Komponenten** in 27 Registries (Aktivierungen, Normen, Attention-Kernel, Mixer, FFN/MoE/KAN,
+- **459 austauschbare Komponenten** in 27 Registries (Aktivierungen, Normen, Attention-Kernel, Mixer, FFN/MoE/KAN,
   Modelle, Optimierer, Zeitpläne, Verluste, **Metriken**, Belohnungen, Tensor- und Modul-Operationen, Kompressions-
   Schritte …) – alle per Name überall einsetzbar; Gesamtübersicht in [`docs/MOEGLICHKEITEN.md`](docs/MOEGLICHKEITEN.md)
 - **20 Modelle** (inkl. **U-Net** und **Import fremder Modelle**), beliebig kombinierbar und verschachtelbar
 - **16 Trainings-Paradigmen** inkl. Reinforcement Learning mit frei kombinierbaren Belohnungen und gradientenfreien
   **Evolution Strategies**
-- **37 Vorlagen** für 12 Anwendungsgebiete – sofort lauffähig ohne Downloads; **33 kommentierte Beispiele**
+- **37 Vorlagen** für 12 Anwendungsgebiete – sofort lauffähig ohne Downloads; **34 kommentierte Beispiele**
 - **Eigene Daten ohne Code**: CSV mit Kategorien, fehlenden Werten und Skalierung (leckfrei nur auf Trainingszeilen
   gelernt), Texte mit Labels (Tokenizer Zeichen/Wort/**BPE**), Bildordner, Segmentierungs-Masken, **Audio (WAV →
   Log-Mel-Spektrogramm)**, Frage-Antwort-Paare fürs **Instruction-Tuning**; Aufteilung zufällig/**stratifiziert**/
@@ -87,7 +87,7 @@ Es gibt keine „verbotenen“ Einstellungen: auch experimentelle, exotische ode
 
 1. [Installation](#installation)
 2. [Schnellstart](#schnellstart) – Python, Kommandozeile, GUI, [Browser-Editor](#ki-editor-im-browser--modern-mit-drag-and-drop)
-   · [Neu in Version 1.8](#neu-in-version-18) · [Neu in Version 1.7](#neu-in-version-17)
+   · [Neu in Version 1.9](#neu-in-version-19) · [Neu in Version 1.8](#neu-in-version-18) · [Neu in Version 1.7](#neu-in-version-17)
 3. [Ziele, Techniken, Schalter – die drei Ebenen](#ziele-techniken-schalter--die-drei-ebenen)
 4. [Perfektions-Check: was braucht meine KI?](#perfektions-check-was-braucht-meine-ki)
 5. [Daten, Metriken & Bewertung](#daten-metriken--bewertung)
@@ -113,6 +113,20 @@ Es gibt keine „verbotenen“ Einstellungen: auch experimentelle, exotische ode
 25. [Ehrliche Grenzen](#ehrliche-grenzen)
 
 Ausführliche Erklärung des inneren Aufbaus und aller Eingriffspunkte: [`docs/ARCHITEKTUR.md`](docs/ARCHITEKTUR.md).
+
+## Neu in Version 1.9
+
+Für Systeme, die **tausende KIs automatisch zusammenstellen** (Vorschläge und Stand:
+[`docs/VERBESSERUNGEN_KI_BAUKASTEN.md`](docs/VERBESSERUNGEN_KI_BAUKASTEN.md)):
+
+| Bereich | Neu |
+|---|---|
+| **Suchraum aus den Einstellungen** | `projekt.search_space(level=…, groups=["struktur", "training"], components=…)` leitet den Raum aus Typ, `min`/`max`, `choices`, Stufe und aktuellem Wert jeder Einstellung ab – statt fest 4 Einstellungen jetzt Dutzende; eigene Hinweise `Param(search=Choice(…)/Range(…)/IntRange(…))`, Wirk-Bedingungen `Param(active_if="…")`; Werte, die schon einzeln eine Unverträglichkeit auslösen, fallen vorab heraus. `tune()` nutzt ihn automatisch (`workflow.search.auto_space`), CLI `suchraum` |
+| **Unverträglichkeiten vorab** | Deklarierte Regeln mit festen Codes (KB-2xx Zusammenstellung, KB-22x Angaben an den Bausteinen wie `arity=2`, `conflicts=[("positional", "alibi")]`, `needs=…`, KB-3xx Techniken); `projekt.check()` / `config.check_compat()` als Trockenlauf ohne Bau, `train()` bricht **vor** dem Bauen mit `IncompatibleSettingsError` ab (Code + Pfade je Befund, eindeutige Korrekturen per `check(apply=True)`); alle Grundprüfungen tragen Codes (KB-001 … KB-010), auch die späte Erstschritt-Diagnose (KB-25x, `CompositionError.code/paths`); CLI `regeln`, `pruefen` |
+| **Strukturiertes Ergebnis** | `train()` liefert ein `TrainResult` (weiterhin die Protokoll-Liste) mit `stopped_by` (max_steps · epochs · time_limit · early_stopping · nan · user), `best`/`best_step`, `steps`, `seconds`, `params`, `macs_per_sample`, `nan_steps_skipped`, `loss_spikes`, Lernkurve (Start, Ende, Minimum, Steigung) und Datenfingerabdruck; auch nach einem Fehler in `projekt.last_result` |
+| **Daten aus dem Speicher** | `Project.from_tensors(x, y)` wählt Vorlage und Größen aus den Formen (Tabelle, Zeitreihe, Bilder, Token; Klassifikation, Regression, Multilabel, Segmentierung, Sprachmodell); `projekt.use_data(…)`; auch `train(train_data=…)` passt `input_dim`/`output_dim`/`vocab_size` jetzt an |
+| **Gewichtsvererbung** | `projekt.morph_from(eltern)` überträgt Gewichte zwischen verschieden großen Modellen (breiter: funktionserhaltend, schmaler, tiefer); die Evolution startet Nachkommen vom trainierten Elternteil (`workflow.search.inherit_weights`) |
+| **Mehr erfinden per Formel** | `"formel"` auch für **Optimierer** (eigene Update-Regel aus `g`, `m`, `v`, `w` … – Adam, Lion, signSGD als Formel), **Attention-Kernel** (Score-Funktion aus `s`, `pos`, `n`, `h` + lernbare Konstanten je Kopf) und **Normalisierung** (`mean`, `var`, `rms` … + lernbar); `per_neuron="auto"`; neue Funktionen `softsign`, `tanhshrink`, `heaviside` (Straight-Through), `sinc`, `gauss`, `square`, `cube`, `pwl` |
 
 ## Neu in Version 1.8
 
@@ -1051,6 +1065,16 @@ p.set("training.metrics", ["accuracy", {"name": "formel", "expression": "1 - mea
 | `scheduler` | `step`, `total`, `progress`, `warmup` |
 | `initializer`, `tensor_function` | `i`, `j`, `n`, `rows`, `cols`, `fan_in`, `fan_out`, `normal`, `uniform` (bzw. `w` = bisherige Werte) |
 | `merge` | `a`, `b`, `c`, `d` (Eingänge eines Knotens im freien Netz) |
+| `optimizer` | Regel `rule` aus `g`, `w`, `m`, `v`, `m_prev`, `v_prev`, `m_hat`, `v_hat`, `step`, `lr`, `beta1`, `beta2`, `eps`; eigene Formeln für `m`/`v` |
+| `attention_kernel` | `s` (Score), `i`, `j`, `pos` (= i − j), `n`, `d`, `h` (+ lernbar, auch je Kopf); Normierung softmax/summe/keine |
+| `normalization` | `x`, `mean`, `var`, `std`, `rms`, `ms`, `absmax`, `n`, `eps`, `g`/`b` (lernbar je Merkmal) |
+
+```python
+p.set("training.optimizer", {"name": "formel", "args": {                     # Lion als Formel
+    "m": "beta2 * m + (1 - beta2) * g", "rule": "-lr * sign(beta1 * m_prev + (1 - beta1) * g)"}})
+p.set("model.block.mixer.kernel", {"name": "formel", "score": "s - a * abs(pos)", "learnable": "a=0.1", "per_head": 4})
+p.set("model.block.norm", {"name": "formel", "expression": "g * tanh(c * x) + b", "learnable": "c=0.5"})   # DyT
+```
 
 ### Bis zum einzelnen Neuron
 
@@ -1118,7 +1142,7 @@ ki_baukasten/
 │                  docs (Referenz + Möglichkeiten-Katalog), serve (HTTP-Dienst), openai_api (OpenAI-kompatibel)
 │   └── editor/    KI-Editor im Browser: service (Dienstschicht), server (Token, Host-/CSRF-Schutz), static/ (UI)
 └── project.py     Project-Fassade
-examples/          33 ausführlich kommentierte Beispiele + Beispiel-Konfigurationsdatei
+examples/          34 ausführlich kommentierte Beispiele + Beispiel-Konfigurationsdatei
 tests/             ~940 Tests (pytest, inkl. Browser-Test mit Chromium), CI per GitHub Actions (Python 3.10 und 3.12)
 docs/              ARCHITEKTUR.md, MOEGLICHKEITEN.md (Katalog), PARAMETER_REFERENZ.md, ANFORDERUNGEN.md
                    (die letzten drei automatisch erzeugt)
@@ -1151,6 +1175,7 @@ docs/              ARCHITEKTUR.md, MOEGLICHKEITEN.md (Katalog), PARAMETER_REFERE
 | `31_daten_fuer_sprachmodelle.py` | Byte-BPE (verlustfrei), Dubletten, Packing mit Dokument-Masken, Token-Budget, NEFTune |
 | `32_editor_per_skript.py` | KI-Editor im Browser starten – oder dieselbe Sitzung per Skript über die HTTP-Schnittstelle (Graph bearbeiten, trainieren, vorhersagen) |
 | `33_neuronen_formeln_erweiterungen.py` | Formel-Aktivierung (je Neuron lernbar), Formel-Verlust/-Zeitplan/-Metrik, Neuronen ausschalten, Lernrate 0 für ein Neuron, Erstschritt-Diagnose, Erweiterungen |
+| `34_automatische_ki_entwicklung.py` | Daten aus Tensoren (`from_tensors`), Suchraum aus den Einstellungs-Beschreibungen, Unverträglichkeit vorab mit Code, `TrainResult`, Gewichtsvererbung (`morph_from`), Formel-Optimierer (Lion) und Formel-Normalisierung |
 
 Konvention: **Code-Bezeichner englisch** (wie in PyTorch und Fachliteratur), **alle Erklärungen,
 Kommentare, Tooltips und Ausgaben deutsch**.
@@ -1161,7 +1186,7 @@ Kommentare, Tooltips und Ausgaben deutsch**.
 
 ```bash
 pip install pytest
-pytest            # ~940 Tests, ca. 6 Minuten auf einer 4-Kern-CPU
+pytest            # ~980 Tests, ca. 6 Minuten auf einer 4-Kern-CPU
 pytest -m "not slow"   # ohne den Browser-Test (der braucht Node + Playwright + Chromium, sonst wird er übersprungen)
 ```
 
@@ -1229,6 +1254,14 @@ trainiert (≈ 6.500 Läufe); die gefundenen Fehler sind behoben bzw. durch klar
 ---
 
 ## Ehrliche Grenzen
+
+- **Automatischer Suchraum**: abgeleitet aus Typ, Bereich und aktuellem Wert – er kennt keine fachlichen Abhängigkeiten,
+  die nirgends beschrieben sind. Werte, die erst *zusammen* scheitern, prüft die Suche erst im Versuch (dann mit Code).
+- **Regelwerk**: deckt die bekannten, sicher erkennbaren Unverträglichkeiten ab; Unbekanntes erklärt weiterhin die
+  Erstschritt-Diagnose (KB-25x).
+- **Gewichtsvererbung**: breiter ist funktionserhaltend (außer Normalisierungen über die gewachsene Achse), neue
+  Schichten werden aus der Nachbarschicht kopiert (keine Identitäts-Initialisierung wie Net2Deeper), schmaler behält
+  die vorderen Neuronen (keine Auswahl nach Wichtigkeit).
 
 - Der **SSM-Scan** ist reines PyTorch: auf der GPU schnell, aber ohne Fusion in einen einzigen Kernel wie beim
   offiziellen `mamba-ssm` (der mit `scan_mode = "mamba_ssm"` genutzt wird, wenn installiert).

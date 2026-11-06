@@ -26,6 +26,18 @@ import torch
 #: Fehlerarten, die beim ersten Schritt fast immer eine unpassende Zusammenstellung bedeuten.
 DIAGNOSE_TYPES = (RuntimeError, TypeError, IndexError, KeyError, AttributeError, ValueError)
 
+#: Fehlerarten der Erstschritt-Diagnose: Code → (Muster in der Fehlermeldung, beteiligte Einstellungen).
+#: Reihenfolge = Reihenfolge der Hinweise unten; ohne Treffer gilt KB-250.
+DIAGNOSIS_CODES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "KB-251": ("Datentypen passen nicht (Token-IDs vs. Kommazahlen)", ("model", "data")),
+    "KB-252": ("Mehr Klassen/Token als Modell-Ausgänge", ("model.output_dim", "data")),
+    "KB-253": ("Formen passen nicht (Ein-/Ausgabegrößen)", ("model.input_dim", "model.output_dim", "data")),
+    "KB-254": ("Paradigma ruft das Modell anders auf", ("training.paradigm", "model")),
+    "KB-255": ("BatchNorm mit einem Beispiel je Batch", ("training.batch_size", "model")),
+    "KB-256": ("Andere Dimensionalität der Daten", ("model", "data")),
+    "KB-250": ("Unbekannte Unverträglichkeit beim ersten Schritt", ("model", "training.paradigm", "data")),
+}
+
 #: (Muster in der Fehlermeldung, Hinweis) – der erste passende Hinweis wird gezeigt, weitere ergänzen.
 _HINTS: list[tuple[str, str]] = [
     (r"must have the same dtype|dtypes match|Long and Float|Float and Long|'indices'.*scalar type|expected scalar type Long",
@@ -80,12 +92,23 @@ def hints_for(message: str) -> list[str]:
     return [hint for pattern, hint in _HINTS if re.search(pattern, message, flags=re.IGNORECASE)]
 
 
+def diagnosis_code(message: str) -> tuple[str, list[str]]:
+    """(Code, beteiligte Einstellungen) zu einer Fehlermeldung – erste passende Fehlerart, sonst KB-250."""
+    codes = [c for c in DIAGNOSIS_CODES if c != "KB-250"]
+    for (pattern, _hint), code in zip(_HINTS, codes):
+        if re.search(pattern, message, flags=re.IGNORECASE):
+            return code, list(DIAGNOSIS_CODES[code][1])
+    return "KB-250", list(DIAGNOSIS_CODES["KB-250"][1])
+
+
 def first_step_diagnosis(trainer: Any, batch: Any, exc: BaseException) -> str:
     """Meldung für einen gescheiterten ersten Trainingsschritt."""
     first_line = (str(exc).strip().splitlines() or [""])[0][:300]
     model = getattr(trainer.model, "_orig_mod", trainer.model)
     paradigm = getattr(getattr(trainer.cfg, "paradigm", None), "name", "?")
-    lines = ["Der erste Trainingsschritt ist gescheitert – Modell, Daten und Paradigma passen so nicht zusammen.",
+    code, paths = diagnosis_code(str(exc))
+    lines = [f"{code} Der erste Trainingsschritt ist gescheitert – Modell, Daten und Paradigma passen so nicht zusammen.",
+             f"  Fehlerart: {DIAGNOSIS_CODES[code][0]} · beteiligt: {', '.join(paths)}",
              f"  Fehler: {type(exc).__name__}: {first_line}",
              f"  Modell: {type(model).__name__} · Paradigma: {paradigm}",
              "  Daten im Batch:"]
@@ -99,4 +122,5 @@ def first_step_diagnosis(trainer: Any, batch: Any, exc: BaseException) -> str:
     return "\n".join(lines)
 
 
-__all__ = ["DIAGNOSE_TYPES", "describe_batch", "first_step_diagnosis", "hints_for"]
+__all__ = ["DIAGNOSE_TYPES", "DIAGNOSIS_CODES", "describe_batch", "diagnosis_code", "first_step_diagnosis",
+           "hints_for"]

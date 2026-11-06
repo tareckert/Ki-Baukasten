@@ -42,6 +42,21 @@ class WorkflowMixin:
                 s.set(key, value)
         return run_search(self, s)
 
+    def search_space(self, level: str = "basic", *, groups: Any = None, include: Any = None, exclude: Any = (),
+                     components: bool = False, max_dims: int | None = None) -> dict[str, Any]:
+        """Suchraum **automatisch aus den Einstellungs-Beschreibungen** (Typ, Bereich, Auswahl, Stufe, Such-Hinweis
+        ``search=``, Wirk-Bedingung ``active_if=``) – siehe ``workflow.space``. Ergebnis wie
+        ``workflow.search.space``: ansehen, anpassen, an ``tune(space=…)`` geben.
+
+        ``level``: basic · advanced · expert · experimental (auch deutsch: „fortgeschritten“ …); ``groups``:
+        ``["struktur", "training"]``; ``include``/``exclude``: Pfad-Präfixe oder Muster (``**.dropout``);
+        ``components=True`` tauscht auch Bausteine (Aktivierung, Normalisierung, Optimierer …)."""
+        from ..workflow.space import DEFAULT_INCLUDE, auto_space, groups_to_include
+
+        chosen = tuple(include) if include else (groups_to_include(groups) if groups else DEFAULT_INCLUDE)
+        return auto_space(self, level=level, include=chosen, exclude=tuple(exclude), components=components,
+                          max_dims=max_dims)
+
     def federated_train(self, **settings: Any) -> list[dict]:
         """Föderiertes Lernen (FedAvg/FedProx) mit simulierten Teilnehmern (``workflow.federated``)."""
         from ..workflow import federated_training
@@ -50,6 +65,23 @@ class WorkflowMixin:
         for key, value in settings.items():
             f.set(key, value)
         return federated_training(self, f)
+
+    def morph_from(self, parent: Any, deeper: str = "copy") -> Any:
+        """**Gewichte vom Eltern-Modell erben** – auch wenn dieses Modell breiter, schmaler oder tiefer ist
+        (Netzwerk-Morphismus, ``tensor.morph``): gleiche Tensoren werden kopiert, breitere Schichten
+        funktionserhaltend erweitert (neue Neuronen mit ausgehenden Gewichten 0), schmalere übernehmen die vorderen
+        Neuronen, neue Schichten die Gewichte der nächstliegenden vorhandenen (``deeper="copy"``) oder frische
+        Startwerte (``"init"``). ``parent``: Projekt, Modell, ``state_dict`` oder gespeichertes Projekt.
+
+        Damit setzen Mutationen in Evolution und Suche beim trainierten Elternteil an, statt von vorn zu lernen.
+        Rückgabe: ``MorphReport`` (was kopiert, angepasst, neu ist)."""
+        from ..tensor.morph import morph_state, state_of
+
+        model = self._ensure_model()
+        report = morph_state(model, state_of(parent), deeper=deeper)
+        self.trainer = None                         # frischer Trainer für die geerbten Gewichte
+        self._note(str(report))
+        return report
 
     def merge_with(self, others: list[Any], method: str = "linear", base: Any = None, **options: Any) -> "Project":
         """Führt die Gewichte weiterer Modelle (Projekte, Ordner, Gewichtsdateien) in **dieses** Modell ein.

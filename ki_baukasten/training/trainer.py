@@ -47,7 +47,7 @@ from ..memory import MemoryConfig, MemoryManager
 from ..memory.execution import batch_len, free_memory, is_oom, split_batch
 from .config import TrainingConfig
 from ..core.runtime import numerics_state, restore_numerics
-from .step_diagnosis import DIAGNOSE_TYPES, first_step_diagnosis
+from .step_diagnosis import DIAGNOSE_TYPES, diagnosis_code, first_step_diagnosis
 from .data_utils import (CurriculumSampler, TokenBudgetBatchSampler, as_dataset, batched_difficulties, class_weight_tensor,
                          collate, find_collate, make_loader, sequence_lengths, split_dataset, to_device)
 from .distributed import DistributedContext
@@ -222,6 +222,8 @@ class Trainer:
         self._difficulty_cache: dict[tuple, list[float]] = {}
         self.history: list[dict[str, Any]] = []
         self.should_stop = False
+        #: Warum das letzte Training endete: max_steps · epochs · time_limit · early_stopping · nan · user · callback
+        self.stop_reason: str | None = None
         self.skipped_steps = 0          # wegen NaN/Inf übersprungene Schritte (für Project.diagnose)
         self.loss_spikes = 0            # erkannte Verlust-Spitzen
         self._micro: dict[str, int] = defaultdict(int)
@@ -634,6 +636,7 @@ class Trainer:
     def _handle_nan(self, key: str, what: str) -> bool:
         policy = self.cfg.nan_policy
         if policy == "raise":
+            self.stop_reason = "nan"
             raise TrainingError(f"{what} ist NaN/Inf (Schritt {self.global_step}). Tipp: Lernrate senken, "
                                 f"Clipping aktivieren, bf16 statt fp16.")
         if policy == "skip":
@@ -989,6 +992,7 @@ class Trainer:
                 steps_per_epoch = min(steps_per_epoch, c.steps_per_epoch)
         epoch_cap = c.steps_per_epoch if (c.steps_per_epoch or n_batches is None) else None
         stream = n_batches is None
+        self.stop_reason = None
         if extend:
             self.should_stop = False
             self.total_steps = self.global_step + (c.max_steps or c.epochs * steps_per_epoch)
@@ -1089,6 +1093,11 @@ class Trainer:
                 cb.on_epoch_end(self, epoch - 1, epoch_metrics)
             if c.max_steps is None and epoch >= epoch_limit:
                 break
+        if self.stop_reason is None:
+            if self.should_stop:
+                self.stop_reason = "callback"          # ein Callback (oder Code) hat ohne Grund gestoppt
+            else:
+                self.stop_reason = "max_steps" if c.max_steps is not None else "epochs"
         self._opt_eval()                           # Schedule-Free: die Endgewichte sind der Mittelwert x
         self.final_weights = self._resolve_final_weights()
         if self.final_weights == "ema":
@@ -1126,7 +1135,8 @@ class Trainer:
                 if mc.oom_strategy != "batch_teilen" or not is_oom(exc) or self._split >= min(mc.oom_max_splits, n):
                     if (not self._first_step_done and isinstance(exc, DIAGNOSE_TYPES) and not is_oom(exc)
                             and not isinstance(exc, KIBaukastenError)):
-                        raise CompositionError(first_step_diagnosis(self, batch, exc)) from exc
+                        code, paths = diagnosis_code(str(exc))
+                        raise CompositionError(first_step_diagnosis(self, batch, exc), code, paths) from exc
                     raise
                 self.zero_grad()
                 self._micro.clear()
@@ -1259,8 +1269,9 @@ class Trainer:
                     # Zusammenstellung (z. B. andere Form der Validierungsdaten) → verständliche Meldung.
                     if self._first_eval_done or isinstance(exc, KIBaukastenError) or is_oom(exc):
                         raise
+                    code, paths = diagnosis_code(str(exc))
                     raise CompositionError(first_step_diagnosis(self, batch, exc).replace(
-                        "Der erste Trainingsschritt", "Die erste Auswertung")) from exc
+                        "Der erste Trainingsschritt", "Die erste Auswertung"), code, paths) from exc
                 self._first_eval_done = True
                 tokens = m.pop("_weight", None) if isinstance(m, dict) else None
                 if tokens is not None:                # tokengewichtet: lange Beispiele zählen so viel wie ihre Tokens
@@ -1302,6 +1313,7 @@ class Trainer:
         if limit is None or stalled < limit * self.accumulation:
             return
         nan0, spikes0 = self._progress_mark
+        self.stop_reason = "nan"
         raise TrainingError(
             f"Training hängt: {stalled} Batches ohne erfolgreichen Schritt (seit Schritt {self.global_step}; "
             f"wegen NaN/Inf übersprungen: {self.skipped_steps - nan0}, Verlust-Spitzen: {self.loss_spikes - spikes0}). "
@@ -1313,6 +1325,7 @@ class Trainer:
         if limit is not None and not self.should_stop and (time.time() - start) / 60 > limit:
             self.log(f"Zeitlimit von {limit:g} Minuten erreicht – Training wird beendet (training.max_minutes).")
             self.should_stop = True
+            self.stop_reason = "time_limit"
 
     # ---- Optimierer mit Mittelung (Schedule-Free): Training läuft auf y, Auswertung/Export auf dem Mittelwert x
     def _averaging_optimizers(self) -> list[Any]:

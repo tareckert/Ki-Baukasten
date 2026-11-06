@@ -98,6 +98,8 @@ RULES: list[Rule] = [
      "nur für Bilder/Spektrogramme", "Bild-Augmentierung bei anderen Daten weglassen"),
     (("training.augmentation.token_noise",), (), _tokens,
      "nur für Token-Daten", "bei anderen Daten weglassen"),
+    (("training.augmentation.spec_*",), (), lambda c: _get(c, "data.name") == "audio",
+     "nur für Audio-Spektrogramme", "SpecAugment bei anderen Daten weglassen"),
     (("training.distributed.*",), ("training.distributed.strategy",),
      lambda c: c.training.distributed.strategy != "none",
      "verteiltes Training ist aus", "training.distributed.strategy = 'ddp' (Start mit torchrun)"),
@@ -157,4 +159,17 @@ def inactive_settings(cfg: BaseConfig, reference: BaseConfig | None = None) -> l
         for path in hits:
             seen.add(path)
             out.append(InactiveSetting(path, _get(cfg, path, changed[path]), reason, fix))
+    from ..core.config import condition_holds
+
+    for path in changed:                          # Wirk-Bedingungen der Einstellungen selbst (Param(active_if=…))
+        if path in seen:
+            continue
+        try:
+            cond = getattr(cfg.param_at(path).param, "active_if", None)
+        except Exception:  # noqa: BLE001 - Pfad ohne eigene Einstellung (z. B. Listenelement)
+            continue
+        if cond is not None and not condition_holds(cond, cfg, path.rpartition(".")[0]):
+            shown = cond if isinstance(cond, str) else getattr(cond, "__name__", "Bedingung")
+            out.append(InactiveSetting(path, _get(cfg, path, changed[path]), f"Bedingung nicht erfüllt: {shown}",
+                                       "die Bedingung erfüllen oder die Änderung zurücknehmen"))
     return out

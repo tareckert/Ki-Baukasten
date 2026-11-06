@@ -90,6 +90,7 @@ class Project(SettingsMixin, DataMixin, BuildMixin, TrainingMixin, TargetsMixin,
         self.trainer: Trainer | None = None
         self._bundle: Any = None
         self.history: list[dict] = []
+        self.last_result: Any = None              # TrainResult des letzten train() (auch nach einem Fehler)
         self.notes: list[str] = []
         self._undo: list[dict] = []
         self._redo: list[dict] = []
@@ -126,6 +127,23 @@ class Project(SettingsMixin, DataMixin, BuildMixin, TrainingMixin, TargetsMixin,
         p._reference = p.config.to_dict()
         if overrides:
             p.config.update(overrides)
+        return p
+
+    @classmethod
+    def from_tensors(cls, inputs: Any, targets: Any = None, *, task: str = "auto", preset: str | None = None,
+                     val: Any = None, test: Any = None, val_split: float = 0.2, seed: int = 0,
+                     **overrides: Any) -> "Project":
+        """**Projekt aus Daten im Speicher** (Tensoren, NumPy-Arrays, Listen): Datenart und Aufgabe aus den Formen,
+        passende Vorlage (oder ``preset``), Modellgrößen (``input_dim``, ``output_dim``, ``vocab_size`` …) aus den
+        Daten – ohne eigenen Datensatz und ohne Dateien. Siehe ``data.tensors`` und ``projekt.use_data``.
+
+        Beispiel: ``Project.from_tensors(x, y)`` (x: ``[N, F]`` Kommazahlen, y: ``[N]`` Klassen) → MLP-Klassifikator."""
+        from .data.tensors import infer_info, preset_for
+
+        if preset is None:
+            preset = preset_for(infer_info(inputs, targets, task))
+        p = cls.from_preset(preset, **overrides)
+        p.use_data(inputs, targets, val=val, test=test, task=task, val_split=val_split, seed=seed)
         return p
 
     @classmethod

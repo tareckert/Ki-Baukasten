@@ -320,6 +320,41 @@ Fachbereich in `project_parts/` (Einstellungen, Daten, Bauen, Training, Zielsyst
 Analyse, Speichern) und werden als Mixins eingemischt. Ein Test stellt sicher, dass keine Methode doppelt
 vorkommt und die Teile `Project` nie direkt beim Namen nennen (`type(self)`).
 
+## 5k. Automatische KI-Entwicklung: Suchraum, Regeln, Ergebnis, Vererbung
+
+Für Systeme, die viele KIs selbst zusammenstellen (Vorschläge: `docs/VERBESSERUNGEN_KI_BAUKASTEN.md`):
+
+* **Suchraum** (`workflow/space.py`): `auto_space()` läuft mit `config.walk()` über alle Einstellungen und leitet je
+  `Param` eine Dimension ab – aus `search=` (Such-Hinweis `Choice`/`Range`/`IntRange`, `core/config.py`), sonst aus
+  Typ, `min`/`max`, `choices` und dem aktuellen Wert. Ausgelassen werden Ablauf/Infrastruktur (`SKIP_NAMES`),
+  Datengrößen, Einstellungen mit unerfüllter Wirk-Bedingung (`Param(active_if=…)`, `condition_holds`) und solche,
+  die laut `analysis/effects.RULES` gerade nichts bewirken. Jeder Wert wird auf einer Kopie gesetzt und gegen
+  `problems()` + `core/rules` geprüft; was schon allein scheitert, fällt heraus. `run_search` nutzt den Raum, wenn
+  `workflow.search.space` leer ist (`auto_space` = basis · standard · erweitert · experte · komponenten).
+* **Regelwerk** (`core/rules.py`): `@rule(code, titel, paths=…, why=…, fix=…)` registriert eine Prüfung, die nur die
+  Konfiguration liest (`_Ctx`: Modell, Paradigma, Datenart laut `DATA_KINDS`/`data.kind`). Generische Regeln
+  werten Angaben an den Registry-Einträgen aus (`register(..., arity=…, conflicts=[(registry, name)], needs=…)`,
+  landen in `Component.extra`). `Project.train()` ruft `_preflight()` **vor** `build()` →
+  `IncompatibleSettingsError` (erbt von `ConfigError` und `CompositionError`) mit `issues`, `code`, `paths`.
+  Fehlercodes der Grundprüfungen stehen in `core/errors.ERROR_CODES`, die der Erstschritt-Diagnose in
+  `training/step_diagnosis.DIAGNOSIS_CODES`.
+* **Ergebnis** (`training/result.py`): der Trainer hält `stop_reason` fest (gesetzt an den Stopp-Stellen: Zeitlimit,
+  Early Stopping, NaN, Editor-Stopp, natürliches Ende); `build_result()` baut daraus `TrainResult` (eine Liste mit
+  Feldern) – `Project.train()` gibt es zurück und legt es in `last_result` ab, bei einem Fehler zusätzlich an die
+  Ausnahme (`exc.result`). `count_macs` liefert den Rechenaufwand je Beispiel.
+* **Daten aus dem Speicher** (`data/tensors.py`): `infer_info()` leitet Datenart, Aufgabe und Größen aus den Formen ab,
+  `make_bundle()` trennt Validierung ab; die Tensoren liegen schwach referenziert in `_STORE` (Schlüssel in
+  `data.key`), die Konfiguration merkt sich nur Art, Aufgabe und Formen. `build(data_info=…)` passt Größen auch für
+  `train(train_data=…)` an.
+* **Gewichtsvererbung** (`tensor/morph.py`): `morph_state()` kopiert gleiche Tensoren, passt verschieden große
+  blockweise an (neue Eingangsspalten von Linear/Conv = 0 → funktionserhaltend) und füllt neue Schichten aus der
+  nächstliegenden gleichen Schicht. `evaluate_params(parent_state=…)` erbt vor dem Training; `_evolution` reicht den
+  besseren Elternteil weiter und gibt Zustände nicht mehr lebender Individuen frei.
+* **Formel-Bausteine** (`components/formulas.py`, `training/formulas.py`): Kernel `formel` (Score aus `s`, `pos` …),
+  Normalisierung `formel` (Statistiken der letzten Achse), Optimierer `formel` (Regel aus `g`, `m`, `v` …, Momente nur,
+  wenn die Regel sie nutzt). `per_neuron="auto"` nutzt `UninitializedParameter`; `BuildMixin._materialize_lazy`
+  macht vor Optimierer und Chirurgie einen Probelauf mit zwei Beispielen.
+
 ## 6. Eigene Bausteine integrieren
 
 1. **Komponente registrieren** (Aktivierung, Mixer, FFN, Verlust, Metrik, Belohnung, Modul-Operation …):

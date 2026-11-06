@@ -42,7 +42,7 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
-from ..core import ConfigError, BaseConfig, ComponentParam, Level, Param, T, create_registry
+from ..core import Choice, ConfigError, BaseConfig, ComponentParam, Level, Param, T, create_registry
 from ..core.runtime import export_marked
 from .normalization import build_norm
 
@@ -439,7 +439,8 @@ R("cosine", lambda a: CosineKernel(a), config=CosineKernelConfig, level=Level.AD
     "Begrenzte Logits → stabil auch in sehr großen Modellen.",
     "Vision-Transformer (Swin V2), instabile Trainings.",
 ))
-R("linear", lambda a: LinearKernel(a), config=LinearKernelConfig, level=Level.ADVANCED, tooltip=T(
+R("linear", lambda a: LinearKernel(a), config=LinearKernelConfig, level=Level.ADVANCED,
+  conflicts=[("positional", "alibi")], tooltip=T(
     "Lineare Attention (Kernel-Näherung).",
     "Kosten wachsen nur linear mit der Sequenzlänge.",
     "Sehr lange Sequenzen, Streaming.",
@@ -459,7 +460,7 @@ class AttentionConfig(BaseConfig):
         "Transformer-Blöcke (Self- und Cross-Attention).",
     )
 
-    num_heads = Param(8, min=1, tooltip=T(
+    num_heads = Param(8, min=1, search=Choice(1, 2, 4, 8, 16), tooltip=T(
         "Anzahl paralleler Attention-Köpfe.",
         "Jeder Kopf kann andere Beziehungen lernen (Syntax, Nähe, Bezüge ...).",
         "Alle Attention-Modelle.",

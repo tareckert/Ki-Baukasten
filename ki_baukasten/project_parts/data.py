@@ -29,6 +29,32 @@ class DataMixin:
             self._bundle = self.config.data.build()
         return self._bundle
 
+    def use_data(self, inputs: Any, targets: Any = None, *, val: Any = None, test: Any = None, task: str = "auto",
+                 val_split: float = 0.2, seed: int = 0) -> "Project":
+        """**Daten direkt aus dem Speicher** übernehmen: Tensoren, NumPy-Arrays, Listen (oder ein Wörterbuch mehrerer
+        Eingaben). Datenart, Aufgabe und Modellgrößen werden aus den Formen abgeleitet (``data.tensors``); ohne ``val``
+        wird ``val_split`` als Validierung abgetrennt. ``data`` wird zu ``{'name': 'tensors', …}`` – die Tensoren selbst
+        landen nicht in der Konfiguration (nach ``load`` erneut übergeben).
+
+        ``val``/``test``: ``(eingaben, ziele)`` oder ``{"inputs": …, "targets": …}``. ``task``: auto · classification ·
+        regression · multilabel · segmentation · language_model · custom."""
+        from ..data.tensors import make_bundle, remember
+
+        bundle = make_bundle(inputs, targets, val=val, test=test, task=task, val_split=val_split, seed=seed)
+        key = remember(bundle)
+        info = bundle.info
+        self._snapshot()
+        self.config.set("data", {"name": "tensors", "args": {
+            "kind": info.get("kind", "custom") if info.get("kind") in ("tabelle", "zeitreihe", "bilder", "tokens")
+            else "custom", "task": info.get("task", "custom"), "shapes": info.get("shapes", {}), "key": key}})
+        self._invalidate(["data"])
+        self._bundle = bundle                       # nach _invalidate: die übergebenen Daten bleiben
+        if self.config.auto_fit_dims:               # Größen sofort sichtbar (nicht erst beim Bauen)
+            self._fit_dims(info)
+        if bundle.test is not None:
+            self.test_data = bundle.test
+        return self
+
     def _info(self) -> dict[str, Any]:
         """Zusatzinfos der Daten (Tokenizer, Klassen, Vorverarbeitung …) – nach ``load`` auch ohne die Daten."""
         if self._bundle is not None:

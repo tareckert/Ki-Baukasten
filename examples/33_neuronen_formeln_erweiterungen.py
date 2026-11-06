@@ -5,7 +5,8 @@ Beispiel 33 – Bis zum einzelnen Neuron, Neues per Formel, verständliche Fehle
 * Formel-Bausteine: eigene Aktivierung (mit lernbarer Konstante je Neuron), eigener Verlust, eigener Lernraten-
   Verlauf und eine eigene Kennzahl – ohne eine Zeile Python-Code, sicher ausgewertet (kein eval)
 * Eingriffe je Neuron: einzelne Neuronen ausschalten, ein Neuron des Kopfes festhalten (Lernrate 0 nur für diese Zeile)
-* Erstschritt-Diagnose: eine unpassende Zusammenstellung wird erklärt statt mit einer kryptischen torch-Meldung
+* Verständliche Fehler: eine unpassende Zusammenstellung wird vorab mit Code und Einstellung erklärt
+  (Unbekanntes erklärt die Erstschritt-Diagnose) statt mit einer kryptischen torch-Meldung
 * Erweiterungen: welche Erweiterungspakete installiert/geladen sind
 
 Ausführen:  python examples/33_neuronen_formeln_erweiterungen.py
@@ -56,8 +57,8 @@ print("Ausgeschaltete Neuronen 0–7 liefern 0:", bool((first(x)[:, :8] == 0).al
 falsch = Project.from_preset("tabellen_klassifikation", **LEISE, **{"training.paradigm": "masked_lm"})
 try:
     falsch.train()
-except CompositionError as exc:
-    print("\nErstschritt-Diagnose:\n" + str(exc))
+except CompositionError as exc:          # seit 1.9 schon vor dem Bauen erkannt (IncompatibleSettingsError, Code KB-201)
+    print(f"\nVerständlicher Fehler ({exc.code}, betrifft {exc.paths}):\n" + str(exc))
 
 # --- 4. Erweiterungen -----------------------------------------------------------------------------------
 print("\n" + plugin_report())

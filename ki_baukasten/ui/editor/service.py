@@ -773,6 +773,7 @@ class EditorService:
         trainer = getattr(self.project, "trainer", None)
         if trainer is not None:
             trainer.should_stop = True
+            trainer.stop_reason = "user"
         return {"auftrag": job_id, "stoppt": True}
 
     def job(self, job_id: str, since: int = 0, wait: float = 0.0) -> dict[str, Any]:
