@@ -1,6 +1,6 @@
 # KI-Baukasten – alle Möglichkeiten
 
-Automatisch erzeugt (`python -m ki_baukasten moeglichkeiten -o docs/MOEGLICHKEITEN.md`). 459 Komponenten in 27 Registries – jede überall per Name einsetzbar. Einzelheiten zu jeder Einstellung: [PARAMETER_REFERENZ.md](PARAMETER_REFERENZ.md), innerer Aufbau: [ARCHITEKTUR.md](ARCHITEKTUR.md).
+Automatisch erzeugt (`python -m ki_baukasten moeglichkeiten -o docs/MOEGLICHKEITEN.md`). 475 Komponenten in 29 Registries – jede überall per Name einsetzbar. Einzelheiten zu jeder Einstellung: [PARAMETER_REFERENZ.md](PARAMETER_REFERENZ.md), innerer Aufbau: [ARCHITEKTUR.md](ARCHITEKTUR.md).
 
 ## Bedienung in drei Ebenen
 
@@ -43,7 +43,7 @@ Prioritäten: `genauigkeit` (möglichst gute Ergebnisse), `geschwindigkeit` (sch
 
 ## Techniken-Katalog
 
-134 Techniken, die Communitys, Forschung und Firmen nutzen – jede an/abwählbar (`p.enable('qlora')`, `p.disable('qlora')` stellt den vorherigen Zustand exakt wieder her).
+143 Techniken, die Communitys, Forschung und Firmen nutzen – jede an/abwählbar (`p.enable('qlora')`, `p.disable('qlora')` stellt den vorherigen Zustand exakt wieder her).
 
 ### Stabilität
 
@@ -277,6 +277,22 @@ Neue Verfahren aus der Forschung – Nutzen nicht immer gesichert.
 | `schichtweise_lr` | Schichtweise Lernraten (LLRD) | BEiT, ELECTRA |  |
 | `wsd` | Warmup-Stable-Decay-Zeitplan | MiniCPM, DeepSeek |  |
 
+### Selbstoptimierung
+
+Regler passen Lernrate, Clipping, Regularisierung, Batchgröße und Verlust-Gewichte während des Trainings selbst an.
+
+| Kennung | Technik | Wer nutzt es | Hinweis |
+|---|---|---|---|
+| `autopilot` | Autopilot (empfohlene Regler) | AutoClip, ReduceLROnPlateau, Keras-Callbacks |  |
+| `regler_lernrate_plateau` | Regler: Lernrate bei Stillstand | ReduceLROnPlateau (PyTorch, Keras) |  |
+| `regler_hypergradient` | Regler: Hypergradient-Lernrate | Baydin et al. (2018) |  |
+| `regler_auto_clip` | Regler: AutoClip | Seetharaman et al. (2020) |  |
+| `regler_regularisierung` | Regler: Regularisierung nach Lücke |  |  |
+| `regler_batch_wachstum` | Regler: Batch wachsen lassen | Smith et al. (2017) |  |
+| `regler_verlust_ausgleich` | Regler: Verlust-Gewichte ausgleichen | Dynamic Weight Average (Liu et al. 2019) |  |
+| `regler_nan_rueckzug` | Regler: Rückzug nach NaN/Spitzen |  |  |
+| `regler_frueh_stoppen` | Regler: aussichtslose Läufe beenden |  |  |
+
 ## Notfall-Ausführung (wenn es trotz Verkleinern nicht passt)
 
 `Project.fallback_options(ziel | budget_mb, training)`, `apply_fallback('auto' | kennung)`, `reduce_for(ziel, fallback='auto')`, CLI `notfall`, GUI „Reduzieren / Export → Notfall-Ausführung“.
@@ -484,6 +500,8 @@ Verstehen, was die KI tut.
 - **Optimierer** (`optimizer`, 23): `sgd`, `adam`, `adamw`, `nadam`, `radam`, `adamax`, `adagrad`, `adadelta`, `rmsprop`, `adafactor`, `lion`, `adamw8bit`, `muon`, `prodigy`, `schedulefree`, `lamb`, `lars`, `adan`, `adabelief`, `ademamix`, `signum`, `galore`, `formel`
 - **Trainings-Paradigmen** (`paradigm`, 16): `supervised`, `causal_lm`, `masked_lm`, `seq2seq`, `autoencoder`, `contrastive`, `distillation`, `gan`, `diffusion`, `preference`, `dpo`, `evolution_strategies`, `orpo`, `simpo`, `kto`, `reinforcement`
 - **Lernraten-Zeitpläne** (`scheduler`, 13): `constant`, `linear`, `warmup_cosine`, `cosine_restarts`, `polynomial`, `exponential`, `step`, `inverse_sqrt`, `one_cycle`, `wsd`, `cyclic`, `plateau`, `formel`
+- **Regler (Selbstoptimierung)** (`controller`, 8): `lr_plateau`, `lr_hypergradient`, `auto_clip`, `regularization_adapt`, `batch_growth`, `loss_balance`, `nan_backoff`, `stop_hopeless`
+- **Trainingsarten** (`procedure`, 8): `standard`, `selbstoptimierend`, `mehrfach`, `fortschreitend`, `feinabstimmung`, `halbueberwacht`, `foederiert`, `destillation`
 - **Logger-Ziele** (`log_backend`, 10): `console`, `datei`, `jsonl`, `csv`, `python`, `tensorboard`, `wandb`, `sqlite`, `events`, `mlflow`
 - **RL-Umgebungen** (`environment`, 5): `gridworld`, `cartpole`, `pendulum`, `bandit`, `gymnasium`
 - **Belohnungsterme** (`reward`, 10): `env`, `constant`, `action_penalty`, `action_change`, `info`, `potential`, `event`, `terminal`, `rnd`, `count`

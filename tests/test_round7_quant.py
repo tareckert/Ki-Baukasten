@@ -139,6 +139,7 @@ def lm():
     return _trained_lm()
 
 
+@pytest.mark.slow
 def test_calibrated_methods_keep_the_model_usable(lm):
     p, cal = lm
     base = _loss(p.model, p)
@@ -203,6 +204,7 @@ def test_requirements_and_errors(lm):
         gptq_quantize(torch.randn(4, 8), torch.eye(8), "nf4")
 
 
+@pytest.mark.slow
 def test_sensitivity_allocation_and_mixed_quantization(lm):
     p, cal = lm
     sens = layer_sensitivity(p.model, cal, "int4", 32)
@@ -223,6 +225,7 @@ def test_sensitivity_allocation_and_mixed_quantization(lm):
     assert weights_bytes(m) < weights_bytes(p.model) / 3
 
 
+@pytest.mark.slow
 def test_compression_steps_save_and_load(lm, tmp_path):
     p, _ = lm
     q = kb.Project.load(_save(p, tmp_path / "orig"))
@@ -254,6 +257,7 @@ def _save(project, path):
     return project.save(path)
 
 
+@pytest.mark.slow
 def test_cli_quantize(tmp_path, capsys):
     base = kb.Project.from_preset("sprachmodell_mini")
     base.update({"training.epochs": 1, "training.verbose": False})

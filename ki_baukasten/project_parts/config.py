@@ -10,12 +10,14 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..analysis.assess import EvaluationConfig
 from ..analysis.goals import GoalsConfig
 from ..analysis.inference import InferenceConfig
 from ..analysis.targets import DeploymentConfig
 from ..compress import CompressionConfig
 from ..core import BaseConfig, ComponentParam, ConfigListParam, Level, NestedParam, Param, T
 from ..core.offline import RuntimeConfig
+from ..inference.runtime import ExecutionConfig
 from ..memory import MemoryConfig
 from ..models.transformer import GenerationConfig
 from ..tensor import ModuleRuleConfig, TensorRuleConfig
@@ -53,7 +55,9 @@ class ProjectConfig(BaseConfig):
         "Transfer-Learning, Kompression, Experimente."))
     compression = NestedParam(CompressionConfig, group="Kompression", level=Level.ADVANCED)
     deployment = NestedParam(DeploymentConfig, group="Kompression")
+    evaluation = NestedParam(EvaluationConfig, group="Bewertung")
     inference = NestedParam(InferenceConfig, group="Einsatz")
+    execution = NestedParam(ExecutionConfig, group="Einsatz")
     generation = NestedParam(GenerationConfig, group="Einsatz", tooltip=T(
         "Standard-Einstellungen für generate()/ask() (Temperatur, top_p, Beam Search, Wiederholungssperre …).",
         "Einmal einstellen, überall gleich – auch im HTTP-Server.", "Sprachmodelle."))

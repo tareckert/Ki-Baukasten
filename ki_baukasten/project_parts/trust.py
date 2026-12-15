@@ -127,23 +127,51 @@ class TrustMixin:
         self.last_calibration = dict(result)
         return result
 
-    def _forward_fn(self) -> Any:
+    def _forward_fn(self, execution: bool = False) -> Any:
+        """Vorwärtsfunktion für Vorhersagen. ``execution=True``: mit der Umsetzung (``execution.*``) – für reine
+        Vorhersagen; Analysen (Erklärungen, Robustheit, Wichtigkeit) und MC-Dropout rechnen direkt am Modell."""
         from ..training.paradigms import main_output
 
         model = self._ensure_model()
-        device = self._device()
-        def forward(x: Any) -> torch.Tensor:
-            if isinstance(x, dict):                     # z. B. Texte: {"inputs", "attention_mask"}
-                x = to_device(x, device)
-                return main_output(call_model(model, x["inputs"], attention_mask=x.get("attention_mask"))).float()
-            return main_output(call_model(model, x.to(device) if isinstance(x, torch.Tensor) else x)).float()
+        e = self.config.execution
+        if not execution or (e.backend == "eager" and e.device == "auto" and e.precision == "wie_einstellung"):
+            device = self._device()
 
-        return forward
+            def forward(x: Any) -> torch.Tensor:
+                if isinstance(x, dict):                     # z. B. Texte: {"inputs", "attention_mask"}
+                    x = to_device(x, device)
+                    return main_output(call_model(model, x["inputs"], attention_mask=x.get("attention_mask"))).float()
+                return main_output(call_model(model, x.to(device) if isinstance(x, torch.Tensor) else x)).float()
+
+            return forward
+        from ..inference.runtime import execution_precision
+        from .usage import _param_device
+
+        runtime = self._runtime()
+        exec_model = runtime.base_model(self, model)          # Aufrufer schalten den Eval-Modus
+        exec_model.eval()
+        device = _param_device(exec_model)
+
+        def run(m: Any) -> Any:
+            def inner(x: Any) -> torch.Tensor:
+                if isinstance(x, dict):
+                    return main_output(call_model(m, x["inputs"], attention_mask=x.get("attention_mask"))).float()
+                return main_output(call_model(m, x)).float()
+            return inner
+
+        def forward_exec(x: Any) -> torch.Tensor:
+            x = to_device(x, device) if isinstance(x, dict) else (x.to(device) if isinstance(x, torch.Tensor) else x)
+            with execution_precision(self, device):
+                return runtime.call(self, exec_model, run, x).float()
+
+        return forward_exec
 
     @torch.no_grad()
     def _samples(self, inputs: torch.Tensor) -> torch.Tensor:
         """Ausgaben ``[S, N, …]`` (S = 1 ohne Unsicherheitsschätzung)."""
         from ..analysis.inference import sample_outputs
+
+        from ..inference.runtime import execution_threads
 
         ic = self.config.inference
         model = self._ensure_model()
@@ -151,8 +179,11 @@ class TrustMixin:
         model.eval()
         try:
             if ic.uncertainty == "keine":
-                return self._forward_fn()(inputs).unsqueeze(0).cpu()
-            return sample_outputs(model, self._forward_fn(), inputs, ic.uncertainty, ic.samples, ic.tta_transforms,
+                with execution_threads(self):
+                    return self._forward_fn(execution=True)(inputs).unsqueeze(0).cpu()
+            mc = ic.uncertainty in ("mc_dropout", "beides")          # braucht das Modell selbst (Dropout an)
+            return sample_outputs(model, self._forward_fn(execution=not mc), inputs, ic.uncertainty, ic.samples,
+                                  ic.tta_transforms,
                                   ic.tta_noise).cpu()
         finally:
             model.train(was)
@@ -456,7 +487,7 @@ class TrustMixin:
                 self._note(f"Pseudo-Labeling Runde {r + 1}: keine Vorhersage über der Schwelle {threshold}.")
                 break
             extra = DictDataset({"inputs": x[mask].cpu(), "targets": labels[mask].cpu()})
-            self.train(ConcatDataset([as_dataset(labeled), extra]), val, hold_out_test=False)
+            self._train_once(ConcatDataset([as_dataset(labeled), extra]), val, hold_out_test=False)
             metrics = self.trainer.evaluate(val) if val is not None else {}
             report["runden"].append({"runde": r + 1, "uebernommen": n, "anteil": n / len(x), **metrics})
             self._note(f"Pseudo-Labeling Runde {r + 1}: {n} von {len(x)} Beispielen übernommen.")

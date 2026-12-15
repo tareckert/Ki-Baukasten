@@ -88,11 +88,17 @@ class TrainingMixin:
 
         for item in raise_for_rules(self.config, has_data=data_given or self._bundle is not None,
                                     data_known=not data_given):
-            self._note(f"⚠ {item}")
+            if f"⚠ {item}" not in self.notes:          # Trainingsarten prüfen je Teillauf – jeden Hinweis nur einmal
+                self._note(f"⚠ {item}")
 
     def train(self, train_data: Any = None, val_data: Any = None, hold_out_test: bool = True,
-              keep_trainer: bool = False) -> Any:
+              keep_trainer: bool = False, unlabeled_data: Any = None) -> Any:
         """Trainiert (baut vorher, falls nötig). Ohne Daten wird der konfigurierte Datensatz genutzt.
+
+        Der Ablauf folgt der **Trainingsart** ``training.procedure`` (``standard`` · ``selbstoptimierend`` ·
+        ``mehrfach`` · ``fortschreitend`` · ``feinabstimmung`` · ``halbueberwacht`` · ``foederiert`` ·
+        ``destillation``, siehe ``training.procedures``); was sie getan hat, steht in ``ergebnis.procedure``.
+        ``unlabeled_data``: unbeschriftete Eingaben für ``halbueberwacht``.
 
         Rückgabe: ``TrainResult`` – die Liste der Protokollzeilen wie bisher, dazu ``stopped_by`` (Abbruchgrund),
         ``best``/``best_step``, ``steps``, ``seconds``, ``params``, ``macs_per_sample``, ``curve`` … (siehe
@@ -102,8 +108,30 @@ class TrainingMixin:
 
         ``keep_trainer=True``: den **vorhandenen Trainer weiterverwenden** (Optimierer-Zustände, EMA, Schrittzähler,
         Callbacks bleiben) und weitere ``training.epochs`` Epochen mit neuem Zeitplan trainieren – ideal in Notebooks
-        und Suchen. Standard ist ein frischer Trainer je Aufruf (reproduzierbar, ohne versteckten Zustand).
+        und Suchen. Standard ist ein frischer Trainer je Aufruf (reproduzierbar, ohne versteckten Zustand). Ein
+        fortgesetzter Trainer läuft immer als einzelner Lauf weiter (die Trainingsart gilt für frische Läufe).
         """
+        if keep_trainer and self.trainer is not None and self.model is not None:
+            return self._train_once(train_data, val_data, hold_out_test, keep_trainer=True)
+        name = self.config.training.procedure.name
+        if name == "standard":
+            if unlabeled_data is not None:
+                self._note("unlabeled_data wird nur von der Trainingsart 'halbueberwacht' genutzt – hier ignoriert.")
+            return self._train_once(train_data, val_data, hold_out_test)
+        from ..training.procedures import build_procedure
+
+        self._preflight(data_given=train_data is not None)   # z. B. KB-310 Feinabstimmung ohne Quelle – vor allem anderen
+        if self._verbose():
+            print(f"▶ Trainingsart '{name}'")
+        result = build_procedure(self.config.training).run(self, train_data, val_data, hold_out_test,
+                                                           unlabeled_data=unlabeled_data)
+        if result is not None:
+            self.last_result = result
+        return result
+
+    def _train_once(self, train_data: Any = None, val_data: Any = None, hold_out_test: bool = True,
+                    keep_trainer: bool = False) -> Any:
+        """Ein einzelner Trainingslauf (Baustein der Trainingsarten, siehe ``train``)."""
         import time
 
         started = time.time()

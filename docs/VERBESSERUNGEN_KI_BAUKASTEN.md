@@ -7,7 +7,7 @@ Vorschlag im Baukasten umgesetzt, kann diese Notlösung wegfallen.
 
 Legende: 🔴 großer Hebel · 🟠 deutlicher Gewinn · 🟢 klein, aber nützlich
 
-## Umsetzungsstand (Version 1.9)
+## Umsetzungsstand (Version 1.10)
 
 | Vorschlag | Stand | Wo / wie |
 |---|---|---|
@@ -17,9 +17,9 @@ Legende: 🔴 großer Hebel · 🟠 deutlicher Gewinn · 🟢 klein, aber nützl
 | 🟠 A4 Isolierte Ausführung mit hartem Limit | ⏳ offen | – |
 | 🟠 **A5** Daten aus Tensoren im Speicher | ✅ umgesetzt | `Project.from_tensors(x, y, task=…, preset=…)`, `projekt.use_data(…)`, Datensatz `tensors` (nicht serialisiert, Formen werden gemerkt); `train(train_data=…)` passt die Größen jetzt ebenfalls an |
 | 🟠 A6 Numerisches Datenprofil | ⏳ offen | – |
-| 🟢 A7 Experiment-Datenbank für Meta-Lernen | ⏳ offen | Bausteine dafür da: `TrainResult.as_dict()`, Fehlercodes mit Pfaden |
+| 🟢 A7 Experiment-Datenbank für Meta-Lernen | ⏳ offen | Bausteine dafür da: `TrainResult.as_dict()` (seit 1.10 mit Anpassungsprotokoll der Regler und Trainingsart), Fehlercodes mit Pfaden |
 | 🔴 **B1** Gewichtsvererbung bei Mutationen | ✅ umgesetzt | `projekt.morph_from(eltern)` (`tensor/morph.py`): gleiche Tensoren kopiert, breiter funktionserhaltend (neue Neuronen mit ausgehenden Gewichten 0), schmaler übernimmt die vorderen Neuronen, neue Schichten aus der nächstliegenden Schicht; Evolution erbt automatisch (`workflow.search.inherit_weights`). Noch nicht: Identitäts-Initialisierung neuer Schichten (Net2Deeper), Auswahl nach Wichtigkeit beim Verkleinern |
-| 🟠 B2 Mehrstufige Bewertung mit Fortsetzen | ⏳ offen | – |
+| 🟠 B2 Mehrstufige Bewertung mit Fortsetzen | ✅ teilweise | 1.10: Regler `stop_hopeless` (`training.autopilot`) beendet aussichtslose Läufe früh (zu wenig Rückgang seit Beginn oder Divergenz, Abbruchgrund `autopilot`); Bewertungsarten mit Konfidenzintervallen (`projekt.assess`). Offen: Fortsetzen je Stufe in ASHA/Hyperband, Extrapolation der Lernkurve |
 | 🟢 **B3** Kosten als Messgröße | ✅ umgesetzt | `macs_per_sample` in jedem Ergebnis, als Ziel `macs` für `nsga2` |
 | 🔴 **C1** Formel-Bausteine für weitere Registries | ✅ teilweise | `optimizer` (Regel aus `g`, `w`, `m`, `v`, `m_prev`, `v_prev`, `m_hat`, `v_hat`, `step`, `lr` …), `attention_kernel` (`s`, `pos`, `i`, `j`, `n`, `d`, `h` + lernbar je Kopf), `normalization` (`x`, `mean`, `var`, `std`, `rms`, `ms`, `absmax` + lernbar). Offen: Residual, Positionskodierung, Belohnung |
 | 🟠 **C2** `per_neuron="auto"` | ✅ umgesetzt | Breite beim Probelauf während des Bauens |
@@ -30,6 +30,12 @@ Legende: 🔴 großer Hebel · 🟠 deutlicher Gewinn · 🟢 klein, aber nützl
 | 🟢 E Kleinigkeiten (quiet, Tags, detect_data) | ⏳ offen | – |
 
 Beispiel: `examples/34_automatische_ki_entwicklung.py`, Tests: `tests/test_round9_automation.py`.
+
+Version 1.10 ergänzt darüber hinaus: **Regler zur Selbstoptimierung** (`training.autopilot`), **Trainingsarten**
+(`training.procedure`), **Bewertungsarten** (`evaluation`, `projekt.assess`) und die **Umsetzung** bei Vorhersagen
+(`execution`) – siehe README „Neu in Version 1.10“, `examples/35_selbstoptimierung_und_bewertung.py` und
+`tests/test_round10_selbstoptimierung.py`. Die Bereichsregeln des automatischen Suchraums sind jetzt Einstellungen
+(`workflow.search.space_*`).
 
 ---
 

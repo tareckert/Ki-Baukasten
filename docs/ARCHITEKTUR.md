@@ -355,6 +355,41 @@ Für Systeme, die viele KIs selbst zusammenstellen (Vorschläge: `docs/VERBESSER
   wenn die Regel sie nutzt). `per_neuron="auto"` nutzt `UninitializedParameter`; `BuildMixin._materialize_lazy`
   macht vor Optimierer und Chirurgie einen Probelauf mit zwei Beispielen.
 
+## 5l. Selbstoptimierung, Trainingsarten, Bewertungsarten, Umsetzung
+
+* **Regler** (`training/autopilot.py`): Registry `controller`; jeder Regler ist ein `Callback` (Basis `Controller`)
+  mit eigener Konfiguration. `build_controllers()` erzeugt sie aus `training.autopilot.controllers` (oder, wenn leer,
+  aus der Trainingsart `selbstoptimierend`), der `Trainer` hängt sie hinter die konfigurierten Callbacks. Regler
+  ändern nie die Konfiguration, sondern nur den laufenden Zustand: `trainer.live` (`lr_scale`, `max_norm`,
+  `clip_mode`, `accumulation_factor` – vom Trainer an den jeweiligen Stellen gelesen), Optimierer-Gruppen und die
+  `base_lrs` der Zeitpläne (`apply_lr_factor`, sonst setzte der nächste Zeitplan-Schritt die Lernrate zurück) sowie
+  Modulwerte wie Dropout-Raten (am Ende zurückgesetzt). Jede Änderung geht über `trainer.record_adjustment()` ins
+  Protokoll `trainer.adjustments` → `TrainResult.adjustments`; `live`, `adjustments` und die `state_dict`s der
+  Regler stehen im Checkpoint. Grenzen (`start_step`, `max_adjustments`, `lr_min_scale`/`lr_max_scale`) prüft
+  `Controller.allowed()` bzw. `scale_lr()`.
+* **Trainingsarten** (`training/procedures.py`): Registry `procedure`; `Project.train()` ruft für `standard` direkt
+  `_train_once()` (den bisherigen Einzellauf), sonst `build_procedure(...).run(project, …)`. Trainingsarten setzen
+  Einstellungen nur vorübergehend (`temporary_settings`, im `finally` zurückgesetzt), bauen Teilprojekte per
+  `_child()` (Kopie der Konfiguration, Trainingsart `standard`, gemeinsame Daten und Testmenge) und erben Gewichte
+  mit `morph_from`. `Procedure.nested_ok = False` heißt: innerhalb von Kreuzvalidierung, Model Soup oder Föderation
+  wird stattdessen `standard` trainiert. `note()` schreibt in `TrainResult.procedure`.
+* **Bewertungsarten** (`analysis/assess.py`, `analysis/stats.py`): `Project.assess()` kopiert `evaluation`, setzt
+  Überschreibungen und ruft `run_assessment()`. Punktbewertungen nutzen `trainer.evaluate()` und – für Intervalle –
+  den `Collector` der letzten Auswertung (`trainer.last_collector`): Bootstrap zieht mit Zurücklegen aus den
+  gesammelten Vorhersagen und rechnet die Kennzahlen neu (`compute_metrics`). Kreuzvalidierungen nutzen
+  `cross_validate()`; die Intervalle kommen aus der t-Verteilung (eigene Implementierung über die unvollständige
+  Beta-Funktion, ohne SciPy) mit Varianzkorrektur nach Nadeau & Bengio. Berichte rufen die vorhandenen Werkzeuge
+  (`baseline`, `fairness_report`, `benchmark` …) auf derselben Datenmenge auf.
+* **Umsetzung** (`inference/runtime.py`): `Project.predict()` holt über `ExecutionRuntime.base_model()` das Modell
+  (ggf. als Kopie auf `execution.device`) und ruft es über `runtime.call()` auf. Die vorbereitete Form
+  (`torch.compile`, `torch.export` mit dynamischer Batchgröße, `torch.jit.trace`, quantisierte Kopie) wird
+  zwischengespeichert; der Schlüssel enthält die `_version`-Zähler der Gewichte, nach weiterem Training wird neu
+  gebaut. Beim ersten Aufruf vergleicht `call()` gegen die direkte Ausführung (`verify`/`tolerance`), Fehler führen
+  je nach `fallback` zu Rückfall mit Hinweis oder Abbruch. `execution`/`evaluation` stehen in `_KEEP_MODEL`:
+  Umstellen verwirft das trainierte Modell nicht.
+* **Vorab-Prüfungen** KB-310 … KB-314 (`core/rules.py`) beschreiben die bekannten Fallstricke dieser Teile;
+  `train()` prüft sie vor jeder Trainingsart.
+
 ## 6. Eigene Bausteine integrieren
 
 1. **Komponente registrieren** (Aktivierung, Mixer, FFN, Verlust, Metrik, Belohnung, Modul-Operation …):

@@ -26,6 +26,7 @@ Abbruchgründe
 ``nan``             NaN/Inf mit ``nan_policy = 'raise'`` oder zu viele übersprungene Schritte (Training scheitert)
 ``user``            vom Bediener gestoppt (z. B. Editor „Stopp“)
 ``callback``        ein anderer Callback hat ``trainer.should_stop`` gesetzt
+``autopilot``       Regler ``stop_hopeless`` hat einen aussichtslosen/divergierenden Lauf beendet
 ==================  ====================================================================================
 """
 
@@ -79,6 +80,10 @@ class TrainResult(list):
         self.data_fingerprint: str | None = fields.get("data_fingerprint")
         self.device: str | None = fields.get("device")
         self.error: str | None = fields.get("error")
+        #: Anpassungen der Regler (``training.autopilot``): Schritt, Regler, Einstellung, alt, neu, Grund
+        self.adjustments: list[dict[str, Any]] = list(fields.get("adjustments") or [])
+        #: Was die Trainingsart (``training.procedure``) getan hat – None beim Standard-Lauf
+        self.procedure: dict[str, Any] | None = fields.get("procedure")
 
     @property
     def history(self) -> list[dict]:
@@ -93,7 +98,8 @@ class TrainResult(list):
         """Alle Felder als JSON-taugliches Wörterbuch (z. B. für Experiment-Datenbanken)."""
         out = {k: getattr(self, k) for k in ("final", "monitor", "best", "best_step", "steps", "seconds", "params",
                                              "trainable_params", "macs_per_sample", "stopped_by", "nan_steps_skipped",
-                                             "loss_spikes", "curve", "data_fingerprint", "device", "error")}
+                                             "loss_spikes", "curve", "data_fingerprint", "device", "error",
+                                             "adjustments", "procedure")}
         if with_history:
             out["history"] = self.history
         return out
@@ -103,7 +109,8 @@ class TrainResult(list):
         from ..core.text import format_number
 
         lines = [f"Training: {self.steps} Schritte in {self.seconds:.1f} s, beendet durch '{self.stopped_by}'"
-                 + (f" – FEHLER: {self.error}" if self.error else ""),
+                 + (f" – FEHLER: {self.error}" if self.error else "")
+                 + (f" (Trainingsart '{self.procedure['name']}')" if self.procedure else ""),
                  f"  Parameter: {format_number(self.params)} (trainierbar {format_number(self.trainable_params)})"
                  + (f", {format_number(self.macs_per_sample)} MACs je Beispiel" if self.macs_per_sample else "")]
         if self.best is not None:
@@ -117,6 +124,15 @@ class TrainResult(list):
             lines.append("  Endwerte: " + ", ".join(f"{k}={v:.4g}" for k, v in list(shown.items())[:8]))
         if self.nan_steps_skipped or self.loss_spikes:
             lines.append(f"  NaN-Schritte übersprungen: {self.nan_steps_skipped}, Verlust-Spitzen: {self.loss_spikes}")
+        if self.adjustments:
+            by: dict[str, int] = {}
+            for a in self.adjustments:
+                by[a["controller"]] = by.get(a["controller"], 0) + 1
+            lines.append(f"  Autopilot: {len(self.adjustments)} Anpassungen ("
+                         + ", ".join(f"{k} {v}×" for k, v in by.items()) + ")")
+            for a in self.adjustments[-3:]:
+                old, new = (f"{v:.4g}" if isinstance(v, float) else str(v) for v in (a["old"], a["new"]))
+                lines.append(f"    Schritt {a['step']}: {a['setting']} {old} → {new} ({a['reason']})")
         return "\n".join(lines)
 
 
@@ -170,7 +186,9 @@ def build_result(trainer: Any, history: list[dict], seconds: float, *, train_dat
             best, best_step = pick(values, key=lambda t: t[0])
     macs = None
     example = _example(train_data)
-    if example is not None and module is not None and error is None and params <= 200_000_000:
+    limit = getattr(getattr(trainer, "cfg", None), "result_macs_max_params", 200_000_000)
+    limit = 200_000_000 if limit is None else int(limit)
+    if example is not None and module is not None and error is None and 0 < params <= limit:
         try:
             from ..analysis.benchmark import count_macs
 
@@ -184,6 +202,7 @@ def build_result(trainer: Any, history: list[dict], seconds: float, *, train_dat
         nan_steps_skipped=int(getattr(trainer, "skipped_steps", 0) or 0),
         loss_spikes=int(getattr(trainer, "loss_spikes", 0) or 0), curve=curve_summary(rows),
         data_fingerprint=fingerprint, device=str(getattr(trainer, "device", "")) or None,
+        adjustments=list(getattr(trainer, "adjustments", None) or []),
         error=None if error is None else f"{type(error).__name__}: {str(error).splitlines()[0][:300] if str(error) else ''}",
     )
 

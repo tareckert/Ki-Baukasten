@@ -177,6 +177,7 @@ def test_prefix_cache_evicts_oldest_and_reuses_only_identical_prefixes_for_recur
 
 
 # ------------------------------------------------------------------------------------------ Spekulatives Dekodieren
+@pytest.mark.slow
 def test_speculative_decoding_is_identical_to_normal_generation_when_greedy(trained):
     target = trained.model.eval()
     draft = small_lm(layers=1, d=32, vocab=target.config.vocab_size, seed=3)
@@ -191,6 +192,7 @@ def test_speculative_decoding_is_identical_to_normal_generation_when_greedy(trai
     assert perfect.acceptance_rate == 1.0 and perfect.tokens_per_round > 3.0     # gleicher Entwurf = alles angenommen
 
 
+@pytest.mark.slow
 def test_speculative_sampling_preserves_the_distribution():
     torch.manual_seed(0)
     target = small_lm(vocab=12, seed=1)

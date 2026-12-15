@@ -41,6 +41,7 @@ def _export_matches(p, tmp_path, fmt="export"):
 
 @pytest.mark.parametrize("preset", ["text_klassifikation", "bildklassifikation_vit", "zeitreihen_transformer",
                                     "sprachmodell_moe"])
+@pytest.mark.slow
 def test_previously_unexportable_models_export(preset, tmp_path):
     warnings.simplefilter("ignore")
     _export_matches(_project(preset), tmp_path)
@@ -69,6 +70,7 @@ def test_gan_export_strips_discriminator(tmp_path):
     assert report.bytes_after < report.bytes_before
 
 
+@pytest.mark.slow
 def test_qlora_export_is_exact(tmp_path):
     warnings.simplefilter("ignore")
     p = _project("sprachmodell_qlora", steps=5)

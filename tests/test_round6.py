@@ -245,6 +245,7 @@ def test_diagnosis_finds_too_small_learning_rate_and_improve_fixes_it():
     assert "auto_lernrate" in {a.technique for a in q.diagnose().actions()}
 
 
+@pytest.mark.slow
 def test_diagnosis_finds_real_overfitting():
     warnings.simplefilter("ignore")
     p = _tab(1500, **{"data.n_samples": 120, "data.noise": 0.3, "model.hidden_dims": [256, 256],
@@ -281,6 +282,7 @@ def test_diagnosis_healthy_run_has_no_problems():
     assert p.diagnose().ok
 
 
+@pytest.mark.slow
 def test_diagnosis_works_for_every_kind_of_model():
     warnings.simplefilter("ignore")
     for name in ("sprachmodell_mini", "gan_2d", "anomalie_autoencoder", "rl_cartpole_ppo", "diffusion_2d"):

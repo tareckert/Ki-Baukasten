@@ -49,6 +49,7 @@ def test_algorithms_run(algo, model, env):
     assert any("val_return" in h for h in hist)
 
 
+@pytest.mark.slow
 def test_ppo_solves_cartpole():
     rl = {"algorithm": {"name": "ppo", "args": {"n_steps": 128}}, "environment": "cartpole",
           "total_timesteps": 25000, "log_every_env_steps": 10 ** 6}

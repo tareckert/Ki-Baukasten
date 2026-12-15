@@ -14,7 +14,7 @@ Kategorien
 ----------
 Stabilität · gegen Auswendiglernen · Performance · große Modelle auf kleiner Hardware · Cluster ·
 automatische Suche · Schwarmintelligenz · Evolution · Daten · Datenschutz · Überwachung ·
-Kompression & Einsatz · Bewertung & Vertrauen · experimentell
+Kompression & Einsatz · Bewertung & Vertrauen · experimentell · Selbstoptimierung
 
 Nutzung::
 
@@ -55,6 +55,8 @@ CATEGORIES: dict[str, tuple[str, str]] = {
     "vertrauen": ("Bewertung & Vertrauen", "Ehrlich messen, Wahrscheinlichkeiten kalibrieren, Unsicherheit zeigen, "
                                           "robust gegen Störungen."),
     "experimentell": ("Experimentell", "Neue Verfahren aus der Forschung – Nutzen nicht immer gesichert."),
+    "selbstoptimierung": ("Selbstoptimierung", "Regler passen Lernrate, Clipping, Regularisierung, Batchgröße und "
+                                               "Verlust-Gewichte während des Trainings selbst an."),
 }
 
 
@@ -202,6 +204,30 @@ def _optimizer_available(name: str) -> Callable[[BaseConfig], bool]:
 def _K(key, title, cat, tip, changes, used_by="", hint="", level=Level.BASIC, also=(), check=None,
        applies=None, off=None) -> Technique:
     return Technique(key, title, cat, tip, changes, used_by, hint, level, also, check, applies, off)
+
+
+def _autopilot_names(cfg: BaseConfig) -> list[str]:
+    return [getattr(s, "name", s) for s in cfg.get("training.autopilot.controllers")]
+
+
+def _autopilot(cfg: BaseConfig) -> dict[str, Any]:
+    """Empfohlene Regler ergänzen (vorhandene bleiben samt Einstellungen)."""
+    from .training.autopilot import RECOMMENDED
+
+    have = list(cfg.get("training.autopilot.controllers"))
+    names = _autopilot_names(cfg)
+    return {"training.autopilot.controllers": [h.to_dict() if _is_spec(h) else h for h in have]
+            + [{"name": n} for n in RECOMMENDED if n not in names]}
+
+
+def _autopilot_on(cfg: BaseConfig) -> bool:
+    from .training.autopilot import RECOMMENDED
+
+    return set(RECOMMENDED) <= set(_autopilot_names(cfg))
+
+
+def _controller(name: str) -> dict[str, Any]:
+    return {"+training.autopilot.controllers": {"name": name}}
 
 
 def _uncertainty(mode: str) -> dict[str, Callable]:
@@ -778,6 +804,45 @@ CATALOG: list[Technique] = [
     _K("wsd", "Warmup-Stable-Decay-Zeitplan", "experimentell", T(
         "Konstante Lernrate mit kurzem Abklingen am Ende.", "Training jederzeit verlängerbar.", "Sprachmodelle."),
         {"training.scheduler.name": "wsd"}, "MiniCPM, DeepSeek", level=Level.ADVANCED),
+    # ---------------------------------------------------------------- Selbstoptimierung (training.autopilot)
+    _K("autopilot", "Autopilot (empfohlene Regler)", "selbstoptimierung", T(
+        "Lernrate bei Stillstand senken, Gradienten-Grenze automatisch, Rückzug nach NaN/Spitzen, Regularisierung "
+        "nach der Generalisierungslücke – alles während des Trainings.",
+        "Weniger Raten bei Einstellungen; jeder Eingriff steht im Ergebnis (adjustments).", "Neue Aufgaben, "
+        "automatische Systeme."), _autopilot, "AutoClip, ReduceLROnPlateau, Keras-Callbacks", also=("stabilitaet",),
+        check=_autopilot_on, applies=_data_paradigm),
+    _K("regler_lernrate_plateau", "Regler: Lernrate bei Stillstand", "selbstoptimierung", T(
+        "Lernrate senken, wenn sich die Kennzahl nicht mehr verbessert – auf jeden Zeitplan aufgesetzt.",
+        "Fängt zu hohe Lernraten ab.", "Fast immer."), _controller("lr_plateau"), "ReduceLROnPlateau (PyTorch, Keras)",
+        applies=_data_paradigm),
+    _K("regler_hypergradient", "Regler: Hypergradient-Lernrate", "selbstoptimierung", T(
+        "Lernrate laufend aus der Richtung aufeinanderfolgender Gradienten nachführen.",
+        "Findet die Schrittweite selbst.", "Unklare Lernrate."), _controller("lr_hypergradient"),
+        "Baydin et al. (2018)", level=Level.ADVANCED, applies=_data_paradigm),
+    _K("regler_auto_clip", "Regler: AutoClip", "selbstoptimierung", T(
+        "Gradienten-Grenze aus dem Perzentil der bisherigen Normen.", "Keine feste Clipping-Grenze nötig.",
+        "Instabile Läufe."), _controller("auto_clip"), "Seetharaman et al. (2020)", also=("stabilitaet",),
+        applies=_data_paradigm),
+    _K("regler_regularisierung", "Regler: Regularisierung nach Lücke", "selbstoptimierung", T(
+        "Dropout und Weight Decay nach der Lücke zwischen Validierung und Training anpassen.",
+        "Mehr Regularisierung nur, wenn das Modell auswendig lernt.", "Mit Validierungsdaten."),
+        _controller("regularization_adapt"), also=("generalisierung",), applies=_data_paradigm),
+    _K("regler_batch_wachstum", "Regler: Batch wachsen lassen", "selbstoptimierung", T(
+        "Effektive Batchgröße bei Stillstand erhöhen statt die Lernrate zu senken.",
+        "Ruhigere Gradienten, weniger Schritte.", "Lange Läufe."), _controller("batch_growth"),
+        "Smith et al. (2017)", level=Level.ADVANCED, applies=_data_paradigm),
+    _K("regler_verlust_ausgleich", "Regler: Verlust-Gewichte ausgleichen", "selbstoptimierung", T(
+        "Gewichte mehrerer Verluste nach Größe oder Lerntempo ausgleichen.", "Kein Verlust übertönt die anderen.",
+        "Mit mehreren Verlusten."), _controller("loss_balance"), "Dynamic Weight Average (Liu et al. 2019)",
+        level=Level.ADVANCED, applies=_data_paradigm),
+    _K("regler_nan_rueckzug", "Regler: Rückzug nach NaN/Spitzen", "selbstoptimierung", T(
+        "Nach NaN-Schritten oder Verlust-Spitzen die Lernrate senken, später schrittweise zurück.",
+        "Rettet instabile Läufe ohne Neustart.", "Fast immer."), _controller("nan_backoff"), also=("stabilitaet",),
+        applies=_data_paradigm),
+    _K("regler_frueh_stoppen", "Regler: aussichtslose Läufe beenden", "selbstoptimierung", T(
+        "Läufe beenden, die nach einigen hundert Schritten kaum lernen oder divergieren.",
+        "Spart Rechenzeit, besonders in Suchen und Evolution.", "Viele Läufe."), _controller("stop_hopeless"),
+        also=("automl",), applies=_data_paradigm),
 ]
 
 BY_KEY = {t.key: t for t in CATALOG}

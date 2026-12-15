@@ -109,6 +109,8 @@ class Project(SettingsMixin, DataMixin, BuildMixin, TrainingMixin, TargetsMixin,
         self.last_robustness: Any = None
         self.last_baseline: dict[str, float] = {}
         self.last_export: Any = None                 # Bericht des letzten Exports (was entfernt/eingerechnet wurde)
+        self.last_assessment: Any = None             # letzte Bewertung (Project.assess, evaluation.*)
+        self._execution: Any = None                  # vorbereitete Umsetzung für Vorhersagen (execution.*)
         self._artifacts: dict[str, Any] | None = None  # gespeicherte Vorverarbeitung (Project.load)
         apply_runtime(self.config.runtime)              # Offline-Modus, Umgebungsvariablen, Netzwerksperre
         self._event_sink: str | None = None             # Pfad der angehängten Ereignis-Datei (runtime.events_file)

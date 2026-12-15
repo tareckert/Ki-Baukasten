@@ -214,7 +214,16 @@ class Trainer:
         self._build_optimizers()
         self.schedulers: dict[str, Any] = {}
         self.ema = EMA(self.model, self.cfg.ema.decay, self.cfg.ema.warmup) if self.cfg.ema.enabled else None
-        self.callbacks = [spec.build() for spec in self.cfg.callbacks] + list(callbacks or [])
+        #: Laufzeitwerte der Regler (``training.autopilot``): überdecken Einstellungen nur in diesem Trainer –
+        #: ``lr_scale`` (Gesamtfaktor auf die Lernrate), ``max_norm``/``clip_mode`` (Clipping),
+        #: ``accumulation_factor`` (effektive Batchgröße). Die Konfiguration selbst bleibt unverändert.
+        self.live: dict[str, Any] = {}
+        #: Protokoll aller Anpassungen der Regler: ``{"step", "controller", "setting", "old", "new", "reason"}``
+        self.adjustments: list[dict[str, Any]] = []
+        from .autopilot import build_controllers
+
+        self.controllers = build_controllers(self.cfg)
+        self.callbacks = [spec.build() for spec in self.cfg.callbacks] + self.controllers + list(callbacks or [])
         self.global_step = 0
         self.epoch = 0
         self.total_steps = 0
@@ -250,6 +259,8 @@ class Trainer:
         self._la_count: dict[str, int] = defaultdict(int)
         self._dp_sum: dict[int, torch.Tensor] = {}
         self._collector: Any = None              # sammelt Vorhersagen während evaluate() (Metriken)
+        #: Vorhersagen + Ziele der letzten Auswertung (``metrics.Collector``) – für Bootstrap-Intervalle (assess)
+        self.last_collector: Any = None
         self.class_weight: torch.Tensor | None = None
         self._warned_metrics: set[str] = set()
         self.val_data: Any = None
@@ -273,8 +284,8 @@ class Trainer:
 
     @property
     def accumulation(self) -> int:
-        """Effektive Akkumulationsschritte (Einstellung × automatische Batch-Teilung)."""
-        return self.cfg.gradient_accumulation_steps * self._split
+        """Effektive Akkumulationsschritte (Einstellung × automatische Batch-Teilung × Regler ``batch_growth``)."""
+        return self.cfg.gradient_accumulation_steps * self._split * int(self.live.get("accumulation_factor", 1))
 
     @property
     def module(self) -> nn.Module:
@@ -313,6 +324,22 @@ class Trainer:
     def log(self, text: str, kind: str = "info") -> None:
         """Meldung an alle Logger-Ziele (``kind``: info, warnung, eval, fortschritt, detail, debug)."""
         self.logger.message(kind, text)
+
+    def record_adjustment(self, controller: str, setting: str, old: Any, new: Any, reason: str) -> dict[str, Any]:
+        """Eine Anpassung eines Reglers protokollieren (``trainer.adjustments``, Protokoll, ``TrainResult``)."""
+        def plain(v: Any) -> Any:
+            return float(v) if isinstance(v, torch.Tensor) else v
+
+        entry = {"step": self.global_step, "controller": controller, "setting": setting, "old": plain(old),
+                 "new": plain(new), "reason": reason}
+        self.adjustments.append(entry)
+        ap = getattr(self.cfg, "autopilot", None)
+        if ap is None or ap.log_adjustments:
+            def fmt(v: Any) -> str:
+                return f"{v:.4g}" if isinstance(v, float) else str(v)
+
+            self.log(f"  ⚙ Autopilot [{controller}] {setting}: {fmt(entry['old'])} → {fmt(entry['new'])} – {reason}")
+        return entry
 
     def _layer_scale(self, name: str, n_layers: int) -> float:
         d = self.cfg.layerwise_lr_decay
@@ -665,18 +692,21 @@ class Trainer:
         grads = [p for p in params if p.grad is not None]
         if not grads:
             return True, None
-        total = torch.nn.utils.clip_grad_norm_(grads, c.max_norm, norm_type=c.norm_type, foreach=True)
+        total = torch.nn.utils.clip_grad_norm_(grads, self.live.get("max_norm", c.max_norm), norm_type=c.norm_type,
+                                               foreach=True)
         value = float(total)
         return math.isfinite(value), value
 
     def _clip(self, params: list[nn.Parameter]) -> float | None:
         c = self.cfg.gradient_clipping
+        mode = self.live.get("clip_mode", c.mode)
         grads = [p for p in params if p.grad is not None]
-        if not grads or c.mode == "none":
+        if not grads or mode == "none":
             return None
-        if c.mode == "norm":
-            return float(torch.nn.utils.clip_grad_norm_(grads, c.max_norm, norm_type=c.norm_type))
-        if c.mode == "value":
+        if mode == "norm":
+            return float(torch.nn.utils.clip_grad_norm_(grads, self.live.get("max_norm", c.max_norm),
+                                                        norm_type=c.norm_type))
+        if mode == "value":
             torch.nn.utils.clip_grad_value_(grads, c.clip_value)
             return None
         for p in grads:  # AGC: ‖g‖ ≤ ratio·‖w‖ je Ausgabeeinheit
@@ -699,11 +729,11 @@ class Trainer:
             self.scaler.unscale_(opt)
         r = self.cfg.regularization
         ox = self.cfg.optimizer_extras
-        gc = self.cfg.gradient_clipping
+        clip_mode = self.live.get("clip_mode", self.cfg.gradient_clipping.mode)
         modifies = ox.gradient_centralization or ox.grokfast_alpha is not None or r.gradient_noise_std > 0
         sam = r.sam_rho > 0 and closure is not None
         grad_norm: float | None = None
-        if gc.mode == "norm" and not modifies and not sam:
+        if clip_mode == "norm" and not modifies and not sam:
             # häufigster Fall: Norm berechnen, prüfen und begrenzen in einem Durchgang – eine Synchronisation
             finite, grad_norm = self._clip_norm(params)
         else:
@@ -724,7 +754,7 @@ class Trainer:
             self._sam(params, closure, r.sam_rho)
             if self.cfg.nan_policy != "ignore" and not self._grads_finite(params):
                 return self._handle_nan(key, "SAM-Gradient")
-        if gc.mode != "norm" or modifies or sam:
+        if clip_mode != "norm" or modifies or sam:
             self._modify_gradients(params)
             if r.gradient_noise_std > 0:
                 std = r.gradient_noise_std / (1 + self.global_step) ** r.gradient_noise_decay
@@ -1294,6 +1324,7 @@ class Trainer:
             if w > 0:
                 out[f"{prefix}{k}"] = float(total) / w
         collector, self._collector = self._collector, None
+        self.last_collector = collector
         if collector is not None:
             if self.target_inverse is not None and collector.task == "regression" and collector.preds:
                 pairs = [self.target_inverse(p, t) for p, t in zip(collector.preds, collector.targets)]
@@ -1467,7 +1498,8 @@ class Trainer:
                        "grokfast": {names[i]: t for i, t in self._grok.items() if i in names},
                        "la_count": dict(self._la_count),
                        "counters": {"skipped_steps": self.skipped_steps, "loss_spikes": self.loss_spikes,
-                                    "loss_ema": self._loss_ema, "guard_steps": self._guard_steps}},
+                                    "loss_ema": self._loss_ema, "guard_steps": self._guard_steps},
+                       "live": dict(self.live), "adjustments": list(self.adjustments)},
             "callbacks": {f"{i}:{type(cb).__name__}": cb.state_dict() for i, cb in enumerate(self.callbacks)
                           if hasattr(cb, "state_dict")},
             "versions": _versions(),
@@ -1561,6 +1593,8 @@ class Trainer:
         self.loss_spikes = counters.get("loss_spikes", self.loss_spikes)
         self._loss_ema = counters.get("loss_ema", self._loss_ema)
         self._guard_steps = counters.get("guard_steps", self._guard_steps)
+        self.live.update(extras.get("live") or {})
+        self.adjustments = list(extras.get("adjustments") or self.adjustments)
         saved_cbs = state.get("callbacks") or {}
         for i, cb in enumerate(self.callbacks):
             key = f"{i}:{type(cb).__name__}"

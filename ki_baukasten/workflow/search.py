@@ -96,14 +96,31 @@ _AUTO_LEVELS = {"standard": ("basic", False), "erweitert": ("advanced", False), 
                 "komponenten": ("advanced", True)}
 
 
-def search_space_for(project: Any, mode: str = "standard") -> dict[str, Any]:
-    """Suchraum für ``workflow.search.auto_space`` (wenn ``space`` leer ist)."""
+def space_options(settings: Any) -> dict[str, Any]:
+    """Die Suchraum-Einstellungen ``workflow.search.space_*`` als Argumente für ``auto_space``."""
+    from .space import DEFAULT_INCLUDE
+
+    def get(name: str, default: Any) -> Any:
+        value = getattr(settings, name, None) if settings is not None else None
+        return default if value is None else value
+
+    return {"include": tuple(get("space_include", ()) or DEFAULT_INCLUDE), "exclude": tuple(get("space_exclude", ())),
+            "max_dims": getattr(settings, "space_max_dims", None) if settings is not None else None,
+            "range_factor": float(get("space_range_factor", 10.0)), "unit_factor": float(get("space_unit_factor", 3.0)),
+            "int_factor": float(get("space_int_factor", 2.0)), "max_choices": int(get("space_max_choices", 12))}
+
+
+def search_space_for(project: Any, mode: str = "standard", settings: Any = None) -> dict[str, Any]:
+    """Suchraum für ``workflow.search.auto_space`` (wenn ``space`` leer ist); ``settings`` = die Such-Einstellungen
+    (Standard: ``project.config.workflow.search``) mit Bereichen und Faktoren ``space_*``."""
     if mode == "basis":
         return default_space(project)
     from .space import auto_space
 
+    if settings is None:
+        settings = getattr(getattr(getattr(project, "config", None), "workflow", None), "search", None)
     level, components = _AUTO_LEVELS.get(mode, ("basic", False))
-    space = auto_space(project, level=level, components=components)
+    space = auto_space(project, level=level, components=components, **space_options(settings))
     return space or default_space(project)
 
 
@@ -270,6 +287,8 @@ def _trial_project(project: Any, params: dict[str, Any], steps: int, seed: int, 
         cfg.training.max_minutes = float(timeout_s) / 60.0     # Zeitlimit je Versuch (Training endet sauber)
     cfg.deployment.show_after_training = False
     cfg.workflow.search.method = "none"
+    if not getattr(cfg.training.procedure.build(), "nested_ok", True):
+        cfg.training.procedure = "standard"             # braucht Zusatz-Eingaben (z. B. unbeschriftete Daten)
     q = Project(cfg)
     q._bundle = project._bundle
     return q
@@ -343,7 +362,7 @@ def run_search(project: Any, cfg: Any = None, progress: bool = True) -> SearchRe
         s = s.copy()
         s.mode = direction(s.metric)
     method = s.method if s.method != "none" else "random"
-    dims = parse_space(s.space or search_space_for(project, s.auto_space))
+    dims = parse_space(s.space or search_space_for(project, s.auto_space, s))
     if not dims:
         raise ConfigError("Leerer Suchraum.", "workflow.search.space")
     rng = random.Random(s.seed)

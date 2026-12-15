@@ -182,6 +182,16 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `training.logging.keep_files` | Ganzzahl | `3` | ≥ 0 | Fortgeschritten | **Was:** Wie viele rotierte Protokolldateien aufbewahrt werden.<br>**Nutzen:** Platz vs. Verlauf.<br>**Wofür:** 3–10. |
 | `training.logging.flush_every` | Ganzzahl | `1` | ≥ 1 | Experte | **Was:** Dateien alle n Einträge auf die Platte schreiben.<br>**Nutzen:** Höher = weniger Plattenzugriffe, im Absturzfall gehen die letzten Einträge verloren.<br>**Wofür:** 1 (sicher) bis 50. |
 | `training.callbacks` | Liste von Komponenten aus Registry 'callback' | 0 Elemente | Elemente: early_stopping \| checkpoint \| csv_logger \| jsonl_logger \| gradient_monitor \| time_limit \| swa \| lisa \| gradual_unfreeze | Basis | **Was:** Callbacks (Early Stopping, Checkpoints, Logger ...).<br>**Nutzen:** Erweitern den Trainingsablauf.<br>**Wofür:** Nach Bedarf. |
+| `training.procedure` | Komponente aus Registry 'procedure' | `standard` | Auswahl: standard \| selbstoptimierend \| mehrfach \| fortschreitend \| feinabstimmung \| halbueberwacht \| foederiert \| destillation | Basis | **Was:** Trainingsart: standard · selbstoptimierend · mehrfach · fortschreitend · feinabstimmung · halbueberwacht · foederiert · destillation.<br>**Nutzen:** Legt den Ablauf über den einzelnen Lauf hinaus fest (Mehrfachstart, Wachsen, Feinabstimmung …).<br>**Wofür:** standard; siehe ki_baukasten.training.procedures. |
+| `training.autopilot` | Unter-Konfiguration Selbstoptimierung (Autopilot) | ⟶ AutopilotConfig |  | Basis | **Was:** Selbstoptimierung: Regler führen Lernrate, Clipping, Regularisierung, Batchgröße und Verlust-Gewichte während des Trainings nach.<br>**Nutzen:** Feste Werte passen selten über den ganzen Lauf.<br>**Wofür:** Technik 'autopilot' oder Trainingsart 'selbstoptimierend' wählt eine empfohlene Auswahl. |
+| `training.autopilot.controllers` | Liste von Komponenten aus Registry 'controller' | 0 Elemente | Elemente: lr_plateau \| lr_hypergradient \| auto_clip \| regularization_adapt \| batch_growth \| loss_balance \| nan_backoff \| stop_hopeless | Basis | **Was:** Aktive Regler (lr_plateau, lr_hypergradient, auto_clip, regularization_adapt, batch_growth, loss_balance, nan_backoff, stop_hopeless).<br>**Nutzen:** Jeder Regler beobachtet den Verlauf und passt eine Größe an.<br>**Wofür:** Empfohlene Auswahl: Technik 'autopilot' bzw. Trainingsart 'selbstoptimierend'. |
+| `training.autopilot.start_step` | Ganzzahl | `0` | ≥ 0 | Basis | **Was:** Vor diesem Schritt ändert kein Regler etwas.<br>**Nutzen:** Schützt die Aufwärmphase (Warmup, erste Statistiken).<br>**Wofür:** 0; bei langem Warmup = Warmup-Schritte. |
+| `training.autopilot.max_adjustments` | Ganzzahl (oder None) | `None` | ≥ 0 | Basis | **Was:** Höchstzahl protokollierter Anpassungen je Lauf (None = unbegrenzt); danach bleibt alles, wie es ist.<br>**Nutzen:** Begrenzt, wie stark sich ein Lauf von der Einstellung entfernen kann.<br>**Wofür:** None; vorsichtig: 5–20. |
+| `training.autopilot.lr_min_scale` | Kommazahl | `0.01` | Bereich 1e-06 … 1.0 | Fortgeschritten | **Was:** Untergrenze des Gesamtfaktors aller Regler auf die Lernrate (relativ zum Zeitplan).<br>**Nutzen:** Verhindert, dass Regler die Lernrate praktisch auf null drücken.<br>**Wofür:** 0.01. |
+| `training.autopilot.lr_max_scale` | Kommazahl | `10.0` | ≥ 1.0 | Fortgeschritten | **Was:** Obergrenze des Gesamtfaktors aller Regler auf die Lernrate.<br>**Nutzen:** Schützt vor Divergenz durch Anheben.<br>**Wofür:** 10. |
+| `training.autopilot.log_adjustments` | Ja/Nein | `True` |  | Basis | **Was:** Jede Anpassung im Protokoll melden.<br>**Nutzen:** Man sieht sofort, was der Autopilot tut.<br>**Wofür:** an. |
+| `training.autopilot.restore_modules` | Ja/Nein | `True` |  | Fortgeschritten | **Was:** Geänderte Modul-Werte (Dropout-Raten) nach dem Training auf die Einstellung zurücksetzen.<br>**Nutzen:** Das Modell entspricht danach wieder seiner Konfiguration (Speichern/Laden identisch).<br>**Wofür:** an. |
+| `training.result_macs_max_params` | Ganzzahl | `200000000` | ≥ 0 | Experte | **Was:** Rechenaufwand (MACs je Beispiel) im Trainingsergebnis nur bis zu dieser Parameterzahl messen (0 = nie).<br>**Nutzen:** Das Zählen läuft einmal am Ende des Trainings und kostet bei sehr großen Modellen spürbar Zeit.<br>**Wofür:** 200 Mio.; für schnelle Läufe: 0. |
 | `training.seed` | Ganzzahl (oder None) | `42` |  | Basis | **Was:** Zufalls-Seed (None = nicht setzen).<br>**Nutzen:** Reproduzierbare Ergebnisse.<br>**Wofür:** Für Vergleiche immer setzen. |
 | `training.deterministic` | Ja/Nein | `False` |  | Experte | **Was:** Deterministische Algorithmen erzwingen.<br>**Nutzen:** Bitgenaue Reproduzierbarkeit, oft langsamer.<br>**Wofür:** Debugging. |
 | `training.metrics` | Liste von Komponenten aus Registry 'metric' | 0 Elemente | Elemente: accuracy \| top_k_accuracy \| precision \| recall \| f1 \| balanced_accuracy \| mcc \| auroc \| log_loss \| ece \| brier \| mae \| mse \| rmse \| … | Basis | **Was:** Metriken für Validierung und Test (leer = automatische Auswahl je Aufgabe, siehe auto_metrics).<br>**Nutzen:** Der Verlust allein sagt wenig: bei seltenen Klassen f1/balanced_accuracy, bei Prognosen mae/rmse, bei Risiken ece (Kalibrierung), bei Übersetzung bleu.<br>**Wofür:** Klassifikation: ['f1', 'auroc']; Regression: ['mae', 'r2']; Early Stopping mit monitor='val_f1'. |
@@ -307,6 +317,17 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `deployment.export.tolerance` | Kommazahl | `0.0001` | ≥ 0.0 | Experte | **Was:** Erlaubte Abweichung bei der Prüfung (relativ zur Ausgabegröße).<br>**Nutzen:** Rundungsunterschiede.<br>**Wofür:** 1e-4. |
 | `deployment.export.compact_config` | Ja/Nein | `True` |  | Basis | **Was:** Beim Speichern nur geänderte Einstellungen in projekt.json schreiben (Rest = Standard).<br>**Nutzen:** Kleine, lesbare Konfiguration ohne tausende Standardwerte.<br>**Wofür:** an; aus = vollständige Konfiguration. |
 | `deployment.student_steps` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Trainingsschritte eines empfohlenen Schüler-Modells (None = wie training).<br>**Nutzen:** Distillation.<br>**Wofür:** None. |
+| `evaluation` | Unter-Konfiguration Bewertung | ⟶ EvaluationConfig |  | Basis | **Was:** Wie die Qualität gemessen wird (Project.assess, Ablauf-Stufe 'bewertung').<br>**Nutzen:** Eine einzelne Zahl täuscht; Streuung und Konfidenzintervall zeigen, wie sicher das Ergebnis ist.<br>**Wofür:** Vor jeder Entscheidung zwischen Modellen. |
+| `evaluation.method` | Text | `'auto'` | Auswahl: auto \| validierung \| test \| bootstrap \| kreuzvalidierung \| stratifiziert \| wiederholt \| gruppen \| zeitreihe | Basis | **Was:** Bewertungsart.<br>**Nutzen:** Bestimmt, auf welchen Daten und wie oft gemessen wird.<br>**Wofür:** auto; kleine Datensätze: kreuzvalidierung/wiederholt; Zeitreihen: zeitreihe. |
+| `evaluation.folds` | Ganzzahl | `5` | Bereich 2 … 100 | Basis | **Was:** Anzahl Teile (k) der Kreuzvalidierung.<br>**Nutzen:** Mehr Teile = mehr Trainingsdaten je Modell, mehr Rechenzeit.<br>**Wofür:** 5; sehr kleine Daten: 10. |
+| `evaluation.repeats` | Ganzzahl | `3` | Bereich 1 … 50 | Basis | **Was:** Wiederholungen mit anderen Seeds.<br>**Nutzen:** Glättet den Zufall der Aufteilung.<br>**Wofür:** 3–5. |
+| `evaluation.bootstrap_samples` | Ganzzahl | `500` | Bereich 50 … 100000 | Basis | **Was:** Anzahl Ziehungen für die Bootstrap-Intervalle.<br>**Nutzen:** Mehr = stabilere Intervallgrenzen, mehr Rechenzeit.<br>**Wofür:** 500; für Veröffentlichungen 2000. |
+| `evaluation.confidence` | Kommazahl | `0.95` | Bereich 0.5 … 0.999 | Basis | **Was:** Konfidenzniveau der Intervalle.<br>**Nutzen:** 0.95 = in 95 % der Fälle liegt der wahre Wert im Intervall.<br>**Wofür:** 0.95. |
+| `evaluation.steps_per_fold` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Trainingsschritte je Teilmodell (None = wie training.max_steps/epochs).<br>**Nutzen:** Kreuzvalidierung billiger machen.<br>**Wofür:** None. |
+| `evaluation.metrics` | Liste[Text] | `[]` |  | Basis | **Was:** Nur diese Kennzahlen berichten (leer = alle; mit oder ohne Präfix val_/test_).<br>**Nutzen:** Übersichtlicher Bericht.<br>**Wofür:** leer. |
+| `evaluation.primary` | Text (oder None) | `None` |  | Basis | **Was:** Hauptkennzahl des Berichts (None = Verlust bzw. erste Kennzahl).<br>**Nutzen:** Für Vergleiche und Ranglisten.<br>**Wofür:** z. B. accuracy, f1, rmse. |
+| `evaluation.reports` | Liste[Text] | `[]` |  | Basis | **Was:** Zusatzberichte: basis, kalibrierung, robustheit, fehleranalyse, merkmalswichtigkeit, latenz, groesse, fairness.<br>**Nutzen:** Mehr als eine Kennzahl: Basisvergleich, Kalibrierung, Robustheit …<br>**Wofür:** basis, kalibrierung. |
+| `evaluation.seed` | Ganzzahl | `0` | ≥ 0 | Fortgeschritten | **Was:** Zufalls-Seed für Aufteilungen und Bootstrap.<br>**Nutzen:** Reproduzierbare Berichte.<br>**Wofür:** 0. |
 | `inference` | Unter-Konfiguration Vorhersage & Vertrauen | ⟶ InferenceConfig |  | Basis | **Was:** Kalibrierung, Schwellen, Enthaltung, Conformal Prediction, Unsicherheit und TTA für Vorhersagen.<br>**Nutzen:** Im Einsatz zählt nicht nur *was* die KI sagt, sondern *wie sicher* – und dass diese Sicherheit stimmt.<br>**Wofür:** Medizin, Finanzen, Qualitätskontrolle, alles mit Risiko. Einstellen mit Project.calibrate(). |
 | `inference.temperature` | Kommazahl | `1.0` | ≥ 0.001 | Basis | **Was:** Temperatur für die Wahrscheinlichkeiten (Logits / T). 1 = unverändert.<br>**Nutzen:** Moderne Netze sind oft überkonfident; T > 1 macht sie ehrlich (Guo et al. 2017).<br>**Wofür:** Wird von Project.calibrate() bestimmt. |
 | `inference.auto_calibrate` | Ja/Nein | `False` |  | Basis | **Was:** Nach train() automatisch kalibrieren (Temperatur, Schwelle, Conformal) auf der Validierungsmenge.<br>**Nutzen:** Kalibrierte Wahrscheinlichkeiten ohne zusätzlichen Schritt.<br>**Wofür:** Klassifikation mit Risiko: an. |
@@ -319,6 +340,18 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `inference.samples` | Ganzzahl | `16` | ≥ 2 | Fortgeschritten | **Was:** Durchläufe für MC-Dropout bzw. TTA.<br>**Nutzen:** Mehr = genauer, langsamer.<br>**Wofür:** 8–32. |
 | `inference.tta_transforms` | Liste[Text] | `['hflip']` |  | Fortgeschritten | **Was:** TTA-Varianten: hflip, vflip (Bilder), rauschen (Zahlen), keine.<br>**Nutzen:** Mittel über Varianten ist robuster als eine einzelne Vorhersage.<br>**Wofür:** Bilder: hflip. |
 | `inference.tta_noise` | Kommazahl | `0.05` | ≥ 0.0 | Fortgeschritten | **Was:** Stärke des Rauschens für TTA 'rauschen' (in Standardabweichungen).<br>**Nutzen:** Robustheit.<br>**Wofür:** 0.01–0.1. |
+| `execution` | Unter-Konfiguration Umsetzung (Ausführung) | ⟶ ExecutionConfig |  | Basis | **Was:** Wie das Modell bei Vorhersagen ausgeführt wird: direkt, kompiliert, exportiert, TorchScript, quantisiert.<br>**Nutzen:** Dieselben Gewichte, andere Ausführung: schneller, kleiner oder genau wie im späteren Einsatz.<br>**Wofür:** eager zum Entwickeln; kompiliert/quantisiert für schnelle Vorhersagen; exportiert zum Prüfen des Einsatzes. |
+| `execution.backend` | Text | `'eager'` | Auswahl: eager \| kompiliert \| exportiert \| torchscript \| quantisiert | Basis | **Was:** Ausführungsart bei Vorhersagen.<br>**Nutzen:** Tempo, Größe oder Einsatznähe.<br>**Wofür:** eager. |
+| `execution.device` | Text | `'auto'` | Auswahl: auto \| cpu \| cuda \| mps | Basis | **Was:** Gerät für Vorhersagen.<br>**Nutzen:** Z. B. auf der GPU trainieren, auf der CPU vorhersagen.<br>**Wofür:** auto. |
+| `execution.precision` | Text | `'wie_einstellung'` | Auswahl: wie_einstellung \| float32 \| bfloat16 \| float16 | Basis | **Was:** Rechengenauigkeit bei Vorhersagen.<br>**Nutzen:** 16 Bit ist schneller und spart Speicher.<br>**Wofür:** wie_einstellung. |
+| `execution.batch_size` | Ganzzahl (oder None) | `None` | ≥ 1 | Basis | **Was:** Eingaben stückweise mit höchstens so vielen Beispielen verarbeiten (None = alles auf einmal).<br>**Nutzen:** Begrenzt den Speicherbedarf großer Vorhersagen.<br>**Wofür:** None; große Mengen: 256–4096. |
+| `execution.threads` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** CPU-Threads während der Vorhersage (None = PyTorch-Standard).<br>**Nutzen:** Mehrere Modelle parallel, Server mit festen Kernen.<br>**Wofür:** None. |
+| `execution.quant_format` | Text | `'int8'` | Auswahl: int8 \| int4 \| nf4 | Basis | **Was:** Format der quantisierten Gewichte.<br>**Nutzen:** int8 ist fast verlustfrei, 4 Bit deutlich kleiner.<br>**Wofür:** int8. |
+| `execution.quant_group_size` | Ganzzahl (oder None) | `64` | ≥ 8 | Fortgeschritten | **Was:** Gruppengröße der Skalen (None = pro Kanal).<br>**Nutzen:** Kleiner = genauer.<br>**Wofür:** 64. |
+| `execution.compile_mode` | Text | `'default'` | Auswahl: default \| reduce-overhead \| max-autotune | Fortgeschritten | **Was:** Modus von torch.compile.<br>**Nutzen:** Vorbereitungszeit gegen Tempo.<br>**Wofür:** default. |
+| `execution.verify` | Ja/Nein | `True` |  | Basis | **Was:** Erste Ausgabe gegen die direkte Ausführung prüfen.<br>**Nutzen:** Findet stille Abweichungen der Umsetzung.<br>**Wofür:** an. |
+| `execution.tolerance` | Kommazahl | `0.001` | ≥ 0.0 | Fortgeschritten | **Was:** Erlaubte größte Abweichung bei der Prüfung (quantisiert: das Zehnfache).<br>**Wofür:** 1e-3. |
+| `execution.fallback` | Ja/Nein | `True` |  | Basis | **Was:** Bei einem Fehler der Umsetzung direkt ausführen (mit Hinweis) statt abzubrechen.<br>**Nutzen:** Vorhersagen funktionieren immer.<br>**Wofür:** an; zum Prüfen des Einsatzes: aus. |
 | `generation` | Unter-Konfiguration Generierung | ⟶ GenerationConfig |  | Basis | **Was:** Standard-Einstellungen für generate()/ask() (Temperatur, top_p, Beam Search, Wiederholungssperre …).<br>**Nutzen:** Einmal einstellen, überall gleich – auch im HTTP-Server.<br>**Wofür:** Sprachmodelle. |
 | `generation.max_new_tokens` | Ganzzahl | `50` | ≥ 1 | Basis | **Was:** Maximale Anzahl neu erzeugter Tokens.<br>**Nutzen:** Begrenzt Länge und Laufzeit.<br>**Wofür:** Je nach Anwendung. |
 | `generation.temperature` | Kommazahl | `1.0` | ≥ 0.0 | Basis | **Was:** Sampling-Temperatur (0 = immer das wahrscheinlichste Token).<br>**Nutzen:** Höher = kreativer/zufälliger, niedriger = fokussierter.<br>**Wofür:** Fakten: 0–0.3; kreatives Schreiben: 0.7–1.2. |
@@ -358,6 +391,13 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `workflow.search.method` | Text | `'none'` | Auswahl: none \| random \| grid \| evolution \| pso \| pbt \| tpe \| cmaes \| asha \| hyperband \| nsga2 \| island \| map_elites | Basis | **Was:** Suchverfahren.<br>**Nutzen:** Zufall ist überraschend stark; TPE und CMA-ES nutzen frühere Versuche gezielt; asha/hyperband sparen Rechenzeit durch frühes Aussortieren; PBT passt Hyperparameter während des Trainings an; nsga2 optimiert mehrere Ziele zugleich.<br>**Wofür:** Kleines Budget: random oder asha. Mittleres: tpe/evolution. Lange Läufe: pbt. Verlust gegen Größe: nsga2. |
 | `workflow.search.space` | Zuordnung (dict) | `{}` |  | Basis | **Was:** Suchraum: {pfad: [werte]} oder {pfad: {'min':…, 'max':…, 'log': true, 'type': 'int'}} (leer = automatisch).<br>**Nutzen:** Bestimmt, was variiert wird – jede Einstellung des Projekts ist möglich.<br>**Wofür:** z. B. {'training.optimizer.lr': {'min': 1e-4, 'max': 1e-2, 'log': true}, 'model.dropout': [0, 0.1]}. |
 | `workflow.search.auto_space` | Text | `'standard'` | Auswahl: basis \| standard \| erweitert \| experte \| komponenten | Basis | **Was:** Woraus der Suchraum entsteht, wenn 'space' leer ist.<br>**Nutzen:** Jede Einstellung beschreibt Typ, Bereich und Auswahl selbst – daraus wird der Raum abgeleitet (siehe projekt.search_space()); ungültige Werte fallen vorab heraus.<br>**Wofür:** standard; für Architektur-Suchen erweitert oder komponenten. |
+| `workflow.search.space_include` | Liste[Text] | `[]` |  | Fortgeschritten | **Was:** Automatischer Suchraum: nur diese Bereiche durchsuchen – Pfad-Präfixe oder Muster (leer = model, training).<br>**Nutzen:** Gezielt suchen, z. B. nur die Architektur oder nur den Optimierer.<br>**Wofür:** [] · ['model'] · ['training.optimizer', '**.dropout']. |
+| `workflow.search.space_exclude` | Liste[Text] | `[]` |  | Fortgeschritten | **Was:** Automatischer Suchraum: diese Bereiche zusätzlich auslassen (Pfad-Präfixe oder Muster).<br>**Nutzen:** Einstellungen festhalten, die nicht variiert werden sollen.<br>**Wofür:** [] · ['**.dropout']. |
+| `workflow.search.space_max_dims` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Automatischer Suchraum: höchstens so viele Dimensionen (die einfachsten Stufen zuerst; None = alle).<br>**Nutzen:** Kleine Budgets verteilen sich sonst auf zu viele Dimensionen.<br>**Wofür:** None; kleines Budget: 4–8. |
+| `workflow.search.space_range_factor` | Kommazahl | `10.0` | Bereich 1.01 … 1000000.0 | Experte | **Was:** Kommazahlen (Lernrate, Weight Decay …) logarithmisch von Wert/Faktor bis Wert·Faktor durchsuchen.<br>**Nutzen:** Größer = mutiger, kleiner = Feinsuche um den aktuellen Wert.<br>**Wofür:** 10 (eine Zehnerpotenz je Richtung); Feinsuche: 2–3. |
+| `workflow.search.space_unit_factor` | Kommazahl | `3.0` | Bereich 1.01 … 100.0 | Experte | **Was:** Anteile in [0, 1] (Dropout, Momentum …): 0 bis Faktor·Wert bzw. Abstand zu 1 geteilt/vervielfacht.<br>**Nutzen:** Wie weit Wahrscheinlichkeiten und Zerfallsraten variiert werden.<br>**Wofür:** 3. |
+| `workflow.search.space_int_factor` | Kommazahl | `2.0` | Bereich 1.01 … 64.0 | Experte | **Was:** Ganzzahlen und Breiten (Schichten, Köpfe, Batchgröße): Wert/Faktor, Wert, Wert·Faktor.<br>**Nutzen:** Größer = deutlich andere Modellgrößen pro Versuch.<br>**Wofür:** 2 (halb/doppelt). |
+| `workflow.search.space_max_choices` | Ganzzahl | `12` | Bereich 2 … 1000 | Experte | **Was:** Auswahl-Einstellungen mit mehr erlaubten Werten nicht durchsuchen (bei Komponenten: höchstens so viele Alternativen).<br>**Nutzen:** Riesige Auswahlen verdünnen die Suche.<br>**Wofür:** 12. |
 | `workflow.search.inherit_weights` | Ja/Nein | `True` |  | Basis | **Was:** evolution: Nachkommen erben die trainierten Gewichte des besseren Elternteils (auch bei anderer Breite/Tiefe, tensor.morph) und trainieren von dort weiter.<br>**Nutzen:** Mutationen müssen nicht von vorn lernen – jede Generation wird viel billiger bzw. kommt mit denselben Schritten weiter.<br>**Wofür:** an; aus für streng vergleichbare Einzelläufe. |
 | `workflow.search.trials` | Ganzzahl | `12` | ≥ 1 | Basis | **Was:** Anzahl Versuche (random/grid) bzw. Obergrenze.<br>**Nutzen:** Mehr Versuche = bessere Chancen, mehr Rechenzeit.<br>**Wofür:** 10–100. |
 | `workflow.search.population` | Ganzzahl | `6` | ≥ 2 | Basis | **Was:** Populations-/Schwarmgröße (evolution, pso, pbt).<br>**Nutzen:** Vielfalt der Suche.<br>**Wofür:** 4–20. |
@@ -392,6 +432,7 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 | `workflow.federated.dirichlet_alpha` | Kommazahl | `0.5` | ≥ 0.01 | Fortgeschritten | **Was:** Ungleichheit bei nicht_iid (klein = sehr ungleich).<br>**Nutzen:** Steuert die Datenverteilung.<br>**Wofür:** 0.1–1. |
 | `workflow.soup_runs` | Ganzzahl | `0` | ≥ 0 | Basis | **Was:** Model Soup: so viele Läufe vom selben Startpunkt (verschiedene Seeds) trainieren und Gewichte mitteln (0 = aus).<br>**Nutzen:** Mittelung mehrerer Läufe verbessert oft Genauigkeit und Robustheit ohne Mehrkosten bei der Nutzung (Wortsman et al. 2022).<br>**Wofür:** 3–8. |
 | `workflow.soup_mode` | Text | `'greedy'` | Auswahl: uniform \| greedy | Fortgeschritten | **Was:** Art der Mittelung.<br>**Nutzen:** greedy ist robuster.<br>**Wofür:** greedy. |
+| `workflow.assess` | Ja/Nein | `False` |  | Basis | **Was:** Am Ende bewerten wie unter 'evaluation' eingestellt (Project.assess: Bootstrap, Kreuzvalidierung …).<br>**Nutzen:** Ergebnis mit Streuung und Konfidenzintervall statt einer einzelnen Zahl.<br>**Wofür:** Vor Entscheidungen. |
 | `workflow.cross_validation` | Ganzzahl | `0` | ≥ 0 | Basis | **Was:** Zusätzlich k-fache Kreuzvalidierung als Bericht (0 = aus).<br>**Nutzen:** Ehrliche Schätzung der Generalisierung, zeigt die Streuung.<br>**Wofür:** Kleine Datensätze: 5. |
 | `workflow.compress_after_training` | Ja/Nein | `False` |  | Basis | **Was:** Nach dem Training komprimieren (compression.steps, sonst Empfehlung für deployment.main_target).<br>**Nutzen:** Fertiges Modell direkt verkleinert.<br>**Wofür:** Einsatz auf Geräten. |
 | `workflow.export_format` | Text | `'none'` | Auswahl: none \| export \| torchscript \| onnx \| state_dict | Basis | **Was:** Am Ende exportieren (none = nicht).<br>**Nutzen:** Fertige Datei für den Einsatz.<br>**Wofür:** export. |
@@ -430,6 +471,8 @@ hängen von der gewählten Komponente ab – siehe Abschnitt *Registries und Kom
 - [Optimierer (`optimizer`)](#registry-optimizer)
 - [Trainings-Paradigmen (`paradigm`)](#registry-paradigm)
 - [Lernraten-Zeitpläne (`scheduler`)](#registry-scheduler)
+- [Regler (Selbstoptimierung) (`controller`)](#registry-controller)
+- [Trainingsarten (`procedure`)](#registry-procedure)
 - [Logger-Ziele (`log_backend`)](#registry-log-backend)
 - [RL-Umgebungen (`environment`)](#registry-environment)
 - [Belohnungsterme (`reward`)](#registry-reward)
@@ -6775,6 +6818,271 @@ Fabrik-Signatur: `factory(args, optimizer, total_steps)`
 | `warmup_start_factor` | Kommazahl | `0.0` | Bereich 0.0 … 1.0 | Experte | **Was:** Startfaktor der Lernrate im Warmup (0 = bei 0 beginnen).<br>**Nutzen:** Sanfter oder härterer Start.<br>**Wofür:** 0–0.1. |
 | `min_lr_ratio` | Kommazahl | `0.0` | Bereich 0.0 … 1.0 | Fortgeschritten | **Was:** Untergrenze der Lernrate relativ zur Start-Lernrate.<br>**Nutzen:** Verhindert, dass das Training am Ende 'einfriert'.<br>**Wofür:** LLMs: 0.1. |
 | `expression` | Text | `'min(1, (step + 1) / max(1, warmup)) * 0.5 * (1 + cos(pi * p` |  | Basis | **Was:** Faktor auf die Lernrate als Formel von step, total, progress (0…1) und warmup.<br>**Nutzen:** Jeder Lernraten-Verlauf ohne Programmieren; die Formel bestimmt ihn vollständig.<br>**Wofür:** Standard: Aufwärmen + Kosinus. Zyklisch: 0.5 * (1 + cos(2 * pi * progress * 4)).<br>**Tipp:** Funktionen: abs(x), acos(x), amax(x), amin(x), asin(x), atan(x), atan2(a, b), ceil(x), clamp(a, b, c), cos(x), cosh(x), cube(x), erf(x), exp(x), expm1(x), floor(x), gauss(x), gelu(x), heaviside(x), hypot(a, b), log(x), log1p(x), logsigmoid(x), max(a, b), mean(x), min(a, b), pow(a, b), pwl(a, b), relu(x), round(x), sigmoid(x), sign(x), silu(x), sin(x), sinc(x), sinh(x), softplus(x), softsign(x), sqrt(x), square(x), std(x), sum(x), tan(x), tanh(x), tanhshrink(x), where(a, b, c); Konstanten: pi, e, tau. |
+
+
+### Registry `controller`
+
+<a id="registry-controller"></a>
+
+**Regler (Selbstoptimierung)** – Regler, die Einstellungen während des Trainings selbst nachführen. Passen Lernrate, Clipping, Regularisierung, Batchgröße und Verlust-Gewichte an den Verlauf an.
+
+Fabrik-Signatur: `factory(args) -> Controller (Callback mit Zugriff auf den Trainer)`
+
+#### `controller:lr_plateau` — Stufe Basis
+
+**Was:** Lernrate senken, wenn die Kennzahl stagniert (optional wieder anheben).
+
+**Nutzen:** Auf jeden Zeitplan aufsetzbar – fängt zu hohe Lernraten ab.
+
+**Wofür:** Fast immer sinnvoll.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `monitor` | Text | `'val_loss'` |  | Basis | **Was:** Beobachtete Metrik (z. B. val_loss, val_accuracy, val_f1, val_rmse – siehe training.metrics).<br>**Nutzen:** Kriterium für 'besser'.<br>**Wofür:** val_loss; unausgewogene Klassen: val_f1. |
+| `mode` | Text | `'auto'` | Auswahl: auto \| min \| max | Basis | **Was:** Richtung der Verbesserung.<br>**Nutzen:** Falsche Richtung = Abbruch genau beim besten Modell.<br>**Wofür:** auto. |
+| `patience` | Ganzzahl | `3` | ≥ 1 | Basis | **Was:** Prüfungen ohne Verbesserung, bevor die Lernrate sinkt.<br>**Nutzen:** Geduld gegen Rauschen.<br>**Wofür:** 2–5. |
+| `factor` | Kommazahl | `0.5` | Bereich 0.01 … 0.99 | Basis | **Was:** Faktor beim Senken.<br>**Nutzen:** Kleiner = stärkere Schritte.<br>**Wofür:** 0.3–0.7. |
+| `threshold` | Kommazahl | `0.001` | ≥ 0.0 | Fortgeschritten | **Was:** Relative Mindestverbesserung, die als Verbesserung zählt.<br>**Nutzen:** Ignoriert Rauschen.<br>**Wofür:** 1e-3. |
+| `cooldown` | Ganzzahl | `1` | ≥ 0 | Fortgeschritten | **Was:** Prüfungen Pause nach jeder Änderung.<br>**Nutzen:** Der Effekt einer Änderung braucht Zeit.<br>**Wofür:** 1–2. |
+| `increase_factor` | Kommazahl | `1.0` | Bereich 1.0 … 3.0 | Fortgeschritten | **Was:** Faktor zum Anheben, wenn es mehrere Prüfungen in Folge besser wird (1.0 = nie anheben).<br>**Nutzen:** Zu vorsichtige Lernraten werden wieder schneller.<br>**Wofür:** 1.0; mutig: 1.2. |
+| `increase_after` | Ganzzahl | `3` | ≥ 1 | Fortgeschritten | **Was:** Verbesserungen in Folge vor dem Anheben.<br>**Nutzen:** Nur bei stabil gutem Verlauf anheben.<br>**Wofür:** 3–5. |
+| `check_every_steps` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Ohne Validierung: alle n Schritte den Trainingsverlust prüfen (None = 5 × log_every_steps).<br>**Nutzen:** Auch Läufe ohne Validierungsdaten profitieren.<br>**Wofür:** None. |
+
+#### `controller:lr_hypergradient` — Stufe Fortgeschritten
+
+**Was:** Lernrate laufend aus der Gradientenrichtung nachführen (Hypergradient).
+
+**Nutzen:** Findet die passende Schrittweite selbst.
+
+**Wofür:** Wenn die Lernrate unklar ist; SGD/Adam.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `beta` | Kommazahl | `0.02` | Bereich 0.0 … 0.5 | Basis | **Was:** Anpassungsrate: Lernrate × (1 + beta · Kosinus aufeinanderfolgender Gradienten).<br>**Nutzen:** Gleiche Richtung → größere Schritte, Zickzack → kleinere.<br>**Wofür:** 0.01–0.05. |
+| `every` | Ganzzahl | `10` | ≥ 1 | Basis | **Was:** Alle n Schritte anpassen (dazwischen wird der Kosinus gemittelt).<br>**Nutzen:** Glättet Rauschen und spart Synchronisationen.<br>**Wofür:** 5–20. |
+| `sample` | Ganzzahl | `1024` | ≥ 16 | Fortgeschritten | **Was:** Stichprobe je Parameter-Tensor für den Kosinus (feste Zufallspositionen).<br>**Nutzen:** Wenig Speicher auch bei großen Modellen.<br>**Wofür:** 512–4096. |
+| `min_scale` | Kommazahl | `0.1` | Bereich 0.0001 … 1.0 | Fortgeschritten | **Was:** Untergrenze dieses Reglers (Faktor auf die Lernrate).<br>**Nutzen:** Begrenzt das Absenken.<br>**Wofür:** 0.1. |
+| `max_scale` | Kommazahl | `10.0` | ≥ 1.0 | Fortgeschritten | **Was:** Obergrenze dieses Reglers.<br>**Nutzen:** Begrenzt das Anheben.<br>**Wofür:** 3–10. |
+| `warmup_steps` | Ganzzahl | `20` | ≥ 0 | Fortgeschritten | **Was:** Erst nach so vielen Schritten anpassen.<br>**Nutzen:** Die ersten Gradienten sind wenig aussagekräftig.<br>**Wofür:** 20. |
+| `report_change` | Kommazahl | `0.1` | ≥ 0.0 | Fortgeschritten | **Was:** Erst protokollieren, wenn sich der Faktor seit der letzten Meldung um mehr als diesen Anteil geändert hat.<br>**Nutzen:** Viele kleine Schritte erscheinen als eine Meldung.<br>**Wofür:** 0.1. |
+
+#### `controller:auto_clip` — Stufe Basis
+
+**Was:** Gradienten-Grenze aus dem Verlauf der Normen (AutoClip).
+
+**Nutzen:** Keine feste Clipping-Grenze nötig; fängt Ausreißer ab.
+
+**Wofür:** Instabile Läufe, Transformer.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `percentile` | Kommazahl | `90.0` | Bereich 1.0 … 100.0 | Basis | **Was:** Perzentil der bisherigen Gradientennormen als Grenze.<br>**Nutzen:** 90 = nur Ausreißer begrenzen; 10 (AutoClip-Originalwert) = stark glätten.<br>**Wofür:** 90; stark: 10–25. |
+| `window` | Ganzzahl | `1000` | ≥ 10 | Fortgeschritten | **Was:** So viele jüngste Normen bilden die Grundlage.<br>**Nutzen:** Folgt Veränderungen im Lauf.<br>**Wofür:** 500–2000. |
+| `warmup_steps` | Ganzzahl | `25` | ≥ 1 | Fortgeschritten | **Was:** Erst nach so vielen gemessenen Normen begrenzen (vorher gilt die Einstellung).<br>**Nutzen:** Die Grenze braucht genug Werte.<br>**Wofür:** 25. |
+| `update_every` | Ganzzahl | `10` | ≥ 1 | Fortgeschritten | **Was:** Grenze alle n Schritte neu berechnen.<br>**Nutzen:** Spart Rechenzeit.<br>**Wofür:** 10. |
+| `min_norm` | Kommazahl | `0.0001` | ≥ 0.0 | Fortgeschritten | **Was:** Kleinste erlaubte Grenze.<br>**Nutzen:** Verhindert ein Abwürgen des Lernens.<br>**Wofür:** 1e-4. |
+| `report_change` | Kommazahl | `0.25` | ≥ 0.0 | Fortgeschritten | **Was:** Grenze nur protokollieren, wenn sie sich relativ um mehr als diesen Anteil ändert.<br>**Nutzen:** Hält das Anpassungsprotokoll kurz.<br>**Wofür:** 0.25. |
+
+#### `controller:regularization_adapt` — Stufe Basis
+
+**Was:** Dropout und Weight Decay nach der Generalisierungslücke anpassen.
+
+**Nutzen:** Mehr Regularisierung bei Überanpassung, weniger, wenn das Modell mehr lernen darf.
+
+**Wofür:** Mit Validierungsdaten.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `high_gap` | Kommazahl | `0.15` | ≥ 0.0 | Basis | **Was:** Relative Lücke (Validierung − Training) / Training, ab der mehr regularisiert wird.<br>**Nutzen:** Große Lücke = Überanpassung.<br>**Wofür:** 0.1–0.3. |
+| `low_gap` | Kommazahl | `0.02` | ≥ 0.0 | Basis | **Was:** Lücke, unter der wieder weniger regularisiert wird.<br>**Nutzen:** Kleine Lücke = Modell darf mehr lernen.<br>**Wofür:** 0.0–0.05. |
+| `dropout_step` | Kommazahl | `0.05` | Bereich 0.0 … 0.5 | Basis | **Was:** Änderung der Dropout-Rate je Anpassung.<br>**Nutzen:** Kleine Schritte wirken ruhiger.<br>**Wofür:** 0.05. |
+| `max_dropout` | Kommazahl | `0.5` | Bereich 0.0 … 0.95 | Basis | **Was:** Höchste Dropout-Rate.<br>**Nutzen:** Darüber lernt das Modell kaum noch.<br>**Wofür:** 0.5. |
+| `min_dropout` | Kommazahl | `0.0` | Bereich 0.0 … 0.95 | Fortgeschritten | **Was:** Niedrigste Dropout-Rate.<br>**Nutzen:** Untergrenze beim Lockern.<br>**Wofür:** 0.0. |
+| `weight_decay_factor` | Kommazahl | `1.5` | Bereich 1.0 … 10.0 | Basis | **Was:** Faktor auf Weight Decay je Anpassung (nur Gruppen mit Weight Decay > 0).<br>**Nutzen:** Stärkere Gewichtsstrafe bei Überanpassung.<br>**Wofür:** 1.5–2. |
+| `max_weight_decay` | Kommazahl | `0.5` | ≥ 0.0 | Basis | **Was:** Höchster Weight Decay.<br>**Nutzen:** Begrenzt die Strafe.<br>**Wofür:** 0.1–0.5. |
+| `min_weight_factor` | Kommazahl | `0.1` | Bereich 0.0 … 1.0 | Fortgeschritten | **Was:** Weight Decay sinkt höchstens auf diesen Anteil des eingestellten Werts.<br>**Nutzen:** Untergrenze beim Lockern.<br>**Wofür:** 0.1. |
+| `cooldown` | Ganzzahl | `1` | ≥ 0 | Fortgeschritten | **Was:** Prüfungen Pause nach jeder Änderung.<br>**Nutzen:** Die Wirkung braucht Zeit.<br>**Wofür:** 1. |
+
+#### `controller:batch_growth` — Stufe Fortgeschritten
+
+**Was:** Effektive Batchgröße bei Stillstand erhöhen statt die Lernrate zu senken.
+
+**Nutzen:** Ruhigere Gradienten und weniger Schritte für dieselben Daten.
+
+**Wofür:** Lange Läufe.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `monitor` | Text | `'val_loss'` |  | Basis | **Was:** Beobachtete Metrik (z. B. val_loss, val_accuracy, val_f1, val_rmse – siehe training.metrics).<br>**Nutzen:** Kriterium für 'besser'.<br>**Wofür:** val_loss; unausgewogene Klassen: val_f1. |
+| `mode` | Text | `'auto'` | Auswahl: auto \| min \| max | Basis | **Was:** Richtung der Verbesserung.<br>**Nutzen:** Falsche Richtung = Abbruch genau beim besten Modell.<br>**Wofür:** auto. |
+| `patience` | Ganzzahl | `3` | ≥ 1 | Basis | **Was:** Prüfungen ohne Verbesserung, bevor die Lernrate sinkt.<br>**Nutzen:** Geduld gegen Rauschen.<br>**Wofür:** 2–5. |
+| `factor` | Kommazahl | `0.5` | Bereich 0.01 … 0.99 | Basis | **Was:** Faktor beim Senken.<br>**Nutzen:** Kleiner = stärkere Schritte.<br>**Wofür:** 0.3–0.7. |
+| `threshold` | Kommazahl | `0.001` | ≥ 0.0 | Fortgeschritten | **Was:** Relative Mindestverbesserung, die als Verbesserung zählt.<br>**Nutzen:** Ignoriert Rauschen.<br>**Wofür:** 1e-3. |
+| `cooldown` | Ganzzahl | `1` | ≥ 0 | Fortgeschritten | **Was:** Prüfungen Pause nach jeder Änderung.<br>**Nutzen:** Der Effekt einer Änderung braucht Zeit.<br>**Wofür:** 1–2. |
+| `increase_factor` | Kommazahl | `1.0` | Bereich 1.0 … 3.0 | Fortgeschritten | **Was:** Faktor zum Anheben, wenn es mehrere Prüfungen in Folge besser wird (1.0 = nie anheben).<br>**Nutzen:** Zu vorsichtige Lernraten werden wieder schneller.<br>**Wofür:** 1.0; mutig: 1.2. |
+| `increase_after` | Ganzzahl | `3` | ≥ 1 | Fortgeschritten | **Was:** Verbesserungen in Folge vor dem Anheben.<br>**Nutzen:** Nur bei stabil gutem Verlauf anheben.<br>**Wofür:** 3–5. |
+| `check_every_steps` | Ganzzahl (oder None) | `None` | ≥ 1 | Fortgeschritten | **Was:** Ohne Validierung: alle n Schritte den Trainingsverlust prüfen (None = 5 × log_every_steps).<br>**Nutzen:** Auch Läufe ohne Validierungsdaten profitieren.<br>**Wofür:** None. |
+| `growth` | Ganzzahl | `2` | Bereich 2 … 8 | Basis | **Was:** Faktor, um den die effektive Batchgröße (Gradienten-Akkumulation) wächst.<br>**Nutzen:** Verdoppeln ist üblich.<br>**Wofür:** 2. |
+| `max_factor` | Ganzzahl | `8` | ≥ 2 | Basis | **Was:** Höchster Gesamtfaktor auf die Akkumulation.<br>**Nutzen:** Begrenzt Speicher-/Zeitbedarf je Schritt nicht, aber die Zahl der Beispiele je Schritt.<br>**Wofür:** 4–16. |
+| `lr_scaling` | Text | `'keine'` | Auswahl: keine \| wurzel \| linear | Basis | **Was:** Lernrate beim Wachsen mitziehen?<br>**Nutzen:** Bestimmt, ob das Wachsen die Schrittweite ersetzt.<br>**Wofür:** keine. |
+
+#### `controller:loss_balance` — Stufe Fortgeschritten
+
+**Was:** Gewichte mehrerer Verluste automatisch ausgleichen.
+
+**Nutzen:** Kein Verlust übertönt die anderen; Gewichte muss niemand raten.
+
+**Wofür:** Mit 2+ Verlusten (training.losses).
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `method` | Text | `'groesse'` | Auswahl: groesse \| tempo | Basis | **Was:** Ausgleichsverfahren.<br>**Nutzen:** Ein großer Verlust soll die übrigen nicht übertönen.<br>**Wofür:** groesse. |
+| `every` | Ganzzahl | `50` | ≥ 1 | Basis | **Was:** Gewichte alle n Schritte neu setzen.<br>**Nutzen:** Seltener = ruhiger.<br>**Wofür:** 20–100. |
+| `smoothing` | Kommazahl | `0.9` | Bereich 0.0 … 0.999 | Fortgeschritten | **Was:** Glättung der gemessenen Verlustwerte (gleitender Mittelwert).<br>**Nutzen:** Unterdrückt Rauschen.<br>**Wofür:** 0.9. |
+| `temperature` | Kommazahl | `2.0` | ≥ 0.1 | Fortgeschritten | **Was:** Temperatur der Tempo-Gewichtung (größer = gleichmäßiger).<br>**Nutzen:** Wie stark Unterschiede wirken.<br>**Wofür:** 2. |
+| `max_ratio` | Kommazahl | `10.0` | ≥ 1.0 | Fortgeschritten | **Was:** Größtes Verhältnis zweier Gewichte.<br>**Nutzen:** Kein Verlust wird ganz abgeschaltet.<br>**Wofür:** 10. |
+
+#### `controller:nan_backoff` — Stufe Basis
+
+**Was:** Nach NaN-Schritten oder Verlust-Spitzen die Lernrate senken, später zurück.
+
+**Nutzen:** Rettet instabile Läufe ohne Neustart.
+
+**Wofür:** Fast immer sinnvoll (kostet nichts).
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `factor` | Kommazahl | `0.5` | Bereich 0.01 … 0.99 | Basis | **Was:** Faktor auf die Lernrate nach NaN-Schritten oder Verlust-Spitzen.<br>**Nutzen:** Instabilität kommt meist von zu großen Schritten.<br>**Wofür:** 0.5. |
+| `recover_steps` | Ganzzahl | `200` | ≥ 1 | Basis | **Was:** Gute Schritte in Folge, bevor die Lernrate wieder eine Stufe steigt.<br>**Nutzen:** Nach der Krise zurück zum Plan.<br>**Wofür:** 100–500. |
+| `max_backoffs` | Ganzzahl | `6` | ≥ 1 | Fortgeschritten | **Was:** Höchstens so viele Absenk-Stufen.<br>**Nutzen:** Danach regeln nan_policy/max_skipped_steps.<br>**Wofür:** 6. |
+
+#### `controller:stop_hopeless` — Stufe Basis
+
+**Was:** Aussichtslose oder divergierende Läufe früh beenden.
+
+**Nutzen:** Spart Rechenzeit, besonders in Suchen.
+
+**Wofür:** Suchen, Evolution, viele Läufe.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `check_step` | Ganzzahl | `200` | ≥ 1 | Basis | **Was:** Ab diesem Schritt prüfen, ob der Lauf aussichtsreich ist.<br>**Nutzen:** Früh genug, um Zeit zu sparen; spät genug für einen fairen Vergleich.<br>**Wofür:** 100–1000. |
+| `min_drop` | Kommazahl | `0.01` | Bereich 0.0 … 1.0 | Basis | **Was:** Mindest-Rückgang des Trainingsverlusts seit Beginn (Anteil).<br>**Nutzen:** Lernt der Lauf nicht, wird er beendet.<br>**Wofür:** 0.01–0.05. |
+| `diverge_factor` | Kommazahl | `5.0` | ≥ 1.0 | Basis | **Was:** Abbruch, wenn der Verlust über das Vielfache des Startwerts steigt.<br>**Nutzen:** Divergenz früh erkennen.<br>**Wofür:** 3–10. |
+| `every` | Ganzzahl | `50` | ≥ 1 | Fortgeschritten | **Was:** Prüfabstand in Schritten.<br>**Nutzen:** Seltener = weniger Aufwand.<br>**Wofür:** 50. |
+
+
+### Registry `procedure`
+
+<a id="registry-procedure"></a>
+
+**Trainingsarten** – Ablauf des Trainings über den einzelnen Lauf hinaus. Mehrfachstart, Wachsen, Feinabstimmung, Halbüberwachung, Föderation, Destillation – auswählbar statt von Hand nachgebaut.
+
+Fabrik-Signatur: `factory(args) -> Procedure (run(projekt, train_data, val_data, hold_out_test) -> TrainResult)`
+
+#### `procedure:standard` — Stufe Basis
+
+**Was:** Ein normaler Trainingslauf.
+
+**Nutzen:** Einfach und reproduzierbar.
+
+**Wofür:** Standard.
+
+#### `procedure:selbstoptimierend` — Stufe Basis
+
+**Was:** Ein Lauf mit Reglern, die Lernrate, Clipping, Stabilität und Regularisierung nachführen.
+
+**Nutzen:** Weniger Raten bei Einstellungen; jede Anpassung steht im Ergebnis.
+
+**Wofür:** Neue Aufgaben, automatische Systeme.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `controllers` | Liste[Text] | `['lr_plateau', 'auto_clip', 'nan_backoff', 'regularization_a` |  | Basis | **Was:** Regler, wenn training.autopilot.controllers leer ist (eigene Auswahl dort hat Vorrang).<br>**Nutzen:** Empfohlene Mischung aus Lernrate, Clipping, Stabilität, Regularisierung.<br>**Wofür:** Standard lassen. |
+| `stop_hopeless` | Ja/Nein | `False` |  | Basis | **Was:** Zusätzlich aussichtslose Läufe früh beenden (Regler stop_hopeless).<br>**Nutzen:** Spart Rechenzeit.<br>**Wofür:** Suchen, viele Läufe. |
+
+#### `procedure:mehrfach` — Stufe Basis
+
+**Was:** Mehrere Starts mit verschiedenen Seeds; das beste Modell bleibt.
+
+**Nutzen:** Glück beim Startpunkt wird ausgeglichen.
+
+**Wofür:** Kleine Datensätze, wichtige Modelle.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `runs` | Ganzzahl | `3` | Bereich 2 … 50 | Basis | **Was:** Anzahl Starts mit verschiedenen Seeds.<br>**Nutzen:** Glück beim Startpunkt zählt bei kleinen Daten viel.<br>**Wofür:** 3–5. |
+| `seed_step` | Ganzzahl | `1` | ≥ 1 | Fortgeschritten | **Was:** Abstand der Seeds (training.seed + i · Schritt).<br>**Nutzen:** Reproduzierbar verschiedene Starts.<br>**Wofür:** 1. |
+| `criterion` | Text | `'bester_wert'` | Auswahl: bester_wert \| endwert | Basis | **Was:** Woran der beste Lauf erkannt wird.<br>**Nutzen:** Mit Early Stopping/restore_best ist bester_wert passend.<br>**Wofür:** bester_wert. |
+
+#### `procedure:fortschreitend` — Stufe Fortgeschritten
+
+**Was:** Erst kleine Modelle trainieren, dann zum eingestellten Modell wachsen (Gewichte werden geerbt).
+
+**Nutzen:** Spart Rechenzeit gegenüber dem großen Modell von Anfang an.
+
+**Wofür:** Große Modelle, knappe Rechenzeit.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `stages` | Ganzzahl | `2` | Bereich 2 … 5 | Basis | **Was:** Anzahl Stufen (die letzte ist das eingestellte Modell).<br>**Nutzen:** Mehr Stufen = sanfteres Wachsen.<br>**Wofür:** 2–3. |
+| `start_width` | Kommazahl | `0.5` | Bereich 0.1 … 1.0 | Basis | **Was:** Breite der ersten Stufe (Anteil der eingestellten Breite).<br>**Nutzen:** Kleine Modelle lernen das Grobe billig.<br>**Wofür:** 0.5. |
+| `start_depth` | Kommazahl | `0.5` | Bereich 0.1 … 1.0 | Basis | **Was:** Tiefe der ersten Stufe (Anteil der Schichten).<br>**Nutzen:** Weniger Schichten = schneller.<br>**Wofür:** 0.5. |
+| `first_share` | Kommazahl | `0.3` | Bereich 0.05 … 0.9 | Basis | **Was:** Anteil der Trainingsschritte für alle Stufen vor der letzten.<br>**Nutzen:** Rest bekommt das volle Modell.<br>**Wofür:** 0.2–0.4. |
+| `deeper` | Text | `'copy'` | Auswahl: copy \| init | Fortgeschritten | **Was:** Wie neu hinzukommende Schichten beginnen.<br>**Nutzen:** copy erhält mehr vom Gelernten.<br>**Wofür:** copy. |
+
+#### `procedure:feinabstimmung` — Stufe Basis
+
+**Was:** Gewichte aus einem gespeicherten Projekt übernehmen und vorsichtig weitertrainieren.
+
+**Nutzen:** Vorwissen nutzen statt von vorn zu lernen.
+
+**Wofür:** Ähnliche Aufgabe schon gelöst, wenig neue Daten.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `source` | Text (oder None) | `None` |  | Basis | **Was:** Gespeichertes Projekt (Ordner) oder Gewichtsdatei, deren Gewichte übernommen werden.<br>**Nutzen:** Startpunkt der Feinabstimmung – passende Tensoren werden kopiert, andere angepasst (tensor.morph).<br>**Wofür:** Pflicht. |
+| `lr_factor` | Kommazahl | `0.1` | Bereich 0.0001 … 1.0 | Basis | **Was:** Faktor auf die Lernrate während der Feinabstimmung.<br>**Nutzen:** Kleine Schritte bewahren das Gelernte.<br>**Wofür:** 0.05–0.3. |
+| `freeze` | Text | `'nichts'` | Auswahl: nichts \| rumpf \| schrittweise | Basis | **Was:** Was eingefroren wird.<br>**Nutzen:** Wenige Daten: mehr einfrieren.<br>**Wofür:** nichts; wenig Daten: rumpf. |
+| `layerwise_decay` | Kommazahl (oder None) | `None` | Bereich 0.1 … 1.0 | Basis | **Was:** Schichtweiser Lernraten-Abfall (LLRD) während der Feinabstimmung (None = wie eingestellt).<br>**Nutzen:** Frühe Schichten lernen langsamer.<br>**Wofür:** 0.7–0.9. |
+| `deeper` | Text | `'copy'` | Auswahl: copy \| init | Fortgeschritten | **Was:** Falls das Modell tiefer ist als die Quelle.<br>**Wofür:** copy. |
+
+#### `procedure:halbueberwacht` — Stufe Fortgeschritten
+
+**Was:** Normal trainieren, dann unbeschriftete Daten mit sicheren Vorhersagen dazunehmen (Self-Training).
+
+**Nutzen:** Nutzt Daten ohne Labels.
+
+**Wofür:** Wenige Labels, viele unbeschriftete Beispiele.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `threshold` | Kommazahl | `0.95` | Bereich 0.5 … 0.9999 | Basis | **Was:** Mindest-Wahrscheinlichkeit, ab der eine Vorhersage als Label übernommen wird.<br>**Nutzen:** Hoch = wenige, aber verlässliche Pseudo-Labels.<br>**Wofür:** 0.9–0.98. |
+| `rounds` | Ganzzahl | `1` | Bereich 1 … 10 | Basis | **Was:** Runden aus Vorhersagen und Nachtrainieren.<br>**Nutzen:** Mehr Runden übernehmen schrittweise mehr Beispiele.<br>**Wofür:** 1–3. |
+
+#### `procedure:foederiert` — Stufe Fortgeschritten
+
+**Was:** Föderiertes Lernen mit simulierten Teilnehmern (Einstellungen: workflow.federated).
+
+**Nutzen:** Daten bleiben bei den Teilnehmern; nur Gewichte werden gemittelt.
+
+**Wofür:** Verteilte, private Daten.
+
+#### `procedure:destillation` — Stufe Fortgeschritten
+
+**Was:** Erst einen größeren Lehrer trainieren (oder laden), dann dieses Modell von ihm lernen lassen.
+
+**Nutzen:** Kleine Modelle werden besser als allein trainiert.
+
+**Wofür:** Kleines Zielmodell für Geräte.
+
+| Pfad | Typ | Standard | Regeln | Stufe | Beschreibung |
+|---|---|---|---|---|---|
+| `teacher` | Text (oder None) | `None` |  | Basis | **Was:** Gespeichertes Lehrer-Projekt (Ordner). None = einen breiteren Lehrer zuerst selbst trainieren.<br>**Nutzen:** Der Lehrer gibt weiche Ziele vor, von denen dieses Modell lernt.<br>**Wofür:** None oder ein vorhandenes Projekt. |
+| `teacher_width` | Kommazahl | `2.0` | Bereich 1.0 … 8.0 | Basis | **Was:** Breite des selbst trainierten Lehrers (Vielfaches dieses Modells).<br>**Nutzen:** Größerer Lehrer = mehr Wissen.<br>**Wofür:** 2–4. |
+| `teacher_steps` | Ganzzahl (oder None) | `None` | ≥ 1 | Basis | **Was:** Trainingsschritte des Lehrers (None = wie dieses Training).<br>**Wofür:** None. |
+| `temperature` | Kommazahl | `2.0` | ≥ 0.1 | Basis | **Was:** Temperatur der weichen Ziele.<br>**Nutzen:** Höher = mehr Information über Ähnlichkeiten.<br>**Wofür:** 2–4. |
+| `alpha` | Kommazahl | `0.7` | Bereich 0.0 … 1.0 | Basis | **Was:** Anteil des Lehrer-Verlusts (Rest: echte Labels).<br>**Wofür:** 0.5–0.9. |
 
 
 ### Registry `log_backend`

@@ -1,65 +1,96 @@
-# Automatische Prüfungen für jeden Pull Request und jeden Push auf den Hauptzweig.
-# Läuft mit der CPU-Version von PyTorch (keine GPU nötig).
+# Automatische Prüfungen – bewusst sparsam, damit GitHub Actions nicht mehr rechnet als nötig.
+#
+# Standard (Pull Requests und Pushes auf main – nur, wenn sich Code, Tests oder Paketdaten ändern):
+#   EIN Job: ruff + die schnellen Tests (ohne Marker "slow") auf Python 3.12 mit PyTorch für die CPU,
+#   höchstens 2 Rechen-Threads. Entwurfs-PRs (Draft) werden übersprungen; "Ready for review" startet den Lauf.
+#   Ein neuer Push bricht den laufenden Lauf desselben Zweigs ab.
+#
+# Alles Weitere nur von Hand: Actions → Tests → "Run workflow", Auswahl "umfang":
+#   schnell     – wie der Standard
+#   voll        – alle Tests inklusive "slow" (lange Trainings, mehrere Prozesse, Quantisierung)
+#   alt         – älteste unterstützte PyTorch-Versionen (2.3.1, dann 2.5.1 – nacheinander, nicht parallel)
+#   browser     – Editor-Test in Chromium (Playwright)
+#   sicherheit  – Abhängigkeiten mit pip-audit prüfen
+#   alles       – alles oben Genannte
+#
+# Lokal: `pytest -m "not slow"` (schnell) bzw. `pytest` (alles).
 name: Tests
 
 on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "ki_baukasten/**"
+      - "tests/**"
+      - "pyproject.toml"
+      - ".github/workflows/tests.yml"
   push:
     branches: [main, master]
-  pull_request:
+    paths:
+      - "ki_baukasten/**"
+      - "tests/**"
+      - "pyproject.toml"
+      - ".github/workflows/tests.yml"
   workflow_dispatch:
+    inputs:
+      umfang:
+        description: "Welche Prüfungen?"
+        type: choice
+        default: schnell
+        options: [schnell, voll, alt, browser, sicherheit, alles]
+
+permissions:
+  contents: read
 
 concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  OMP_NUM_THREADS: "2"
+  MKL_NUM_THREADS: "2"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
 jobs:
-  lint:
+  pruefen:
+    name: ruff + Tests
+    if: >-
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+      || github.event_name == 'push'
+      || contains(fromJSON('["schnell", "voll", "alles"]'), inputs.umfang)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install ruff
-      - name: ruff (Konfiguration in pyproject.toml)
-        run: ruff check ki_baukasten tests
-
-  pytest:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.10", "3.12"]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-          cache: pip
       - name: Abhängigkeiten installieren (PyTorch CPU)
         run: |
-          python -m pip install --upgrade pip
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install -e ".[yaml,dev]"
-      - name: Tests (mit Abdeckung)
-        run: pytest -q --cov=ki_baukasten --cov-report=term --cov-report=xml
-      - name: Abdeckung als Artefakt
-        if: matrix.python-version == '3.12'
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-xml
-          path: coverage.xml
+      - name: ruff (Konfiguration in pyproject.toml)
+        run: ruff check ki_baukasten tests
+      - name: Tests
+        env:
+          UMFANG: ${{ inputs.umfang }}
+        run: |
+          if [ "$UMFANG" = "voll" ] || [ "$UMFANG" = "alles" ]; then
+            pytest -q
+          else
+            pytest -q -m "not slow"
+          fi
 
-  # Älteste zugesagte PyTorch-Version (torch>=2.3): Fehler hier zeigen, wo neuere APIs ungeschützt genutzt werden.
-  pytest-torch-alt:
+  # Älteste zugesagte PyTorch-Version (torch>=2.3): zeigt, wo neuere APIs ungeschützt genutzt werden.
+  pytorch-alt:
+    if: github.event_name == 'workflow_dispatch' && (inputs.umfang == 'alt' || inputs.umfang == 'alles')
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     continue-on-error: true
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         torch: ["2.3.1", "2.5.1"]
     steps:
@@ -70,17 +101,15 @@ jobs:
           cache: pip
       - name: Abhängigkeiten installieren
         run: |
-          python -m pip install --upgrade pip
           pip install "numpy<2" "torch==${{ matrix.torch }}" --index-url https://download.pytorch.org/whl/cpu
           pip install -e ".[yaml,dev]"
-      # Ohne -x: ein Lauf zeigt alle Unverträglichkeiten der alten Version auf einmal.
-      - run: pytest -q --maxfail=30
+      - run: pytest -q -m "not slow" --maxfail=30
 
-  # Browser-Test des KI-Editors (Drag-and-drop in echtem Chromium). Eigener Job, damit ein Problem mit dem Browser-Download
-  # die übrigen Prüfungen nicht rot färbt; ohne Playwright wird der Test lokal übersprungen.
+  # Browser-Test des KI-Editors (Drag-and-drop in echtem Chromium).
   editor-browser:
+    if: github.event_name == 'workflow_dispatch' && (inputs.umfang == 'browser' || inputs.umfang == 'alles')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
@@ -93,7 +122,6 @@ jobs:
           node-version: "20"
       - name: Abhängigkeiten installieren (PyTorch CPU, Playwright + Chromium)
         run: |
-          python -m pip install --upgrade pip
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install -e ".[yaml,dev]"
           npm install --no-save playwright
@@ -102,8 +130,9 @@ jobs:
         run: pytest -q -rs tests/test_round7_editor_browser.py
 
   sicherheit:
+    if: github.event_name == 'workflow_dispatch' && (inputs.umfang == 'sicherheit' || inputs.umfang == 'alles')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4

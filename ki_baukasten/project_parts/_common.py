@@ -26,7 +26,7 @@ def _numbers(d: Any) -> dict[str, Any]:
 _STRUCTURE_MEMORY = ("param_dtype", "quantization", "quant_bits", "quant_group_size", "quant_skip", "quant_only",
                      "quant_compute_dtype", "quant_targets", "lora")
 _KEEP_MODEL = {"inference", "generation", "deployment", "goals", "workflow", "compression", "runtime", "name", "description",
-               "domain", "output_dir"}
+               "domain", "output_dir", "evaluation", "execution"}
 
 
 def _changed_tops(a: dict, b: dict) -> list[str]:

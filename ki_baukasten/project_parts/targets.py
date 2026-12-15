@@ -291,6 +291,7 @@ class TargetsMixin:
             sp._bundle = self._bundle
         args = {"temperature": temperature, "alpha": alpha, "kd_loss": kd_loss, "feature_weight": feature_weight}
         sp.config.training.paradigm = {"name": "distillation", "args": args}
+        sp.config.training.procedure = "standard"         # der Schüler lernt in einem Lauf vom Lehrer
         if steps is not None:
             sp.config.training.max_steps = steps
         sp._teacher = teacher

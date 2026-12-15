@@ -366,6 +366,69 @@ def _reference(c: _Ctx):
                      "training.paradigm.reference = 'auto'", {"training.paradigm.reference": "auto"})
 
 
+# ---------------------------------------------------------------------------------------------- KB-31x Trainingsarten, Regler, Umsetzung
+def _controller_names(c: _Ctx) -> list[str]:
+    """Namen der aktiven Regler: ``training.autopilot.controllers`` – oder die der Trainingsart ``selbstoptimierend``,
+    wenn die Liste leer ist (wie ``training.autopilot.build_controllers``)."""
+    names = [getattr(s, "name", s) for s in (c.get("training.autopilot.controllers") or [])]
+    if not names and c.name("training.procedure") == "selbstoptimierend":
+        names = list(c.get("training.procedure.controllers") or [])
+        if c.get("training.procedure.stop_hopeless"):
+            names.append("stop_hopeless")
+    return [str(n) for n in names]
+
+
+@rule("KB-310", "Feinabstimmung ohne Quelle", paths=("training.procedure", "training.procedure.source"),
+      why="Die Trainingsart 'feinabstimmung' übernimmt die Gewichte eines vorhandenen Modells und trainiert sie "
+          "behutsam weiter – ohne Quelle gibt es nichts zu übernehmen.",
+      fix="training.procedure.source = Ordner eines gespeicherten Projekts oder Gewichtsdatei")
+def _finetune_source(c: _Ctx):
+    if c.name("training.procedure") == "feinabstimmung" and not c.get("training.procedure.source"):
+        return issue("training.procedure.source", "Trainingsart 'feinabstimmung' ohne Quelle.")
+
+
+@rule("KB-311", "Lernrate wird bei Stillstand doppelt gesenkt", paths=("training.autopilot.controllers",
+                                                                       "training.scheduler"), severity="warnung",
+      why="Der Regler 'lr_plateau' und der Scheduler 'plateau' senken beide die Lernrate, sobald die Kennzahl "
+          "stagniert – zusammen fällt sie doppelt so schnell und das Training friert früh ein.",
+      fix="nur eines von beiden verwenden (Regler entfernen oder einen anderen Scheduler wählen)")
+def _double_plateau(c: _Ctx):
+    if c.name("training.scheduler") == "plateau" and "lr_plateau" in _controller_names(c):
+        return issue("training.autopilot.controllers", "Regler 'lr_plateau' und Scheduler 'plateau' zugleich.",
+                     "training.scheduler = 'cosine' oder den Regler 'lr_plateau' entfernen")
+
+
+@rule("KB-312", "Selbstoptimierende Trainingsart ohne Regler", paths=("training.procedure.controllers",),
+      severity="warnung",
+      why="Die Trainingsart 'selbstoptimierend' wirkt nur über ihre Regler – ohne Regler läuft ein normales Training.",
+      fix="training.procedure.controllers = ['lr_plateau', 'auto_clip', 'nan_backoff', 'regularization_adapt']")
+def _self_opt_empty(c: _Ctx):
+    if (c.name("training.procedure") == "selbstoptimierend" and not c.get("training.procedure.controllers")
+            and not c.get("training.procedure.stop_hopeless") and not c.get("training.autopilot.controllers")):
+        return issue("training.procedure.controllers", "Keine Regler ausgewählt.")
+
+
+@rule("KB-313", "Regler für Verlust-Gewichte braucht mehrere Verluste", paths=("training.autopilot.controllers",
+                                                                               "training.losses"), severity="hinweis",
+      why="'loss_balance' gleicht die Gewichte mehrerer Verluste aus – bei einem einzigen Verlust gibt es nichts "
+          "auszugleichen.",
+      fix="weitere Verluste in training.losses eintragen oder den Regler entfernen")
+def _loss_balance(c: _Ctx):
+    if "loss_balance" in _controller_names(c) and len(c.get("training.losses") or []) < 2:
+        return issue("training.autopilot.controllers", "'loss_balance' mit höchstens einem Verlust.")
+
+
+@rule("KB-314", "MC-Dropout läuft immer direkt", paths=("inference.uncertainty", "execution.backend"),
+      severity="hinweis",
+      why="MC-Dropout braucht das Modell im Trainingsmodus und viele Durchläufe mit Zufall – eine kompilierte, "
+          "exportierte oder quantisierte Form kann das nicht abbilden.",
+      fix="für Unsicherheiten execution.backend = 'eager' lassen; die anderen Vorhersagen nutzen die Umsetzung weiter")
+def _mc_execution(c: _Ctx):
+    if c.get("inference.uncertainty") in ("mc_dropout", "beides") and c.get("execution.backend", "eager") != "eager":
+        return issue("execution.backend", f"Unsicherheit per MC-Dropout ignoriert execution.backend = "
+                     f"'{c.get('execution.backend')}'.")
+
+
 # ---------------------------------------------------------------------------------------------- KB-22x Angaben der Bausteine
 def _chosen_components(c: _Ctx) -> list[tuple[str, str, str, Any]]:
     """(Pfad, Registry, Name, Registry-Eintrag) jeder gewählten Komponente der Konfiguration (je Prüfung einmal)."""

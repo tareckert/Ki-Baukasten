@@ -22,6 +22,8 @@ Gliederung
 from __future__ import annotations
 
 from ..core import (BaseConfig, ComponentListParam, ComponentParam, Level, NestedParam, Param, T)
+from .autopilot import AutopilotConfig
+from . import procedures  # noqa: F401  (Registry 'procedure' für training.procedure)
 from .distributed import DistributedConfig
 from .logger import LoggingConfig
 
@@ -375,6 +377,19 @@ class TrainingConfig(BaseConfig):
     logging = NestedParam(LoggingConfig, group="Ablauf")
     callbacks = ComponentListParam("callback", group="Ablauf", tooltip=T(
         "Callbacks (Early Stopping, Checkpoints, Logger ...).", "Erweitern den Trainingsablauf.", "Nach Bedarf."))
+    procedure = ComponentParam("procedure", "standard", group="Trainingsart", tooltip=T(
+        "Trainingsart: standard · selbstoptimierend · mehrfach · fortschreitend · feinabstimmung · halbueberwacht · "
+        "foederiert · destillation.",
+        "Legt den Ablauf über den einzelnen Lauf hinaus fest (Mehrfachstart, Wachsen, Feinabstimmung …).",
+        "standard; siehe ki_baukasten.training.procedures."))
+    autopilot = NestedParam(AutopilotConfig, group="Selbstoptimierung", tooltip=T(
+        "Selbstoptimierung: Regler führen Lernrate, Clipping, Regularisierung, Batchgröße und Verlust-Gewichte "
+        "während des Trainings nach.", "Feste Werte passen selten über den ganzen Lauf.",
+        "Technik 'autopilot' oder Trainingsart 'selbstoptimierend' wählt eine empfohlene Auswahl."))
+    result_macs_max_params = Param(200_000_000, type=int, min=0, group="Ablauf", level=Level.EXPERT, tooltip=T(
+        "Rechenaufwand (MACs je Beispiel) im Trainingsergebnis nur bis zu dieser Parameterzahl messen (0 = nie).",
+        "Das Zählen läuft einmal am Ende des Trainings und kostet bei sehr großen Modellen spürbar Zeit.",
+        "200 Mio.; für schnelle Läufe: 0."), on=0)
     seed = Param(42, type=int, nullable=True, group="Ablauf", tooltip=T(
         "Zufalls-Seed (None = nicht setzen).", "Reproduzierbare Ergebnisse.", "Für Vergleiche immer setzen."))
     deterministic = Param(False, group="Ablauf", level=Level.EXPERT, tooltip=T(
