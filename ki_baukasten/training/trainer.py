@@ -47,7 +47,7 @@ from ..memory import MemoryConfig, MemoryManager
 from ..memory.execution import batch_len, free_memory, is_oom, split_batch
 from .config import TrainingConfig
 from ..core.runtime import numerics_state, restore_numerics
-from .step_diagnosis import DIAGNOSE_TYPES, first_step_diagnosis
+from .step_diagnosis import DIAGNOSE_TYPES, diagnosis_code, first_step_diagnosis
 from .data_utils import (CurriculumSampler, TokenBudgetBatchSampler, as_dataset, batched_difficulties, class_weight_tensor,
                          collate, find_collate, make_loader, sequence_lengths, split_dataset, to_device)
 from .distributed import DistributedContext
@@ -214,7 +214,16 @@ class Trainer:
         self._build_optimizers()
         self.schedulers: dict[str, Any] = {}
         self.ema = EMA(self.model, self.cfg.ema.decay, self.cfg.ema.warmup) if self.cfg.ema.enabled else None
-        self.callbacks = [spec.build() for spec in self.cfg.callbacks] + list(callbacks or [])
+        #: Laufzeitwerte der Regler (``training.autopilot``): überdecken Einstellungen nur in diesem Trainer –
+        #: ``lr_scale`` (Gesamtfaktor auf die Lernrate), ``max_norm``/``clip_mode`` (Clipping),
+        #: ``accumulation_factor`` (effektive Batchgröße). Die Konfiguration selbst bleibt unverändert.
+        self.live: dict[str, Any] = {}
+        #: Protokoll aller Anpassungen der Regler: ``{"step", "controller", "setting", "old", "new", "reason"}``
+        self.adjustments: list[dict[str, Any]] = []
+        from .autopilot import build_controllers
+
+        self.controllers = build_controllers(self.cfg)
+        self.callbacks = [spec.build() for spec in self.cfg.callbacks] + self.controllers + list(callbacks or [])
         self.global_step = 0
         self.epoch = 0
         self.total_steps = 0
@@ -222,6 +231,8 @@ class Trainer:
         self._difficulty_cache: dict[tuple, list[float]] = {}
         self.history: list[dict[str, Any]] = []
         self.should_stop = False
+        #: Warum das letzte Training endete: max_steps · epochs · time_limit · early_stopping · nan · user · callback
+        self.stop_reason: str | None = None
         self.skipped_steps = 0          # wegen NaN/Inf übersprungene Schritte (für Project.diagnose)
         self.loss_spikes = 0            # erkannte Verlust-Spitzen
         self._micro: dict[str, int] = defaultdict(int)
@@ -248,6 +259,8 @@ class Trainer:
         self._la_count: dict[str, int] = defaultdict(int)
         self._dp_sum: dict[int, torch.Tensor] = {}
         self._collector: Any = None              # sammelt Vorhersagen während evaluate() (Metriken)
+        #: Vorhersagen + Ziele der letzten Auswertung (``metrics.Collector``) – für Bootstrap-Intervalle (assess)
+        self.last_collector: Any = None
         self.class_weight: torch.Tensor | None = None
         self._warned_metrics: set[str] = set()
         self.val_data: Any = None
@@ -271,8 +284,8 @@ class Trainer:
 
     @property
     def accumulation(self) -> int:
-        """Effektive Akkumulationsschritte (Einstellung × automatische Batch-Teilung)."""
-        return self.cfg.gradient_accumulation_steps * self._split
+        """Effektive Akkumulationsschritte (Einstellung × automatische Batch-Teilung × Regler ``batch_growth``)."""
+        return self.cfg.gradient_accumulation_steps * self._split * int(self.live.get("accumulation_factor", 1))
 
     @property
     def module(self) -> nn.Module:
@@ -311,6 +324,22 @@ class Trainer:
     def log(self, text: str, kind: str = "info") -> None:
         """Meldung an alle Logger-Ziele (``kind``: info, warnung, eval, fortschritt, detail, debug)."""
         self.logger.message(kind, text)
+
+    def record_adjustment(self, controller: str, setting: str, old: Any, new: Any, reason: str) -> dict[str, Any]:
+        """Eine Anpassung eines Reglers protokollieren (``trainer.adjustments``, Protokoll, ``TrainResult``)."""
+        def plain(v: Any) -> Any:
+            return float(v) if isinstance(v, torch.Tensor) else v
+
+        entry = {"step": self.global_step, "controller": controller, "setting": setting, "old": plain(old),
+                 "new": plain(new), "reason": reason}
+        self.adjustments.append(entry)
+        ap = getattr(self.cfg, "autopilot", None)
+        if ap is None or ap.log_adjustments:
+            def fmt(v: Any) -> str:
+                return f"{v:.4g}" if isinstance(v, float) else str(v)
+
+            self.log(f"  ⚙ Autopilot [{controller}] {setting}: {fmt(entry['old'])} → {fmt(entry['new'])} – {reason}")
+        return entry
 
     def _layer_scale(self, name: str, n_layers: int) -> float:
         d = self.cfg.layerwise_lr_decay
@@ -634,6 +663,7 @@ class Trainer:
     def _handle_nan(self, key: str, what: str) -> bool:
         policy = self.cfg.nan_policy
         if policy == "raise":
+            self.stop_reason = "nan"
             raise TrainingError(f"{what} ist NaN/Inf (Schritt {self.global_step}). Tipp: Lernrate senken, "
                                 f"Clipping aktivieren, bf16 statt fp16.")
         if policy == "skip":
@@ -662,18 +692,21 @@ class Trainer:
         grads = [p for p in params if p.grad is not None]
         if not grads:
             return True, None
-        total = torch.nn.utils.clip_grad_norm_(grads, c.max_norm, norm_type=c.norm_type, foreach=True)
+        total = torch.nn.utils.clip_grad_norm_(grads, self.live.get("max_norm", c.max_norm), norm_type=c.norm_type,
+                                               foreach=True)
         value = float(total)
         return math.isfinite(value), value
 
     def _clip(self, params: list[nn.Parameter]) -> float | None:
         c = self.cfg.gradient_clipping
+        mode = self.live.get("clip_mode", c.mode)
         grads = [p for p in params if p.grad is not None]
-        if not grads or c.mode == "none":
+        if not grads or mode == "none":
             return None
-        if c.mode == "norm":
-            return float(torch.nn.utils.clip_grad_norm_(grads, c.max_norm, norm_type=c.norm_type))
-        if c.mode == "value":
+        if mode == "norm":
+            return float(torch.nn.utils.clip_grad_norm_(grads, self.live.get("max_norm", c.max_norm),
+                                                        norm_type=c.norm_type))
+        if mode == "value":
             torch.nn.utils.clip_grad_value_(grads, c.clip_value)
             return None
         for p in grads:  # AGC: ‖g‖ ≤ ratio·‖w‖ je Ausgabeeinheit
@@ -696,11 +729,11 @@ class Trainer:
             self.scaler.unscale_(opt)
         r = self.cfg.regularization
         ox = self.cfg.optimizer_extras
-        gc = self.cfg.gradient_clipping
+        clip_mode = self.live.get("clip_mode", self.cfg.gradient_clipping.mode)
         modifies = ox.gradient_centralization or ox.grokfast_alpha is not None or r.gradient_noise_std > 0
         sam = r.sam_rho > 0 and closure is not None
         grad_norm: float | None = None
-        if gc.mode == "norm" and not modifies and not sam:
+        if clip_mode == "norm" and not modifies and not sam:
             # häufigster Fall: Norm berechnen, prüfen und begrenzen in einem Durchgang – eine Synchronisation
             finite, grad_norm = self._clip_norm(params)
         else:
@@ -721,7 +754,7 @@ class Trainer:
             self._sam(params, closure, r.sam_rho)
             if self.cfg.nan_policy != "ignore" and not self._grads_finite(params):
                 return self._handle_nan(key, "SAM-Gradient")
-        if gc.mode != "norm" or modifies or sam:
+        if clip_mode != "norm" or modifies or sam:
             self._modify_gradients(params)
             if r.gradient_noise_std > 0:
                 std = r.gradient_noise_std / (1 + self.global_step) ** r.gradient_noise_decay
@@ -989,6 +1022,7 @@ class Trainer:
                 steps_per_epoch = min(steps_per_epoch, c.steps_per_epoch)
         epoch_cap = c.steps_per_epoch if (c.steps_per_epoch or n_batches is None) else None
         stream = n_batches is None
+        self.stop_reason = None
         if extend:
             self.should_stop = False
             self.total_steps = self.global_step + (c.max_steps or c.epochs * steps_per_epoch)
@@ -1089,6 +1123,11 @@ class Trainer:
                 cb.on_epoch_end(self, epoch - 1, epoch_metrics)
             if c.max_steps is None and epoch >= epoch_limit:
                 break
+        if self.stop_reason is None:
+            if self.should_stop:
+                self.stop_reason = "callback"          # ein Callback (oder Code) hat ohne Grund gestoppt
+            else:
+                self.stop_reason = "max_steps" if c.max_steps is not None else "epochs"
         self._opt_eval()                           # Schedule-Free: die Endgewichte sind der Mittelwert x
         self.final_weights = self._resolve_final_weights()
         if self.final_weights == "ema":
@@ -1126,7 +1165,8 @@ class Trainer:
                 if mc.oom_strategy != "batch_teilen" or not is_oom(exc) or self._split >= min(mc.oom_max_splits, n):
                     if (not self._first_step_done and isinstance(exc, DIAGNOSE_TYPES) and not is_oom(exc)
                             and not isinstance(exc, KIBaukastenError)):
-                        raise CompositionError(first_step_diagnosis(self, batch, exc)) from exc
+                        code, paths = diagnosis_code(str(exc))
+                        raise CompositionError(first_step_diagnosis(self, batch, exc), code, paths) from exc
                     raise
                 self.zero_grad()
                 self._micro.clear()
@@ -1259,8 +1299,9 @@ class Trainer:
                     # Zusammenstellung (z. B. andere Form der Validierungsdaten) → verständliche Meldung.
                     if self._first_eval_done or isinstance(exc, KIBaukastenError) or is_oom(exc):
                         raise
+                    code, paths = diagnosis_code(str(exc))
                     raise CompositionError(first_step_diagnosis(self, batch, exc).replace(
-                        "Der erste Trainingsschritt", "Die erste Auswertung")) from exc
+                        "Der erste Trainingsschritt", "Die erste Auswertung"), code, paths) from exc
                 self._first_eval_done = True
                 tokens = m.pop("_weight", None) if isinstance(m, dict) else None
                 if tokens is not None:                # tokengewichtet: lange Beispiele zählen so viel wie ihre Tokens
@@ -1283,6 +1324,7 @@ class Trainer:
             if w > 0:
                 out[f"{prefix}{k}"] = float(total) / w
         collector, self._collector = self._collector, None
+        self.last_collector = collector
         if collector is not None:
             if self.target_inverse is not None and collector.task == "regression" and collector.preds:
                 pairs = [self.target_inverse(p, t) for p, t in zip(collector.preds, collector.targets)]
@@ -1302,6 +1344,7 @@ class Trainer:
         if limit is None or stalled < limit * self.accumulation:
             return
         nan0, spikes0 = self._progress_mark
+        self.stop_reason = "nan"
         raise TrainingError(
             f"Training hängt: {stalled} Batches ohne erfolgreichen Schritt (seit Schritt {self.global_step}; "
             f"wegen NaN/Inf übersprungen: {self.skipped_steps - nan0}, Verlust-Spitzen: {self.loss_spikes - spikes0}). "
@@ -1313,6 +1356,7 @@ class Trainer:
         if limit is not None and not self.should_stop and (time.time() - start) / 60 > limit:
             self.log(f"Zeitlimit von {limit:g} Minuten erreicht – Training wird beendet (training.max_minutes).")
             self.should_stop = True
+            self.stop_reason = "time_limit"
 
     # ---- Optimierer mit Mittelung (Schedule-Free): Training läuft auf y, Auswertung/Export auf dem Mittelwert x
     def _averaging_optimizers(self) -> list[Any]:
@@ -1454,7 +1498,8 @@ class Trainer:
                        "grokfast": {names[i]: t for i, t in self._grok.items() if i in names},
                        "la_count": dict(self._la_count),
                        "counters": {"skipped_steps": self.skipped_steps, "loss_spikes": self.loss_spikes,
-                                    "loss_ema": self._loss_ema, "guard_steps": self._guard_steps}},
+                                    "loss_ema": self._loss_ema, "guard_steps": self._guard_steps},
+                       "live": dict(self.live), "adjustments": list(self.adjustments)},
             "callbacks": {f"{i}:{type(cb).__name__}": cb.state_dict() for i, cb in enumerate(self.callbacks)
                           if hasattr(cb, "state_dict")},
             "versions": _versions(),
@@ -1548,6 +1593,8 @@ class Trainer:
         self.loss_spikes = counters.get("loss_spikes", self.loss_spikes)
         self._loss_ema = counters.get("loss_ema", self._loss_ema)
         self._guard_steps = counters.get("guard_steps", self._guard_steps)
+        self.live.update(extras.get("live") or {})
+        self.adjustments = list(extras.get("adjustments") or self.adjustments)
         saved_cbs = state.get("callbacks") or {}
         for i, cb in enumerate(self.callbacks):
             key = f"{i}:{type(cb).__name__}"

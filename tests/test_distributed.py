@@ -76,6 +76,7 @@ def _has_fully_shard() -> bool:
 
 @pytest.mark.parametrize("strategy", ["ddp", "zero1", pytest.param("fsdp", marks=pytest.mark.skipif(
     not _has_fully_shard(), reason="FSDP (fully_shard) braucht PyTorch ≥ 2.6"))])
+@pytest.mark.slow
 def test_two_processes_match_single_process(tmp_path, strategy):
     out = _run(tmp_path, strategy)
     ref = _single_process_reference()
@@ -89,6 +90,7 @@ def test_two_processes_match_single_process(tmp_path, strategy):
     assert set(ckpt["model"]) == set(ref) and ckpt["optimizers"]["main"]["state"]
 
 
+@pytest.mark.slow
 def test_gan_uses_gradient_allreduce(tmp_path):
     out = _run(tmp_path, "gan")
     a, b = torch.load(f"{out}_0.pt"), torch.load(f"{out}_1.pt")

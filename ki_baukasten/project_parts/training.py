@@ -64,20 +64,82 @@ class TrainingMixin:
                 pass
         return cached
 
+    @staticmethod
+    def _given_info(train_data: Any) -> dict | None:
+        """Infos (``input_dim``, ``output_dim``, ``vocab_size`` …) direkt übergebener Tensoren – damit
+        ``auto_fit_dims`` auch bei ``train(train_data=…)`` greift. ``None``: keine Tensoren (Datensatz-Objekt o. Ä.)."""
+        if not isinstance(train_data, dict) or "inputs" not in train_data:
+            return None
+        import torch
+
+        from ..data.tensors import infer_info
+
+        x = train_data["inputs"]
+        if not isinstance(x, torch.Tensor):
+            return None
+        info = infer_info(x, train_data.get("targets"))
+        return {k: v for k, v in info.items() if k not in ("kind", "shapes")} or None
+
+    def _preflight(self, data_given: bool = False) -> None:
+        """Deklarierte Unverträglichkeiten prüfen (``core.rules``): Fehler → ``IncompatibleSettingsError`` mit Code und
+        Einstellung, *bevor* Modell oder Trainer gebaut werden; Warnungen landen in den Hinweisen. Mit direkt
+        übergebenen Daten gelten die Regeln zur Datenart nicht (``data`` beschreibt dann nicht die echten Daten)."""
+        from ..core.rules import raise_for_rules
+
+        for item in raise_for_rules(self.config, has_data=data_given or self._bundle is not None,
+                                    data_known=not data_given):
+            if f"⚠ {item}" not in self.notes:          # Trainingsarten prüfen je Teillauf – jeden Hinweis nur einmal
+                self._note(f"⚠ {item}")
+
     def train(self, train_data: Any = None, val_data: Any = None, hold_out_test: bool = True,
-              keep_trainer: bool = False) -> list[dict]:
+              keep_trainer: bool = False, unlabeled_data: Any = None) -> Any:
         """Trainiert (baut vorher, falls nötig). Ohne Daten wird der konfigurierte Datensatz genutzt.
+
+        Der Ablauf folgt der **Trainingsart** ``training.procedure`` (``standard`` · ``selbstoptimierend`` ·
+        ``mehrfach`` · ``fortschreitend`` · ``feinabstimmung`` · ``halbueberwacht`` · ``foederiert`` ·
+        ``destillation``, siehe ``training.procedures``); was sie getan hat, steht in ``ergebnis.procedure``.
+        ``unlabeled_data``: unbeschriftete Eingaben für ``halbueberwacht``.
+
+        Rückgabe: ``TrainResult`` – die Liste der Protokollzeilen wie bisher, dazu ``stopped_by`` (Abbruchgrund),
+        ``best``/``best_step``, ``steps``, ``seconds``, ``params``, ``macs_per_sample``, ``curve`` … (siehe
+        ``training.result``); dasselbe Objekt steht danach in ``projekt.last_result`` (auch nach einem Fehler).
 
         ``hold_out_test=False``: keine Testmenge abteilen (z. B. wenn ``train_data`` schon ohne sie ist).
 
         ``keep_trainer=True``: den **vorhandenen Trainer weiterverwenden** (Optimierer-Zustände, EMA, Schrittzähler,
         Callbacks bleiben) und weitere ``training.epochs`` Epochen mit neuem Zeitplan trainieren – ideal in Notebooks
-        und Suchen. Standard ist ein frischer Trainer je Aufruf (reproduzierbar, ohne versteckten Zustand).
+        und Suchen. Standard ist ein frischer Trainer je Aufruf (reproduzierbar, ohne versteckten Zustand). Ein
+        fortgesetzter Trainer läuft immer als einzelner Lauf weiter (die Trainingsart gilt für frische Läufe).
         """
+        if keep_trainer and self.trainer is not None and self.model is not None:
+            return self._train_once(train_data, val_data, hold_out_test, keep_trainer=True)
+        name = self.config.training.procedure.name
+        if name == "standard":
+            if unlabeled_data is not None:
+                self._note("unlabeled_data wird nur von der Trainingsart 'halbueberwacht' genutzt – hier ignoriert.")
+            return self._train_once(train_data, val_data, hold_out_test)
+        from ..training.procedures import build_procedure
+
+        self._preflight(data_given=train_data is not None)   # z. B. KB-310 Feinabstimmung ohne Quelle – vor allem anderen
+        if self._verbose():
+            print(f"▶ Trainingsart '{name}'")
+        result = build_procedure(self.config.training).run(self, train_data, val_data, hold_out_test,
+                                                           unlabeled_data=unlabeled_data)
+        if result is not None:
+            self.last_result = result
+        return result
+
+    def _train_once(self, train_data: Any = None, val_data: Any = None, hold_out_test: bool = True,
+                    keep_trainer: bool = False) -> Any:
+        """Ein einzelner Trainingslauf (Baustein der Trainingsarten, siehe ``train``)."""
+        import time
+
+        started = time.time()
         self._rebuild_if_changed()
+        self._preflight(data_given=train_data is not None)   # Unverträglichkeiten melden, bevor gebaut wird
         fresh = self.model is None or self.trainer is None
         if self.model is None:
-            self.build()
+            self.build(data_info=self._given_info(train_data))
         t = self.config.training
         if fresh and train_data is None and t.paradigm.name != "reinforcement":
             if t.auto_batch_size and self._auto_due("batch", t.batch_size):
@@ -124,7 +186,24 @@ class TrainingMixin:
             self.model = self.trainer.module
         self.events.publish("training.start", projekt=self.config.name, modell=self.config.model.name,
                             paradigma=self.config.training.paradigm.name, fortgesetzt=reuse)
-        self.history = self.trainer.fit(train_data, val_data, extend=reuse)
+        from ..training.result import build_result
+
+        try:
+            self.history = self.trainer.fit(train_data, val_data, extend=reuse)
+        except Exception as exc:
+            # Auch ein gescheiterter Lauf hinterlässt ein Ergebnis (Abbruchgrund, Schritte, Zeit) – für Suchen und
+            # Meta-Lerner; die Ausnahme selbst geht unverändert weiter.
+            partial = build_result(self.trainer, list(getattr(self.trainer, "history", None) or []),
+                                   time.time() - started, fingerprint=run_config.get("_fingerprint"), error=exc)
+            self.last_result = partial
+            try:
+                exc.result = partial
+            except Exception:  # noqa: BLE001 - manche Ausnahmen erlauben keine Attribute
+                pass
+            raise
+        result = build_result(self.trainer, self.history, time.time() - started, train_data=train_data,
+                              fingerprint=run_config.get("_fingerprint"))
+        self.last_result = result
         self.events.publish("training.ende", projekt=self.config.name, schritte=self.trainer.global_step,
                             werte={k: v for k, v in (self.history[-1] if self.history else {}).items()
                                    if isinstance(v, (int, float)) and not isinstance(v, bool)})
@@ -143,7 +222,7 @@ class TrainingMixin:
                     print(self.recommend_for(d.main_target))
             except Exception as exc:  # noqa: BLE001 - Übersicht darf das Training nie scheitern lassen
                 print(f"  (Reduktions-Übersicht nicht verfügbar: {exc})")
-        return self.history
+        return result
 
     def _hold_out_test(self, train_data: Any) -> Any:
         """``training.test_split > 0``: einen Teil der Trainingsdaten als Testmenge zurückhalten (einmalig)."""

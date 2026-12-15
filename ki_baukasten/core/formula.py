@@ -72,7 +72,40 @@ def _where(c: Value, a: Value, b: Value) -> torch.Tensor:
     return torch.where(_t(c, ref) != 0, _t(a, ref), _t(b, ref))
 
 
-#: Freigegebene Funktionen: Name → (Funktion, Anzahl Argumente, Erklärung)
+class _HeavisideSTE(torch.autograd.Function):
+    """Stufe 0/1 vorwärts, Gradient wie die Identität rückwärts (Straight-Through) – lernbar trotz Sprung."""
+
+    @staticmethod
+    def forward(ctx, x):  # noqa: D401
+        return (x > 0).to(x.dtype)
+
+    @staticmethod
+    def backward(ctx, grad):
+        return grad
+
+
+def _heaviside(x: Value) -> torch.Tensor:
+    x = _t(x).float() if not _t(x).is_floating_point() else _t(x)
+    return _HeavisideSTE.apply(x)
+
+
+def _sinc(x: Value) -> torch.Tensor:
+    return torch.sinc(_t(x).float() / math.pi)          # sin(x)/x (torch.sinc rechnet mit π·x)
+
+
+def _pwl(x: Value, *knots: Value) -> torch.Tensor:
+    """Stückweise linear: Steigung 1 bis zur ersten Knickstelle, danach wechseln die Steigungen 1 → 0 → 1 …
+    ``pwl(x, k1, k2, …)`` mit lernbaren Knickstellen (z. B. ``learnable="k1=-1, k2=1"``)."""
+    x = _t(x).float() if not _t(x).is_floating_point() else _t(x)
+    out = x
+    sign = -1.0
+    for k in knots:
+        out = out + sign * F.relu(x - _t(k, x))
+        sign = -sign
+    return out
+
+
+#: Freigegebene Funktionen: Name → (Funktion, Anzahl Argumente, Erklärung). Anzahl −1 = beliebig viele (≥ 1).
 FUNCTIONS: dict[str, tuple[Callable[..., Any], int, str]] = {
     "sin": (_unary(torch.sin), 1, "Sinus"), "cos": (_unary(torch.cos), 1, "Kosinus"),
     "tan": (_unary(torch.tan), 1, "Tangens"), "asin": (_unary(torch.asin), 1, "Arkussinus"),
@@ -96,6 +129,11 @@ FUNCTIONS: dict[str, tuple[Callable[..., Any], int, str]] = {
     "sum": (lambda x: _t(x).float().sum(), 1, "Summe aller Elemente"),
     "amax": (lambda x: _t(x).amax(), 1, "größtes Element"), "amin": (lambda x: _t(x).amin(), 1, "kleinstes Element"),
     "std": (lambda x: _t(x).float().std() if _t(x).numel() > 1 else _t(x).float() * 0, 1, "Standardabweichung"),
+    "softsign": (_unary(F.softsign), 1, "x / (1 + |x|)"), "tanhshrink": (_unary(F.tanhshrink), 1, "x − tanh(x)"),
+    "heaviside": (_heaviside, 1, "Stufe 0/1, Gradient durchgereicht (Straight-Through)"),
+    "sinc": (_sinc, 1, "sin(x) / x"), "gauss": (_unary(lambda t: torch.exp(-t * t)), 1, "e^(−x²)"),
+    "square": (_unary(torch.square), 1, "x²"), "cube": (_unary(lambda t: t * t * t), 1, "x³"),
+    "pwl": (_pwl, -1, "stückweise linear mit Knickstellen: pwl(x, k1, k2, …)"),
 }
 
 CONSTANTS: dict[str, float] = {"pi": math.pi, "e": math.e, "tau": 2 * math.pi}
@@ -216,8 +254,9 @@ class Formula:
             if name not in FUNCTIONS:
                 raise ConfigError(f"Funktion '{name}' gibt es in Formeln nicht. Erlaubt: {', '.join(sorted(FUNCTIONS))}.")
             fn, arity, _ = FUNCTIONS[name]
-            if len(node.args) != arity:
-                raise ConfigError(f"'{name}' braucht {arity} Argument(e), bekommen: {len(node.args)}.")
+            if (arity >= 0 and len(node.args) != arity) or (arity < 0 and not node.args):
+                want = arity if arity >= 0 else "mindestens 1"
+                raise ConfigError(f"'{name}' braucht {want} Argument(e), bekommen: {len(node.args)}.")
             args = [self._compile(a) for a in node.args]
             return lambda env: fn(*(a(env) for a in args))
         raise ConfigError(f"'{ast.unparse(node) if hasattr(ast, 'unparse') else type(node).__name__}' ist in Formeln "

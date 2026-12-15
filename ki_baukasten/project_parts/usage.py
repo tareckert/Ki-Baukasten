@@ -25,6 +25,13 @@ if TYPE_CHECKING:
     from ..project import Project  # noqa: F401  (nur für Typangaben)
 
 
+def _param_device(model: nn.Module) -> torch.device:
+    try:
+        return next(model.parameters()).device
+    except StopIteration:
+        return torch.device("cpu")
+
+
 class UsageMixin:
     """Benutzen: Vorhersagen, Generieren, Fragen beantworten (wird in ``Project`` eingemischt)."""
 
@@ -50,13 +57,17 @@ class UsageMixin:
                         Bei ``memory.oom_strategy = "batch_teilen"`` wird bei Speichermangel automatisch
                         weiter geteilt.
         """
+        from ..inference.runtime import execution_precision, execution_threads
         from ..memory.execution import run_chunked
 
         model = self._ensure_model()
         was = model.training
         model.eval()
         mem = self.trainer.mem if self.trainer is not None else MemoryManager(self.config.memory)
-        device = self._device()
+        runtime = self._runtime()
+        exec_model = runtime.base_model(self, model)      # execution.device: Kopie auf dem Zielgerät
+        exec_model.eval()
+        device = _param_device(exec_model)
         mc = self.config.memory
 
         def run(part: Any) -> Any:
@@ -67,15 +78,24 @@ class UsageMixin:
                 from ..memory.manager import DTYPES
                 part = tree_map(lambda t: t.to(DTYPES[mc.param_dtype]) if isinstance(t, torch.Tensor)
                                 and t.is_floating_point() else t, part)
-            with mem.autocast():
-                return call_model(model, part, **kwargs)
+            with mem.autocast(), execution_precision(self, device):
+                return runtime.call(self, exec_model, lambda m: (lambda p: call_model(m, p, **kwargs)), part)
 
         try:
-            out, _ = run_chunked(run, inputs, chunk_size, on_oom=mc.oom_strategy == "batch_teilen",
-                                 max_splits=mc.oom_max_splits)
+            with execution_threads(self):
+                out, _ = run_chunked(run, inputs, chunk_size or self.config.execution.batch_size,
+                                     on_oom=mc.oom_strategy == "batch_teilen", max_splits=mc.oom_max_splits)
         finally:
             model.train(was)
         return out
+
+    def _runtime(self) -> Any:
+        """Vorbereitete Umsetzung (``execution``) – einmal je Projekt, baut bei geänderten Gewichten neu."""
+        from ..inference.runtime import ExecutionRuntime
+
+        if self._execution is None:
+            self._execution = ExecutionRuntime()
+        return self._execution
 
     def generate(self, prompt: str | torch.Tensor, **generation: Any) -> Any:
         """Text-/Token-Generierung (Sprachmodelle). Mit Zeichen-Tokenizer des Datensatzes auch für Text."""

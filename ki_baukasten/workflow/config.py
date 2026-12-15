@@ -48,6 +48,52 @@ class SearchConfig(BaseConfig):
         "Suchraum: {pfad: [werte]} oder {pfad: {'min':…, 'max':…, 'log': true, 'type': 'int'}} (leer = automatisch).",
         "Bestimmt, was variiert wird – jede Einstellung des Projekts ist möglich.",
         "z. B. {'training.optimizer.lr': {'min': 1e-4, 'max': 1e-2, 'log': true}, 'model.dropout': [0, 0.1]}."))
+    auto_space = Param("standard", choices={
+        "basis": "nur Lernrate, Weight Decay, Dropout, Batchgröße (frühere Voreinstellung)",
+        "standard": "automatisch aus den Beschreibungen aller Modell- und Trainingseinstellungen der Basis-Stufe",
+        "erweitert": "wie standard, zusätzlich Einstellungen der Stufe 'fortgeschritten'",
+        "experte": "alles bis zur Experten-Stufe",
+        "komponenten": "wie erweitert, zusätzlich Komponenten tauschen (Aktivierung, Normalisierung, Optimierer …)",
+    }, tooltip=T(
+        "Woraus der Suchraum entsteht, wenn 'space' leer ist.",
+        "Jede Einstellung beschreibt Typ, Bereich und Auswahl selbst – daraus wird der Raum abgeleitet "
+        "(siehe projekt.search_space()); ungültige Werte fallen vorab heraus.",
+        "standard; für Architektur-Suchen erweitert oder komponenten."), on="erweitert")
+    space_include = Param([], item_type=str, group="Suchraum", level=Level.ADVANCED,
+                          active_if="_.space == {} and _.auto_space != 'basis'", tooltip=T(
+        "Automatischer Suchraum: nur diese Bereiche durchsuchen – Pfad-Präfixe oder Muster (leer = model, training).",
+        "Gezielt suchen, z. B. nur die Architektur oder nur den Optimierer.",
+        "[] · ['model'] · ['training.optimizer', '**.dropout']."))
+    space_exclude = Param([], item_type=str, group="Suchraum", level=Level.ADVANCED,
+                          active_if="_.space == {} and _.auto_space != 'basis'", tooltip=T(
+        "Automatischer Suchraum: diese Bereiche zusätzlich auslassen (Pfad-Präfixe oder Muster).",
+        "Einstellungen festhalten, die nicht variiert werden sollen.", "[] · ['**.dropout']."))
+    space_max_dims = Param(None, type=int, min=1, nullable=True, group="Suchraum", level=Level.ADVANCED,
+                           active_if="_.space == {} and _.auto_space != 'basis'", tooltip=T(
+        "Automatischer Suchraum: höchstens so viele Dimensionen (die einfachsten Stufen zuerst; None = alle).",
+        "Kleine Budgets verteilen sich sonst auf zu viele Dimensionen.", "None; kleines Budget: 4–8."), on=8)
+    space_range_factor = Param(10.0, min=1.01, max=1e6, group="Suchraum", level=Level.EXPERT,
+                               active_if="_.space == {} and _.auto_space != 'basis'", tooltip=T(
+        "Kommazahlen (Lernrate, Weight Decay …) logarithmisch von Wert/Faktor bis Wert·Faktor durchsuchen.",
+        "Größer = mutiger, kleiner = Feinsuche um den aktuellen Wert.", "10 (eine Zehnerpotenz je Richtung); "
+        "Feinsuche: 2–3."))
+    space_unit_factor = Param(3.0, min=1.01, max=100.0, group="Suchraum", level=Level.EXPERT,
+                              active_if="_.space == {} and _.auto_space != 'basis'", tooltip=T(
+        "Anteile in [0, 1] (Dropout, Momentum …): 0 bis Faktor·Wert bzw. Abstand zu 1 geteilt/vervielfacht.",
+        "Wie weit Wahrscheinlichkeiten und Zerfallsraten variiert werden.", "3."))
+    space_int_factor = Param(2.0, min=1.01, max=64.0, group="Suchraum", level=Level.EXPERT,
+                             active_if="_.space == {} and _.auto_space != 'basis'", tooltip=T(
+        "Ganzzahlen und Breiten (Schichten, Köpfe, Batchgröße): Wert/Faktor, Wert, Wert·Faktor.",
+        "Größer = deutlich andere Modellgrößen pro Versuch.", "2 (halb/doppelt)."))
+    space_max_choices = Param(12, min=2, max=1000, group="Suchraum", level=Level.EXPERT,
+                              active_if="_.space == {} and _.auto_space != 'basis'", tooltip=T(
+        "Auswahl-Einstellungen mit mehr erlaubten Werten nicht durchsuchen (bei Komponenten: höchstens so viele "
+        "Alternativen).", "Riesige Auswahlen verdünnen die Suche.", "12."))
+    inherit_weights = Param(True, tooltip=T(
+        "evolution: Nachkommen erben die trainierten Gewichte des besseren Elternteils (auch bei anderer Breite/Tiefe, "
+        "tensor.morph) und trainieren von dort weiter.",
+        "Mutationen müssen nicht von vorn lernen – jede Generation wird viel billiger bzw. kommt mit denselben "
+        "Schritten weiter.", "an; aus für streng vergleichbare Einzelläufe."))
     trials = Param(12, min=1, tooltip=T(
         "Anzahl Versuche (random/grid) bzw. Obergrenze.", "Mehr Versuche = bessere Chancen, mehr Rechenzeit.", "10–100."))
     population = Param(6, min=2, tooltip=T(
@@ -93,7 +139,7 @@ class SearchConfig(BaseConfig):
         "asha/hyperband: kleinstes Budget (Schritte) der ersten Stufe (None = steps_per_trial / eta²).",
         "Wie kurz ein erster Eindruck sein darf.", "None."))
     objectives = Param([], item_type=str, group="Verfahren", level=Level.ADVANCED, tooltip=T(
-        "nsga2: Ziele (Metriknamen oder 'parameters', 'seconds'); leer = [metric, 'parameters'].",
+        "nsga2: Ziele (Metriknamen oder 'parameters', 'seconds', 'macs'); leer = [metric, 'parameters'].",
         "Welche Größen gleichzeitig verbessert werden sollen.", "['val_loss', 'parameters']."))
     islands = Param(3, min=2, group="Verfahren", level=Level.ADVANCED, tooltip=T(
         "island: Zahl der Inseln.", "Mehr Inseln = mehr Vielfalt.", "3–6."))
@@ -178,6 +224,9 @@ class WorkflowConfig(BaseConfig):
         "uniform": "alle Läufe gleich gewichtet mitteln",
         "greedy": "nur Läufe hinzunehmen, die die Validierung verbessern",
     }, group="Training", level=Level.ADVANCED, tooltip=T("Art der Mittelung.", "greedy ist robuster.", "greedy."))
+    assess = Param(False, group="Prüfung", tooltip=T(
+        "Am Ende bewerten wie unter 'evaluation' eingestellt (Project.assess: Bootstrap, Kreuzvalidierung …).",
+        "Ergebnis mit Streuung und Konfidenzintervall statt einer einzelnen Zahl.", "Vor Entscheidungen."))
     cross_validation = Param(0, min=0, tooltip=T(
         "Zusätzlich k-fache Kreuzvalidierung als Bericht (0 = aus).", "Ehrliche Schätzung der Generalisierung, "
         "zeigt die Streuung.", "Kleine Datensätze: 5."), group="Prüfung", on=5)

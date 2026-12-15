@@ -53,7 +53,9 @@ class BuildMixin:
             self.config.set(path, value)
             self._note(f"automatisch angepasst: {path} {current!r} → {value!r}")
 
-    def _fit_dims(self) -> None:
+    def _fit_dims(self, info: dict | None = None) -> None:
+        """Modellgrößen aus den Daten-Infos übernehmen (``auto_fit_dims``). ``info``: Infos direkt übergebener Daten
+        (``train(train_data=…)``); sonst die des konfigurierten Datensatzes."""
         cfg = self.config
         args = cfg.model.args
         params = type(args)._params
@@ -69,7 +71,7 @@ class BuildMixin:
             if "num_actions" in params:
                 self._fit_value("model.num_actions", env.action_dim)
             return
-        info = self.data().info
+        info = info if info is not None else self.data().info
         if not info:
             return
         mlm = paradigm.name == "masked_lm"
@@ -120,15 +122,46 @@ class BuildMixin:
             if "out_features" in type(args.nodes[i].layer.args)._params:
                 self._fit_value(f"model.nodes.{i}.layer.out_features", out)
 
-    def build(self) -> nn.Module:
-        """Baut das Modell (inkl. automatischer Dimensionen und Tensor-Chirurgie)."""
+    def _materialize_lazy(self, model: nn.Module) -> None:
+        """Parameter, deren Größe erst beim ersten Durchlauf feststeht (z. B. ``per_neuron='auto'``), mit einem
+        Probelauf auf zwei Beispielen anlegen – *bevor* Optimierer und Chirurgie die Parameter sehen."""
+        if not any(isinstance(p, nn.parameter.UninitializedParameter) for p in model.parameters()):
+            return
+        from ..training.paradigms import call_model
+        from ..training.result import _example
+
+        example = None
+        try:
+            if self.config.data.name != "none":
+                train = self.data().train
+                example = _example(train)
+                if isinstance(example, torch.Tensor) and isinstance(train, dict):
+                    example = train["inputs"][:2]
+        except Exception:  # noqa: BLE001 - ohne Daten: klare Meldung unten
+            example = None
+        if example is None:
+            raise ConfigError("Einige Parameter bekommen ihre Größe erst beim ersten Durchlauf (z. B. per_neuron = "
+                              "'auto'), es gibt aber keine Beispieldaten zum Bauen – Daten einstellen oder die Breite "
+                              "angeben.", "model", "KB-008")
+        was = model.training
+        model.eval()
+        with torch.no_grad():
+            call_model(model, example)
+        model.train(was)
+
+    def build(self, data_info: dict | None = None) -> nn.Module:
+        """Baut das Modell (inkl. automatischer Dimensionen und Tensor-Chirurgie).
+
+        ``data_info``: Infos direkt übergebener Daten (aus ``data.infer_info``) statt der des konfigurierten Datensatzes
+        – so passt ``auto_fit_dims`` die Größen auch bei ``train(train_data=…)`` an."""
         cfg = self.config
         apply_runtime(cfg.runtime)
         if cfg.auto_fit_dims:
-            self._fit_dims()
+            self._fit_dims(data_info)
         cfg.validate()
         torch.manual_seed(cfg.training.seed if cfg.training.seed is not None else 0)
         model = cfg.model.build()
+        self._materialize_lazy(model)
         self.surgeon = None
         self.module_surgeon = None
         if cfg.module_rules:

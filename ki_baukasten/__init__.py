@@ -60,15 +60,15 @@ Paketübersicht
 
 from __future__ import annotations
 
-__version__ = "1.8.0"
+__version__ = "1.10.0"
 
 import importlib
 from typing import TYPE_CHECKING, Any
 
 # Der Kern (Konfiguration, Tooltips, Registries, Selektoren) braucht kein PyTorch und wird sofort geladen.
 from .core import (BaseConfig, BuildError, ComponentListParam, ComponentParam, ComponentSpec, ConfigError,  # noqa: E402
-                   ConfigListParam, FreeConfig, KIBaukastenError, Level, NestedParam, Param, T, Tooltip,
-                   TrainingError, all_registries, register, registry, select_indices)
+                   ConfigListParam, FreeConfig, IncompatibleSettingsError, KIBaukastenError, Level, NestedParam, Param,
+                   T, Tooltip, TrainingError, all_registries, register, registry, select_indices)
 
 # Alles Weitere wird erst beim ersten Zugriff importiert (``from ki_baukasten import Project`` funktioniert wie
 # gewohnt): so starten Konfigurationseditor, CLI-Hilfe und Doku-Erzeugung sofort, und der Kern ist auch ohne
@@ -120,5 +120,5 @@ __all__ = [
     "BaseConfig", "Param", "NestedParam", "ConfigListParam", "ComponentParam", "ComponentListParam", "ComponentSpec",
     "FreeConfig", "Level", "T", "Tooltip", "registry", "register", "all_registries", "select_indices",
     "get_preset", "presets_by_domain", "apply_memory_profile", "DOMAINS", "MEMORY_PROFILES",
-    "KIBaukastenError", "ConfigError", "BuildError", "TrainingError",
+    "KIBaukastenError", "ConfigError", "BuildError", "TrainingError", "IncompatibleSettingsError",
 ]

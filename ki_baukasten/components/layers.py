@@ -679,7 +679,7 @@ M("stack", _checked("stack", lambda a, shapes: _Merge(lambda xs: torch.stack(xs,
     "Stapeln entlang neuer Achse.", "Behält Eingänge als eigene Achse.", "Spätere Attention über Quellen."))
 M("weighted_sum", _checked("weighted_sum", lambda a, shapes: WeightedSum(len(shapes), a.softmax)), config=WeightedSumConfig,
   level=Level.ADVANCED, tooltip=T("Lernbar gewichtete Summe.", "Netz lernt die Wichtigkeit der Eingänge.", "Fusion."))
-M("gated", _checked("gated", lambda a, shapes: GatedMerge(shapes[0][-1]), exactly=2), level=Level.ADVANCED, tooltip=T(
+M("gated", _checked("gated", lambda a, shapes: GatedMerge(shapes[0][-1]), exactly=2), level=Level.ADVANCED, arity=2, tooltip=T(
     "Lernbares Gate zwischen genau zwei Eingängen.", "Elementweise weiche Auswahl.", "Highway-artige Verbindungen."))
 M("first", lambda a, shapes: _Merge(lambda xs: xs[0], "first"), level=Level.EXPERT, tooltip=T(
     "Nur den ersten Eingang verwenden.", "Für Ablationen (Zweig abschalten ohne Umbau).", "Experimente."))

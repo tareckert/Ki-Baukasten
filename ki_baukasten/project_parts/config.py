@@ -10,12 +10,14 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..analysis.assess import EvaluationConfig
 from ..analysis.goals import GoalsConfig
 from ..analysis.inference import InferenceConfig
 from ..analysis.targets import DeploymentConfig
 from ..compress import CompressionConfig
 from ..core import BaseConfig, ComponentParam, ConfigListParam, Level, NestedParam, Param, T
 from ..core.offline import RuntimeConfig
+from ..inference.runtime import ExecutionConfig
 from ..memory import MemoryConfig
 from ..models.transformer import GenerationConfig
 from ..tensor import ModuleRuleConfig, TensorRuleConfig
@@ -53,7 +55,9 @@ class ProjectConfig(BaseConfig):
         "Transfer-Learning, Kompression, Experimente."))
     compression = NestedParam(CompressionConfig, group="Kompression", level=Level.ADVANCED)
     deployment = NestedParam(DeploymentConfig, group="Kompression")
+    evaluation = NestedParam(EvaluationConfig, group="Bewertung")
     inference = NestedParam(InferenceConfig, group="Einsatz")
+    execution = NestedParam(ExecutionConfig, group="Einsatz")
     generation = NestedParam(GenerationConfig, group="Einsatz", tooltip=T(
         "Standard-Einstellungen für generate()/ask() (Temperatur, top_p, Beam Search, Wiederholungssperre …).",
         "Einmal einstellen, überall gleich – auch im HTTP-Server.", "Sprachmodelle."))
@@ -87,6 +91,17 @@ class ProjectConfig(BaseConfig):
         if path == "runtime.plugins" or path == "runtime":
             _preload_plugins({path: value} if path == "runtime.plugins" else {"runtime": value})
         return super().set(path, value, _path=_path)
+
+    def check_compat(self, has_data: bool = False) -> list:
+        """**Trockenlauf ohne Bau**: alle Unverträglichkeiten mit Code und Pfad – die deklarierten Regeln
+        (``core.rules``, KB-2xx/KB-3xx) und die Querprüfungen der Bausteine (KB-010). Kein Modell, keine Daten."""
+        from ..core.rules import RuleIssue, check_rules
+
+        found = check_rules(self, has_data=has_data)
+        for text in self.problems():
+            path, _, message = text.partition("] ")
+            found.append(RuleIssue("KB-010", "fehler", path.lstrip("[") or "?", message or text))
+        return found
 
 
 def _preload_plugins(changes: Any) -> None:

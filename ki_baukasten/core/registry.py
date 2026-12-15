@@ -148,6 +148,10 @@ class Registry:
             version:   Version der Komponente.
             requires:  benötigte optionale Pakete (Fehlen → ``Component.missing()``).
             capabilities: Fähigkeiten, z. B. ``{"devices": ["cpu", "cuda"], "dtypes": ["float32"]}``.
+            Verträglichkeits-Angaben (als weitere Schlüsselwörter, werden vor dem Bauen geprüft – ``core.rules``):
+            ``arity=2`` bzw. ``arity=(min, max)`` (Zahl der Eingänge einer Zusammenführung), ``conflicts=[("positional",
+            "alibi")]`` (verträgt sich nicht mit dieser gewählten Komponente), ``needs={"daten": ("bilder",)}``
+            (nur mit diesen Datenarten).
 
         Namen und Aliase müssen eindeutig sein: ein Alias darf weder einen echten Komponentennamen noch den
         Alias einer anderen Komponente verdecken (``RegistryError``).

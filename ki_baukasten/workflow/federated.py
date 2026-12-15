@@ -159,6 +159,8 @@ def model_soup(project: Any, runs: int = 4, mode: str = "greedy") -> dict[str, A
         cfg.deployment.show_after_training = False
         cfg.training.verbose = False
         cfg.workflow.soup_runs = 0
+        if not getattr(cfg.training.procedure.build(), "nested_ok", True):
+            cfg.training.procedure = "standard"
         q = Project(cfg)
         q._bundle = project._bundle
         q.test_data, q._test_split = project.test_data, project._test_split

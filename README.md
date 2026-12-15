@@ -12,7 +12,7 @@ kombinieren, trainieren und speichern lassen – mit einer **Erklärung zu jeder
   fusionierter Optimierer, Grouped-Query-Attention ohne KV-Kopien, eine GPU-Synchronisation je Schritt
 - **Export ohne Ballast**: Trainings-Hüllen entfernt, EMA übernommen, LoRA exakt eingerechnet, BatchNorm gefaltet,
   ungenutzte Gewichte/Puffer entfernt, Ausgabe gegen das Original geprüft – jeder Schritt schaltbar
-- **Über 1.900 einzeln dokumentierte Einstellungen** (alle Parameter aller 338 Konfigurationsklassen) – jede mit
+- **Über 1.900 einzeln dokumentierte Einstellungen** (alle Parameter aller 342 Konfigurationsklassen) – jede mit
   Tooltip: *Was ist das? Warum/Nutzen? Wofür wichtig? Tipp* – und jede mit Schalter **An · Aus · Eigen**
 - **Anforderungs-Katalog & Perfektions-Check**: 56 Anforderungen, die eine KI je nach Anwendung (Tabellen, Bilder,
   Segmentierung, Sprache, Generierung, Zeitreihen, Audio, RL, Entscheidungen über Menschen …) und Phase (Daten →
@@ -22,13 +22,13 @@ kombinieren, trainieren und speichern lassen – mit einer **Erklärung zu jeder
 - **Übersichtlich in drei Ebenen**: **Ziel-Assistent** (Zweck und Prioritäten angeben → passende Modelle werden
   empfohlen, unpassende abgeraten), **Techniken-Katalog** (134 Verfahren aus Community, Forschung und Industrie in
   14 Kategorien, je mit einem Häkchen an/aus) und **Einstellungen** (jede einzeln, mit Ansichtsfilter)
-- **455 austauschbare Komponenten** in 27 Registries (Aktivierungen, Normen, Attention-Kernel, Mixer, FFN/MoE/KAN,
+- **459 austauschbare Komponenten** in 27 Registries (Aktivierungen, Normen, Attention-Kernel, Mixer, FFN/MoE/KAN,
   Modelle, Optimierer, Zeitpläne, Verluste, **Metriken**, Belohnungen, Tensor- und Modul-Operationen, Kompressions-
   Schritte …) – alle per Name überall einsetzbar; Gesamtübersicht in [`docs/MOEGLICHKEITEN.md`](docs/MOEGLICHKEITEN.md)
 - **20 Modelle** (inkl. **U-Net** und **Import fremder Modelle**), beliebig kombinierbar und verschachtelbar
 - **16 Trainings-Paradigmen** inkl. Reinforcement Learning mit frei kombinierbaren Belohnungen und gradientenfreien
   **Evolution Strategies**
-- **37 Vorlagen** für 12 Anwendungsgebiete – sofort lauffähig ohne Downloads; **33 kommentierte Beispiele**
+- **37 Vorlagen** für 12 Anwendungsgebiete – sofort lauffähig ohne Downloads; **34 kommentierte Beispiele**
 - **Eigene Daten ohne Code**: CSV mit Kategorien, fehlenden Werten und Skalierung (leckfrei nur auf Trainingszeilen
   gelernt), Texte mit Labels (Tokenizer Zeichen/Wort/**BPE**), Bildordner, Segmentierungs-Masken, **Audio (WAV →
   Log-Mel-Spektrogramm)**, Frage-Antwort-Paare fürs **Instruction-Tuning**; Aufteilung zufällig/**stratifiziert**/
@@ -87,7 +87,7 @@ Es gibt keine „verbotenen“ Einstellungen: auch experimentelle, exotische ode
 
 1. [Installation](#installation)
 2. [Schnellstart](#schnellstart) – Python, Kommandozeile, GUI, [Browser-Editor](#ki-editor-im-browser--modern-mit-drag-and-drop)
-   · [Neu in Version 1.8](#neu-in-version-18) · [Neu in Version 1.7](#neu-in-version-17)
+   · [Neu in Version 1.10](#neu-in-version-110) · [Neu in Version 1.9](#neu-in-version-19) · [Neu in Version 1.8](#neu-in-version-18) · [Neu in Version 1.7](#neu-in-version-17)
 3. [Ziele, Techniken, Schalter – die drei Ebenen](#ziele-techniken-schalter--die-drei-ebenen)
 4. [Perfektions-Check: was braucht meine KI?](#perfektions-check-was-braucht-meine-ki)
 5. [Daten, Metriken & Bewertung](#daten-metriken--bewertung)
@@ -113,6 +113,36 @@ Es gibt keine „verbotenen“ Einstellungen: auch experimentelle, exotische ode
 25. [Ehrliche Grenzen](#ehrliche-grenzen)
 
 Ausführliche Erklärung des inneren Aufbaus und aller Eingriffspunkte: [`docs/ARCHITEKTUR.md`](docs/ARCHITEKTUR.md).
+
+## Neu in Version 1.10
+
+**Alles auswählbar, vieles selbstoptimierend.** Neben den Einstellungen des Modells sind jetzt auch der *Ablauf* des
+Trainings, die *Art der Bewertung* und die *Umsetzung* bei Vorhersagen eigene, erklärte Einstellungen – jede mit
+Tooltip, Bereich, Stufe und Vorab-Prüfung (Beispiel `examples/35_selbstoptimierung_und_bewertung.py`):
+
+| Bereich | Neu |
+|---|---|
+| **Selbstoptimierung** (`training.autopilot`) | Regler führen Einstellungen *während* des Trainings nach: `lr_plateau` (senkt/hebt die Lernrate nach der Kennzahl, auch ohne Validierung über den Trainingsverlust), `lr_hypergradient` (Lernrate aus der Richtung aufeinanderfolgender Gradienten), `auto_clip` (Clipping-Grenze aus dem Perzentil der Gradienten-Normen), `regularization_adapt` (Dropout und Weight Decay nach der Lücke Training ↔ Validierung), `batch_growth` (größere effektive Batches bei Stillstand), `loss_balance` (Gewichte mehrerer Verluste nach Größe oder Tempo), `nan_backoff` (Lernrate nach NaN/Spitzen senken und wieder anheben), `stop_hopeless` (aussichtslose Läufe früh beenden). Jede Anpassung steht mit Schritt, alt → neu und Grund in `ergebnis.adjustments`; die Konfiguration bleibt unverändert, Checkpoints enthalten den Regler-Zustand. Grenzen: `start_step`, `max_adjustments`, `lr_min_scale`/`lr_max_scale`. Techniken `autopilot` und `regler_*` |
+| **Trainingsarten** (`training.procedure`) | `standard` · `selbstoptimierend` (empfohlene Regler) · `mehrfach` (mehrere Seeds, das beste Modell bleibt) · `fortschreitend` (klein anfangen, wachsen, Gewichte erben) · `feinabstimmung` (gespeichertes Modell, kleinere Lernrate, Rumpf einfrieren oder schrittweise auftauen) · `halbueberwacht` (Pseudo-Labels aus `train(unlabeled_data=…)`) · `foederiert` · `destillation` (Lehrer laden oder selbst breiter trainieren). Was die Trainingsart getan hat, steht in `ergebnis.procedure` |
+| **Bewertungsarten** (`evaluation`, `projekt.assess()`) | `validierung` · `test` · `bootstrap` (Konfidenzintervalle aus den Vorhersagen) · `kreuzvalidierung` · `stratifiziert` · `wiederholt` · `gruppen` · `zeitreihe` – mit t-Intervallen (bei Kreuzvalidierung nach Nadeau & Bengio korrigiert), Hauptkennzahl, Auswahl der Kennzahlen und Zusatzberichten `basis`, `kalibrierung`, `robustheit`, `fehleranalyse`, `merkmalswichtigkeit`, `latenz`, `groesse`, `fairness`; als Ablauf-Stufe mit `workflow.assess` |
+| **Umsetzung** (`execution`) | Vorhersagen `eager`, `kompiliert` (torch.compile), `exportiert` (torch.export, dynamische Batchgröße), `torchscript` oder `quantisiert` (int8/int4/nf4); Gerät, Genauigkeit, Threads, Stückgröße; erste Ausgabe wird gegen die direkte Ausführung geprüft, bei Fehlern Rückfall mit Hinweis (abschaltbar). Das trainierte Modell bleibt beim Umstellen erhalten |
+| **Noch mehr einstellbar** | Suchraum-Faktoren `workflow.search.space_include`, `space_exclude`, `space_max_dims`, `space_range_factor`, `space_unit_factor`, `space_int_factor`, `space_max_choices` (auch als Argumente von `search_space()`); `training.result_macs_max_params` |
+| **Vorab-Prüfungen** | KB-310 Feinabstimmung ohne Quelle · KB-311 Lernrate wird doppelt gesenkt (Regler + Plateau-Zeitplan) · KB-312 selbstoptimierend ohne Regler · KB-313 Verlust-Ausgleich mit nur einem Verlust · KB-314 MC-Dropout läuft immer direkt |
+| **Schonende CI** | GitHub Actions prüft nur noch bei Pull Requests und Pushes auf `main` mit Code-Änderungen: ein Job, ohne langsame Tests, ohne Coverage, begrenzte Threads und Laufzeit, Entwürfe werden übersprungen. Alte PyTorch-Versionen, Browser-Test, Sicherheitsprüfung und die volle Suite nur auf Wunsch (*Actions → Tests → Run workflow*). Die volle Suite läuft lokal: `pytest` |
+
+## Neu in Version 1.9
+
+Für Systeme, die **tausende KIs automatisch zusammenstellen** (Vorschläge und Stand:
+[`docs/VERBESSERUNGEN_KI_BAUKASTEN.md`](docs/VERBESSERUNGEN_KI_BAUKASTEN.md)):
+
+| Bereich | Neu |
+|---|---|
+| **Suchraum aus den Einstellungen** | `projekt.search_space(level=…, groups=["struktur", "training"], components=…)` leitet den Raum aus Typ, `min`/`max`, `choices`, Stufe und aktuellem Wert jeder Einstellung ab – statt fest 4 Einstellungen jetzt Dutzende; eigene Hinweise `Param(search=Choice(…)/Range(…)/IntRange(…))`, Wirk-Bedingungen `Param(active_if="…")`; Werte, die schon einzeln eine Unverträglichkeit auslösen, fallen vorab heraus. `tune()` nutzt ihn automatisch (`workflow.search.auto_space`), CLI `suchraum` |
+| **Unverträglichkeiten vorab** | Deklarierte Regeln mit festen Codes (KB-2xx Zusammenstellung, KB-22x Angaben an den Bausteinen wie `arity=2`, `conflicts=[("positional", "alibi")]`, `needs=…`, KB-3xx Techniken); `projekt.check()` / `config.check_compat()` als Trockenlauf ohne Bau, `train()` bricht **vor** dem Bauen mit `IncompatibleSettingsError` ab (Code + Pfade je Befund, eindeutige Korrekturen per `check(apply=True)`); alle Grundprüfungen tragen Codes (KB-001 … KB-010), auch die späte Erstschritt-Diagnose (KB-25x, `CompositionError.code/paths`); CLI `regeln`, `pruefen` |
+| **Strukturiertes Ergebnis** | `train()` liefert ein `TrainResult` (weiterhin die Protokoll-Liste) mit `stopped_by` (max_steps · epochs · time_limit · early_stopping · nan · user), `best`/`best_step`, `steps`, `seconds`, `params`, `macs_per_sample`, `nan_steps_skipped`, `loss_spikes`, Lernkurve (Start, Ende, Minimum, Steigung) und Datenfingerabdruck; auch nach einem Fehler in `projekt.last_result` |
+| **Daten aus dem Speicher** | `Project.from_tensors(x, y)` wählt Vorlage und Größen aus den Formen (Tabelle, Zeitreihe, Bilder, Token; Klassifikation, Regression, Multilabel, Segmentierung, Sprachmodell); `projekt.use_data(…)`; auch `train(train_data=…)` passt `input_dim`/`output_dim`/`vocab_size` jetzt an |
+| **Gewichtsvererbung** | `projekt.morph_from(eltern)` überträgt Gewichte zwischen verschieden großen Modellen (breiter: funktionserhaltend, schmaler, tiefer); die Evolution startet Nachkommen vom trainierten Elternteil (`workflow.search.inherit_weights`) |
+| **Mehr erfinden per Formel** | `"formel"` auch für **Optimierer** (eigene Update-Regel aus `g`, `m`, `v`, `w` … – Adam, Lion, signSGD als Formel), **Attention-Kernel** (Score-Funktion aus `s`, `pos`, `n`, `h` + lernbare Konstanten je Kopf) und **Normalisierung** (`mean`, `var`, `rms` … + lernbar); `per_neuron="auto"`; neue Funktionen `softsign`, `tanhshrink`, `heaviside` (Straight-Through), `sinc`, `gauss`, `square`, `cube`, `pwl` |
 
 ## Neu in Version 1.8
 
@@ -152,8 +182,8 @@ pip install torch            # PyTorch ≥ 2.3 (CPU oder GPU)
 pip install -e .             # dieses Paket (optional: .[yaml,rl,dev])
 ```
 
-Optional: `pyyaml` (Konfiguration als YAML), `gymnasium` (Standard-RL-Umgebungen), `pytest`.
-Ältere PyTorch-Versionen (2.3–2.5) werden in der CI mitgeprüft. Dort fehlen nur wenige Dinge: FSDP (`fully_shard`) gibt es erst ab 2.6 (klare Meldung), der fusionierte Optimierer auf der CPU erst ab 2.4 (dann automatisch die nächstschnellere Ausführung).
+Optional: `pyyaml` (Konfiguration als YAML), `gymnasium` (Standard-RL-Umgebungen), `numpy` (NumPy-Arrays direkt an `Project.from_tensors` übergeben, `.npy`-Dateien), `pytest`. Ohne NumPy läuft alles andere genauso – die CI prüft bewusst ohne.
+Ältere PyTorch-Versionen (2.3–2.5) lassen sich in der CI auf Wunsch mitprüfen (Umfang `alt`). Dort fehlen nur wenige Dinge: FSDP (`fully_shard`) gibt es erst ab 2.6 (klare Meldung), der fusionierte Optimierer auf der CPU erst ab 2.4 (dann automatisch die nächstschnellere Ausführung).
 Die grafische Oberfläche nutzt Tkinter (in Python enthalten; unter Debian/Ubuntu ggf. `sudo apt install python3-tk`).
 
 ---
@@ -1051,6 +1081,16 @@ p.set("training.metrics", ["accuracy", {"name": "formel", "expression": "1 - mea
 | `scheduler` | `step`, `total`, `progress`, `warmup` |
 | `initializer`, `tensor_function` | `i`, `j`, `n`, `rows`, `cols`, `fan_in`, `fan_out`, `normal`, `uniform` (bzw. `w` = bisherige Werte) |
 | `merge` | `a`, `b`, `c`, `d` (Eingänge eines Knotens im freien Netz) |
+| `optimizer` | Regel `rule` aus `g`, `w`, `m`, `v`, `m_prev`, `v_prev`, `m_hat`, `v_hat`, `step`, `lr`, `beta1`, `beta2`, `eps`; eigene Formeln für `m`/`v` |
+| `attention_kernel` | `s` (Score), `i`, `j`, `pos` (= i − j), `n`, `d`, `h` (+ lernbar, auch je Kopf); Normierung softmax/summe/keine |
+| `normalization` | `x`, `mean`, `var`, `std`, `rms`, `ms`, `absmax`, `n`, `eps`, `g`/`b` (lernbar je Merkmal) |
+
+```python
+p.set("training.optimizer", {"name": "formel", "args": {                     # Lion als Formel
+    "m": "beta2 * m + (1 - beta2) * g", "rule": "-lr * sign(beta1 * m_prev + (1 - beta1) * g)"}})
+p.set("model.block.mixer.kernel", {"name": "formel", "score": "s - a * abs(pos)", "learnable": "a=0.1", "per_head": 4})
+p.set("model.block.norm", {"name": "formel", "expression": "g * tanh(c * x) + b", "learnable": "c=0.5"})   # DyT
+```
 
 ### Bis zum einzelnen Neuron
 
@@ -1092,7 +1132,8 @@ ki_baukasten/
 ├── training/      config, trainer, paradigms (+ Evolution Strategies, Präferenzverfahren), optimizers (+ optim_extra),
 │                  schedulers, losses (+ losses_extra), metrics (+ metrics_extra), callbacks (+ LISA, SWA), data_utils
 │                  (Aufteilungen, Token-Budget), continual, distributed (DDP/ZeRO-1/FSDP), logger (Konsole … SQLite,
-│                  Ereignisse), lr_finder
+│                  Ereignisse), lr_finder, autopilot (Regler/Selbstoptimierung), procedures (Trainingsarten), result
+│                  (TrainResult)
 │   └── rl/        environments, rewards, algorithms (ppo/a2c/reinforce/dqn)
 ├── memory/        config, manager, streaming (RAM-/SSD-Training), offload (Swapping, device_map), quant (int8/int4/nf4)
 │                  + quant_extra (GPTQ/AWQ/HQQ/ternär), lora (LoRA/DoRA/QLoRA, rsLoRA, LoRA+, VeRA), adapters (benannte
@@ -1103,7 +1144,10 @@ ki_baukasten/
 ├── analysis/      architecture, advisor, export, benchmark (Größe/MACs/Latenz), targets (Zielsysteme), probe,
 │                  fallback (Notfall-Ausführung), goals (Ziel-Assistent), datacheck, drift, inference
 │                  (Kalibrierung/Conformal/Unsicherheit), explain, fairness, robustness, modelcard, compat
-│                  (Kompatibilitäts-Engine), doctor, diagnosis, effects
+│                  (Kompatibilitäts-Engine), doctor, diagnosis, effects, assess (Bewertungsarten), stats
+│                  (t-Intervalle)
+├── inference/     engine (Warteschlange, Streaming), speculative, prefix (Präfix-Cache), bench, runtime (Umsetzung:
+│                  eager/kompiliert/exportiert/TorchScript/quantisiert)
 ├── workflow/      config (Ablauf), search (Zufall/Gitter/Evolution/PSO/PBT) + search_extra (TPE, CMA-ES, ASHA/Hyperband,
 │                  NSGA-II, Inselmodell, MAP-Elites), journal (Wiederaufnahme), experiments (SQLite-Experimentverwaltung),
 │                  federated (FedAvg/FedProx, Model Soup), active (Active Learning, Pseudo-Labeling)
@@ -1118,8 +1162,9 @@ ki_baukasten/
 │                  docs (Referenz + Möglichkeiten-Katalog), serve (HTTP-Dienst), openai_api (OpenAI-kompatibel)
 │   └── editor/    KI-Editor im Browser: service (Dienstschicht), server (Token, Host-/CSRF-Schutz), static/ (UI)
 └── project.py     Project-Fassade
-examples/          33 ausführlich kommentierte Beispiele + Beispiel-Konfigurationsdatei
-tests/             ~940 Tests (pytest, inkl. Browser-Test mit Chromium), CI per GitHub Actions (Python 3.10 und 3.12)
+examples/          35 ausführlich kommentierte Beispiele + Beispiel-Konfigurationsdatei
+tests/             ~1.020 Tests (pytest, inkl. Browser-Test mit Chromium); schonende CI per GitHub Actions (nur schnelle
+                   Tests, schwere Prüfungen nur auf Wunsch)
 docs/              ARCHITEKTUR.md, MOEGLICHKEITEN.md (Katalog), PARAMETER_REFERENZ.md, ANFORDERUNGEN.md
                    (die letzten drei automatisch erzeugt)
 ```
@@ -1151,6 +1196,8 @@ docs/              ARCHITEKTUR.md, MOEGLICHKEITEN.md (Katalog), PARAMETER_REFERE
 | `31_daten_fuer_sprachmodelle.py` | Byte-BPE (verlustfrei), Dubletten, Packing mit Dokument-Masken, Token-Budget, NEFTune |
 | `32_editor_per_skript.py` | KI-Editor im Browser starten – oder dieselbe Sitzung per Skript über die HTTP-Schnittstelle (Graph bearbeiten, trainieren, vorhersagen) |
 | `33_neuronen_formeln_erweiterungen.py` | Formel-Aktivierung (je Neuron lernbar), Formel-Verlust/-Zeitplan/-Metrik, Neuronen ausschalten, Lernrate 0 für ein Neuron, Erstschritt-Diagnose, Erweiterungen |
+| `34_automatische_ki_entwicklung.py` | Daten aus Tensoren (`from_tensors`), Suchraum aus den Einstellungs-Beschreibungen, Unverträglichkeit vorab mit Code, `TrainResult`, Gewichtsvererbung (`morph_from`), Formel-Optimierer (Lion) und Formel-Normalisierung |
+| `35_selbstoptimierung_und_bewertung.py` | Regler mit Anpassungsprotokoll, Trainingsarten (mehrfach, fortschreitend, feinabstimmung), Bewertungsarten mit Konfidenzintervallen und Zusatzberichten, Umsetzung (exportiert, quantisiert) gegen die direkte Ausführung |
 
 Konvention: **Code-Bezeichner englisch** (wie in PyTorch und Fachliteratur), **alle Erklärungen,
 Kommentare, Tooltips und Ausgaben deutsch**.
@@ -1161,9 +1208,14 @@ Kommentare, Tooltips und Ausgaben deutsch**.
 
 ```bash
 pip install pytest
-pytest            # ~940 Tests, ca. 6 Minuten auf einer 4-Kern-CPU
-pytest -m "not slow"   # ohne den Browser-Test (der braucht Node + Playwright + Chromium, sonst wird er übersprungen)
+pytest                 # alle ~1.020 Tests, ca. 6 Minuten auf einer 4-Kern-CPU
+pytest -m "not slow"   # ohne die langsamen Tests (Browser, mehrere Prozesse, Quantisierung, lange Trainings) – so prüft die CI
 ```
+
+Die **CI auf GitHub** ist bewusst sparsam: ein Job mit `pytest -m "not slow"` bei Pull Requests (nicht bei Entwürfen)
+und bei Pushes auf `main` – nur wenn sich Code, Tests oder `pyproject.toml` ändern –, mit höchstens zwei Threads und
+25 Minuten Laufzeit. Alles Weitere startet man bei Bedarf von Hand (*Actions → Tests → Run workflow*, Umfang
+`schnell` · `voll` · `alt` (PyTorch 2.3/2.5) · `browser` · `sicherheit` · `alles`).
 
 Geprüft werden u. a.: jede Komponente jeder Registry, jedes Modell vorwärts/rückwärts, Kausalität aller Mixer und
 Positionskodierungen, SDPA = manuelle Attention, jedes Paradigma, jeder Optimierer und Zeitplan, alle Speicheroptionen
@@ -1225,10 +1277,31 @@ exportiert), Erweiterungen (nur freigegebene Entry Points, Module nur ausdrückl
 Erweiterungs-Baustein), parallele Editor-Anfragen, Struktur der Fassade (keine doppelten Methoden, alles dokumentiert).
 Dazu lief ein **Einstellungs-Fuzzer** außerhalb der Suite: jede Einstellung von neun Vorlagen einzeln umgestellt und
 trainiert (≈ 6.500 Läufe); die gefundenen Fehler sind behoben bzw. durch klare Meldungen ersetzt.
+Runde 10: t-Quantile gegen Tabellenwerte, jeder Regler im echten Training (Lernrate gesenkt und wieder angehoben,
+Clipping-Grenze, Dropout danach zurückgesetzt, Verlust-Gewichte der Konfiguration unverändert, aussichtsloser Lauf
+beendet, Regler-Zustand übersteht einen Checkpoint), alle Trainingsarten (bestes von mehreren Läufen, Wachsen mit
+Vererbung, Feinabstimmung stellt Lernrate und Einfrieren wieder her, Destillation stellt das Paradigma wieder her,
+Pseudo-Labels, föderiert, klare Fehler ohne Quelle/unbeschriftete Daten), Bewertungsarten mit Intervallen und
+Berichten, jede Umsetzung gleich der direkten Ausführung (auch andere Batchgrößen, Rückfall, Genauigkeit, Threads,
+Stückelung), Suchraum-Faktoren, neue Regeln und die schonende CI-Konfiguration.
 
 ---
 
 ## Ehrliche Grenzen
+
+- **Automatischer Suchraum**: abgeleitet aus Typ, Bereich und aktuellem Wert – er kennt keine fachlichen Abhängigkeiten,
+  die nirgends beschrieben sind. Werte, die erst *zusammen* scheitern, prüft die Suche erst im Versuch (dann mit Code).
+- **Regelwerk**: deckt die bekannten, sicher erkennbaren Unverträglichkeiten ab; Unbekanntes erklärt weiterhin die
+  Erstschritt-Diagnose (KB-25x).
+- **Regler** (`training.autopilot`) sind bewährte Faustregeln (Plateau, Perzentil-Clipping, Hypergradient, DWA), keine
+  Garantie: Sie protokollieren jede Änderung, halten sich an Grenzen und ändern die Konfiguration nicht – ob ein Regler
+  hilft, zeigt der Vergleich (`projekt.assess("wiederholt")`). Mehrere Regler auf dieselbe Größe (z. B. zwei
+  Lernraten-Regler) wirken multiplikativ.
+- **Umsetzung**: `kompiliert` braucht beim ersten Aufruf Zeit (Sekunden bis Minuten); `quantisiert` spart Speicher, ist
+  auf der CPU aber nicht immer schneller (siehe unten); MC-Dropout läuft immer direkt.
+- **Gewichtsvererbung**: breiter ist funktionserhaltend (außer Normalisierungen über die gewachsene Achse), neue
+  Schichten werden aus der Nachbarschicht kopiert (keine Identitäts-Initialisierung wie Net2Deeper), schmaler behält
+  die vorderen Neuronen (keine Auswahl nach Wichtigkeit).
 
 - Der **SSM-Scan** ist reines PyTorch: auf der GPU schnell, aber ohne Fusion in einen einzigen Kernel wie beim
   offiziellen `mamba-ssm` (der mit `scan_mode = "mamba_ssm"` genutzt wird, wenn installiert).

@@ -92,8 +92,40 @@ def parse_space(space: dict[str, Any]) -> list[Dim]:
     return dims
 
 
+_AUTO_LEVELS = {"standard": ("basic", False), "erweitert": ("advanced", False), "experte": ("expert", False),
+                "komponenten": ("advanced", True)}
+
+
+def space_options(settings: Any) -> dict[str, Any]:
+    """Die Suchraum-Einstellungen ``workflow.search.space_*`` als Argumente für ``auto_space``."""
+    from .space import DEFAULT_INCLUDE
+
+    def get(name: str, default: Any) -> Any:
+        value = getattr(settings, name, None) if settings is not None else None
+        return default if value is None else value
+
+    return {"include": tuple(get("space_include", ()) or DEFAULT_INCLUDE), "exclude": tuple(get("space_exclude", ())),
+            "max_dims": getattr(settings, "space_max_dims", None) if settings is not None else None,
+            "range_factor": float(get("space_range_factor", 10.0)), "unit_factor": float(get("space_unit_factor", 3.0)),
+            "int_factor": float(get("space_int_factor", 2.0)), "max_choices": int(get("space_max_choices", 12))}
+
+
+def search_space_for(project: Any, mode: str = "standard", settings: Any = None) -> dict[str, Any]:
+    """Suchraum für ``workflow.search.auto_space`` (wenn ``space`` leer ist); ``settings`` = die Such-Einstellungen
+    (Standard: ``project.config.workflow.search``) mit Bereichen und Faktoren ``space_*``."""
+    if mode == "basis":
+        return default_space(project)
+    from .space import auto_space
+
+    if settings is None:
+        settings = getattr(getattr(getattr(project, "config", None), "workflow", None), "search", None)
+    level, components = _AUTO_LEVELS.get(mode, ("basic", False))
+    space = auto_space(project, level=level, components=components, **space_options(settings))
+    return space or default_space(project)
+
+
 def default_space(project: Any) -> dict[str, Any]:
-    """Sinnvoller Standard-Suchraum: Lernrate, Weight-Decay, Dropout, Batchgröße (sofern vorhanden)."""
+    """Kleiner fester Suchraum (``auto_space = 'basis'``): Lernrate, Weight-Decay, Dropout, Batchgröße."""
     cfg = project.config
     space: dict[str, Any] = {}
     try:
@@ -133,6 +165,8 @@ class Trial:
     std: float | None = None
     ci95: float | None = None                                      # Halbbreite des 95-%-Intervalls
     cached: bool = False                                           # aus dem Journal, nicht neu gerechnet
+    inherited: bool = False                                        # Gewichte vom Elternteil geerbt (tensor.morph)
+    state: dict | None = field(default=None, repr=False, compare=False)   # trainierte Gewichte (nur für Nachkommen)
 
 
 @dataclass
@@ -253,6 +287,8 @@ def _trial_project(project: Any, params: dict[str, Any], steps: int, seed: int, 
         cfg.training.max_minutes = float(timeout_s) / 60.0     # Zeitlimit je Versuch (Training endet sauber)
     cfg.deployment.show_after_training = False
     cfg.workflow.search.method = "none"
+    if not getattr(cfg.training.procedure.build(), "nested_ok", True):
+        cfg.training.procedure = "standard"             # braucht Zusatz-Eingaben (z. B. unbeschriftete Daten)
     q = Project(cfg)
     q._bundle = project._bundle
     return q
@@ -273,25 +309,42 @@ def _objective_values(names: list[str], metrics: dict[str, float], measures: dic
 
 def evaluate_params(project: Any, params: dict[str, Any], steps: int, metric: str, mode: str,
                     seed: int = 0, *, timeout_s: float | None = None, strict: bool = False,
-                    objectives: list[str] | None = None) -> Trial:
+                    objectives: list[str] | None = None, parent_state: dict | None = None,
+                    keep_state: bool = False) -> Trial:
+    """Ein Versuch. ``parent_state``: Gewichte eines Elternteils, die das neue Modell vor dem Training erbt
+    (``tensor.morph`` – auch bei anderer Breite/Tiefe); ``keep_state``: trainierte Gewichte für Nachkommen behalten."""
     q = _trial_project(project, params, steps, seed, timeout_s)
     t0 = time.time()
     hist: list[dict] = []
     metrics: dict[str, float] = {}
+    inherited = False
     try:
+        if parent_state is not None:
+            q.morph_from(parent_state)
+            inherited = True
         hist = q.train()
         metrics = q.evaluate() if q.trainer is not None else {}
     except Exception:  # noqa: BLE001 - ungültige Kombination = schlechtester Wert, vollständige Meldung bleibt erhalten
         return Trial(params, math.inf, {}, steps=steps, seed=seed, seconds=time.time() - t0, error=traceback.format_exc())
     seconds = time.time() - t0
     measures = {"seconds": seconds}
-    if q.model is not None:
+    result = getattr(q, "last_result", None)                  # strukturiertes Ergebnis (training.result)
+    if result is not None:
+        measures["parameters"] = float(result.params)
+        if result.macs_per_sample:
+            measures["macs"] = float(result.macs_per_sample)  # Rechenaufwand je Beispiel – Ziel für nsga2
+    elif q.model is not None:
         measures["parameters"] = float(sum(p.numel() for p in q.model.parameters()))
     score, note = _score_note(metrics, metric, mode, hist, strict)
-    if timeout_s and seconds >= timeout_s:
-        note = (note + "; " if note else "") + f"Zeitlimit von {timeout_s:g} s erreicht – Training vorzeitig beendet"
+    stopped = getattr(result, "stopped_by", None)
+    if stopped == "time_limit" or (stopped is None and timeout_s and seconds >= timeout_s):
+        note = (note + "; " if note else "") + f"Zeitlimit von {timeout_s or 0:g} s erreicht – Training vorzeitig beendet"
+    state = None
+    if keep_state and q.model is not None and math.isfinite(score):
+        state = {k: v.detach().to("cpu", copy=True) for k, v in q.model.state_dict().items()}
     return Trial(params, score, metrics, steps=steps, seed=seed, seconds=seconds, note=note, measures=measures,
-                 objectives=_objective_values(objectives, metrics, measures) if objectives else {})
+                 objectives=_objective_values(objectives, metrics, measures) if objectives else {},
+                 inherited=inherited, state=state)
 
 
 # ===========================================================================
@@ -309,7 +362,7 @@ def run_search(project: Any, cfg: Any = None, progress: bool = True) -> SearchRe
         s = s.copy()
         s.mode = direction(s.metric)
     method = s.method if s.method != "none" else "random"
-    dims = parse_space(s.space or default_space(project))
+    dims = parse_space(s.space or search_space_for(project, s.auto_space, s))
     if not dims:
         raise ConfigError("Leerer Suchraum.", "workflow.search.space")
     rng = random.Random(s.seed)
@@ -329,10 +382,15 @@ def run_search(project: Any, cfg: Any = None, progress: bool = True) -> SearchRe
         if progress and project._verbose():
             print(text, flush=True)
 
-    def run_one(params: dict[str, Any], steps: int, seed: int) -> Trial:
-        """Ein Versuch – aus dem Journal, wenn derselbe schon gerechnet wurde, sonst neu (und ins Journal)."""
+    inherit = bool(getattr(s, "inherit_weights", False)) and method in INHERITING_METHODS
+
+    def run_one(params: dict[str, Any], steps: int, seed: int, parent: Trial | None = None) -> Trial:
+        """Ein Versuch – aus dem Journal, wenn derselbe schon gerechnet wurde, sonst neu (und ins Journal). Mit
+        ``parent`` erbt das Modell dessen trainierte Gewichte (dann kein Journal-Treffer: das Ergebnis hängt vom
+        Elternteil ab)."""
         key = extra.Journal.key(params, steps, seed) if journal is not None else None
-        if journal is not None and key in journal.cache:
+        parent_state = parent.state if parent is not None else None
+        if journal is not None and key in journal.cache and parent_state is None and not inherit:
             rec = journal.cache[key]
             journal.hits += 1
             score = rec.get("score")
@@ -342,16 +400,17 @@ def run_search(project: Any, cfg: Any = None, progress: bool = True) -> SearchRe
                          objectives=_objective_values(objectives, rec.get("metrics") or {}, rec.get("measures") or {})
                          if objectives else {})
         t = evaluate_params(project, params, steps, s.metric, s.mode, seed, timeout_s=timeout, strict=s.strict_metric,
-                            objectives=objectives)
+                            objectives=objectives, parent_state=parent_state, keep_state=inherit)
         if journal is not None:
             journal.append(extra.trial_record(len(result.trials), key, t))
         return t
 
-    def evaluate(units: list[float], generation: int, steps: int | None = None, seed: int | None = None) -> Trial:
+    def evaluate(units: list[float], generation: int, steps: int | None = None, seed: int | None = None,
+                 parent: Trial | None = None) -> Trial:
         params = {d.path: d.value(u) for d, u in zip(dims, units)}
         steps = steps or s.steps_per_trial
         seed = s.seed + len(result.trials) if seed is None else seed
-        t = run_one(params, steps, seed)
+        t = run_one(params, steps, seed, parent if inherit else None)
         t.generation = generation
         result.trials.append(t)
         if hasattr(project, "events"):
@@ -361,7 +420,7 @@ def run_search(project: Any, cfg: Any = None, progress: bool = True) -> SearchRe
         flag = " ⚠" if (t.error or t.note) else ""
         say(f"  Versuch {len(result.trials):>3} (Gen. {generation}{', ' + str(steps) + ' Schritte' if steps != s.steps_per_trial else ''}):"
             f" {s.metric}={val:.4g}  " + ", ".join(f"{k.split('.')[-1]}={v}" for k, v in params.items())
-            + flag + ("  [Journal]" if t.cached else ""))
+            + flag + ("  [Journal]" if t.cached else "") + ("  [geerbt]" if t.inherited else ""))
         return t
 
     start = [d.unit(_current(project, d.path)) for d in dims]
@@ -374,7 +433,7 @@ def run_search(project: Any, cfg: Any = None, progress: bool = True) -> SearchRe
         for combo in itertools.islice(itertools.product(*grids), s.trials):
             evaluate([d.unit(v) for d, v in zip(dims, combo)], 0)
     elif method == "evolution":
-        _evolution(dims, s, rng, evaluate, start)
+        _evolution(dims, s, rng, evaluate, start, inherit)
     elif method == "pso":
         _pso(dims, s, rng, evaluate, start)
     elif method == "pbt":
@@ -387,6 +446,8 @@ def run_search(project: Any, cfg: Any = None, progress: bool = True) -> SearchRe
         extra.rerun_finalists(s, result, lambda params, offset: run_one(params, s.steps_per_trial, s.seed + offset).score, say)
     if journal is not None and journal.hits:
         say(f"  {journal.hits} Versuche aus dem Journal übernommen (nicht neu gerechnet)")
+    for t in result.trials:                               # geerbte Gewichte nicht über die Suche hinaus festhalten
+        t.state = None
     best_pbt = result.pbt_best
     if s.apply_best and best_pbt is not None:
         # PBT hat schon trainiert: Modell behalten (ein update() würde es verwerfen) und genau seine
@@ -404,6 +465,9 @@ def run_search(project: Any, cfg: Any = None, progress: bool = True) -> SearchRe
     return result
 
 
+#: Verfahren, deren Nachkommen Gewichte eines Elternteils erben können (workflow.search.inherit_weights).
+INHERITING_METHODS = ("evolution",)
+
 EXTRA_METHODS = {"tpe": "run_tpe", "cmaes": "run_cmaes", "asha": "run_asha", "hyperband": "run_hyperband",
                  "nsga2": "run_nsga2", "island": "run_island", "map_elites": "run_map_elites"}
 
@@ -415,23 +479,39 @@ def _current(project: Any, path: str) -> Any:
         return None
 
 
-def _evolution(dims, s, rng, evaluate, start) -> None:
-    """Genetischer Algorithmus mit Elitismus, Turnier-Selektion, gleichmäßiger Kreuzung und Gauß-Mutation."""
+def _evolution(dims, s, rng, evaluate, start, inherit: bool = False) -> None:
+    """Genetischer Algorithmus mit Elitismus, Turnier-Selektion, gleichmäßiger Kreuzung und Gauß-Mutation.
+
+    ``inherit``: jeder Nachkomme erbt die trainierten Gewichte des besseren Elternteils (``tensor.morph`` – auch bei
+    mutierter Breite/Tiefe) und trainiert von dort weiter, statt von vorn – so wird jede Generation billiger."""
     pop = [start] + [[rng.random() for _ in dims] for _ in range(s.population - 1)]
-    scored = [(evaluate(ind, 0).score, ind) for ind in pop]
+    scored = []
+    for ind in pop:
+        t = evaluate(ind, 0)
+        scored.append((t.score, ind, t))
     for gen in range(1, s.generations):
         scored.sort(key=lambda x: x[0])
-        nxt = [scored[0][1]]                                      # Elitismus: Bester überlebt unverändert
+        children = []
 
         def pick(pool=scored):
             a, b = rng.sample(pool, 2) if len(pool) > 1 else (pool[0], pool[0])
-            return a[1] if a[0] <= b[0] else b[1]
-        while len(nxt) < s.population:
+            return a if a[0] <= b[0] else b
+        while len(children) < s.population - 1:          # Platz 1: Elitismus – der Beste überlebt unverändert
             mother, father = pick(), pick()
-            child = [m if rng.random() < 0.5 else f for m, f in zip(mother, father)]
+            child = [m if rng.random() < 0.5 else f for m, f in zip(mother[1], father[1])]
             child = [min(1.0, max(0.0, c + rng.gauss(0, 0.15))) if rng.random() < 0.4 else c for c in child]
-            nxt.append(child)
-        scored = [scored[0]] + [(evaluate(ind, gen).score, ind) for ind in nxt[1:]]
+            parent = mother if mother[0] <= father[0] else father
+            children.append((child, parent[2] if inherit else None))
+        nxt = [scored[0]]
+        for child, parent in children:
+            t = evaluate(child, gen, parent=parent)
+            nxt.append((t.score, child, t))
+        if inherit:                                       # Gewichte nur der aktuellen Population behalten (Speicher)
+            alive = {id(entry[2]) for entry in nxt}
+            for entry in scored:
+                if id(entry[2]) not in alive:
+                    entry[2].state = None
+        scored = nxt
 
 
 def _pso(dims, s, rng, evaluate, start) -> None:

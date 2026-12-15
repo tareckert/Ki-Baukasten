@@ -72,11 +72,32 @@ def test_free_graph_follows_the_data():
 
 
 def test_first_step_failure_is_explained():
+    """Was kein Regelwerk vorab kennt, erklärt die Erstschritt-Diagnose – jetzt auch mit Code und Pfaden."""
+    from ki_baukasten import Trainer, TrainingConfig
+
+    model = build_model({"name": "mlp", "args": {"input_dim": 7, "output_dim": 3, "hidden_dims": [8]}})
+    trainer = Trainer(model, TrainingConfig(paradigm="masked_lm", max_steps=2, verbose=False, callbacks=[]))
     with pytest.raises(CompositionError) as info:
-        _train("tabellen_klassifikation", **{"training.paradigm": "masked_lm"})
+        trainer.fit({"inputs": torch.randn(16, 7), "targets": torch.randint(0, 3, (16,))})
     text = str(info.value)
     assert "Modell: MLP" in text and "Paradigma: masked_lm" in text and "inputs:" in text
+    assert info.value.code and info.value.code.startswith("KB-25") and info.value.paths and text.startswith(info.value.code)
     assert isinstance(info.value, ValueError) and info.value.__cause__ is not None   # Original bleibt erhalten
+
+
+def test_known_incompatibility_is_reported_before_building():
+    from ki_baukasten import IncompatibleSettingsError
+
+    p = Project.from_preset("tabellen_klassifikation", **LEISE, **{"training.paradigm": "masked_lm"})
+    issues = p.check()
+    assert [i.code for i in issues] == ["KB-201"] and issues[0].path == "training.paradigm"
+    with pytest.raises(IncompatibleSettingsError) as info:
+        p.train()
+    err = info.value
+    assert err.code == "KB-201" and err.paths == ["training.paradigm"] and p.model is None    # nichts gebaut
+    assert isinstance(err, CompositionError) and isinstance(err, ConfigError)                 # alte except-Stellen greifen
+    p.check(apply=True)                                                                         # eindeutige Korrektur
+    assert p.config.training.paradigm.name == "supervised" and not p.check()
 
 
 def test_training_restores_global_numerics():

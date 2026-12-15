@@ -193,6 +193,7 @@ class EarlyStopping(Callback):
             if self.bad > self.a.patience:
                 trainer.log(f"Early Stopping: {self.a.monitor} seit {self.bad} Evaluierungen nicht verbessert.")
                 trainer.should_stop = True
+                trainer.stop_reason = "early_stopping"
 
     def on_train_end(self, trainer):
         if getattr(trainer, "final_weights", "beste") == "beste" and self.final_available():
@@ -329,6 +330,7 @@ class TimeLimit(Callback):
         if not trainer.should_stop and (time.time() - self.start) / 60 > self.a.max_minutes:
             trainer.log("Zeitlimit erreicht – Training wird beendet.")
             trainer.should_stop = True
+            trainer.stop_reason = "time_limit"
 
 
 class GradualUnfreeze(Callback):

@@ -221,12 +221,17 @@ def cmd_vorlage(a: argparse.Namespace) -> None:
 
 
 def cmd_pruefen(a: argparse.Namespace) -> None:
+    """Vorab-Prüfung ohne Bauen: Querprüfungen (KB-010) und deklarierte Unverträglichkeiten (KB-2xx/KB-3xx)."""
     p = _project(a.quelle, a.setze)
-    problems = p.config.problems()
-    if problems:
-        print("✗ Probleme gefunden:")
-        for pr in problems:
-            print(f"  - {pr}")
+    issues = p.check(apply=getattr(a, "anwenden", False))
+    errors = [i for i in issues if i.severity == "fehler"]
+    if issues:
+        print("✗ Probleme gefunden:" if errors else "⚠ Hinweise:")
+        for issue in issues:
+            print(f"  {issue}")
+    if getattr(a, "anwenden", False) and getattr(a, "speichern", None):
+        print(f"Gespeichert in: {p.save(a.speichern)}")
+    if errors:
         sys.exit(1)
     print("✓ Konfiguration ist gültig.")
 
@@ -828,6 +833,23 @@ def cmd_plugins(a: argparse.Namespace) -> None:
     print(plugin_report())
 
 
+def cmd_regeln(a: argparse.Namespace) -> None:
+    from ..core.rules import format_catalog
+
+    print(format_catalog())
+
+
+def cmd_suchraum(a: argparse.Namespace) -> None:
+    from ..workflow.space import describe_space
+
+    p = _open(a.quelle, a.setze)
+    space = p.search_space(level=a.stufe, groups=a.gruppen or None, components=a.komponenten)
+    if a.json:
+        print(json.dumps(space, ensure_ascii=False, indent=1))
+    else:
+        print(describe_space(space))
+
+
 def cmd_editor(a: argparse.Namespace) -> None:
     from .editor import run_editor
 
@@ -896,8 +918,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--nur-geaendert", action="store_true", help="nur Abweichungen vom Standard speichern")
     sp.set_defaults(fn=cmd_vorlage)
 
-    sp = sub.add_parser("pruefen", help="Konfiguration prüfen")
+    sp = sub.add_parser("pruefen", help="Vorab-Prüfung ohne Bauen: Unverträglichkeiten mit Code und Einstellung")
     with_source(sp)
+    sp.add_argument("--anwenden", action="store_true", help="eindeutige Korrekturen übernehmen")
+    sp.add_argument("--speichern", help="korrigierte Konfiguration speichern")
     sp.set_defaults(fn=cmd_pruefen)
 
     sp = sub.add_parser("bauen", help="Modell bauen + Übersicht")
@@ -1249,6 +1273,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("gui", help="grafische Oberfläche (Fenster, tkinter)")
     sp.add_argument("quelle", nargs="?", default=None)
     sp.set_defaults(fn=cmd_gui)
+
+    sp = sub.add_parser("regeln", help="Fehlercodes und vorab beschriebene Unverträglichkeiten (KB-…) erklären")
+    sp.set_defaults(fn=cmd_regeln)
+
+    sp = sub.add_parser("suchraum", help="Suchraum automatisch aus den Einstellungs-Beschreibungen anzeigen")
+    with_source(sp, optional=True)
+    sp.add_argument("--stufe", default="basic", help="basic | advanced | expert | experimental")
+    sp.add_argument("--gruppen", nargs="*", default=[], help="z. B. struktur training")
+    sp.add_argument("--komponenten", action="store_true", help="auch Bausteine tauschen (Aktivierung, Norm, …)")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_suchraum)
 
     sp = sub.add_parser("plugins", help="Erweiterungen (Entry Points) anzeigen und laden")
     sp.add_argument("--laden", nargs="*", default=[], metavar="NAME", help="diese Erweiterungen laden")

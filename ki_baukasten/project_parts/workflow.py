@@ -42,6 +42,35 @@ class WorkflowMixin:
                 s.set(key, value)
         return run_search(self, s)
 
+    def search_space(self, level: str = "basic", *, groups: Any = None, include: Any = None, exclude: Any = (),
+                     components: bool = False, max_dims: int | None = None, **factors: Any) -> dict[str, Any]:
+        """Suchraum **automatisch aus den Einstellungs-Beschreibungen** (Typ, Bereich, Auswahl, Stufe, Such-Hinweis
+        ``search=``, Wirk-Bedingung ``active_if=``) – siehe ``workflow.space``. Ergebnis wie
+        ``workflow.search.space``: ansehen, anpassen, an ``tune(space=…)`` geben.
+
+        ``level``: basic · advanced · expert · experimental (auch deutsch: „fortgeschritten“ …); ``groups``:
+        ``["struktur", "training"]``; ``include``/``exclude``: Pfad-Präfixe oder Muster (``**.dropout``);
+        ``components=True`` tauscht auch Bausteine (Aktivierung, Normalisierung, Optimierer …). ``factors``:
+        ``range_factor``, ``unit_factor``, ``int_factor``, ``max_choices`` – ohne Angabe gelten die Einstellungen
+        ``workflow.search.space_*`` (ebenso für ``include``, ``exclude`` und ``max_dims``)."""
+        from ..workflow.search import space_options
+        from ..workflow.space import auto_space, groups_to_include
+
+        options = space_options(self.config.workflow.search)
+        unknown = set(factors) - {"range_factor", "unit_factor", "int_factor", "max_choices", "validate"}
+        if unknown:
+            raise TypeError(f"search_space: unbekannte Angabe(n) {sorted(unknown)} – möglich: range_factor, "
+                            "unit_factor, int_factor, max_choices, validate.")
+        if include:
+            options["include"] = tuple(include)
+        elif groups:
+            options["include"] = groups_to_include(groups)
+        options["exclude"] = tuple(options["exclude"]) + tuple(exclude)
+        if max_dims is not None:
+            options["max_dims"] = max_dims
+        options.update(factors)
+        return auto_space(self, level=level, components=components, **options)
+
     def federated_train(self, **settings: Any) -> list[dict]:
         """Föderiertes Lernen (FedAvg/FedProx) mit simulierten Teilnehmern (``workflow.federated``)."""
         from ..workflow import federated_training
@@ -50,6 +79,23 @@ class WorkflowMixin:
         for key, value in settings.items():
             f.set(key, value)
         return federated_training(self, f)
+
+    def morph_from(self, parent: Any, deeper: str = "copy") -> Any:
+        """**Gewichte vom Eltern-Modell erben** – auch wenn dieses Modell breiter, schmaler oder tiefer ist
+        (Netzwerk-Morphismus, ``tensor.morph``): gleiche Tensoren werden kopiert, breitere Schichten
+        funktionserhaltend erweitert (neue Neuronen mit ausgehenden Gewichten 0), schmalere übernehmen die vorderen
+        Neuronen, neue Schichten die Gewichte der nächstliegenden vorhandenen (``deeper="copy"``) oder frische
+        Startwerte (``"init"``). ``parent``: Projekt, Modell, ``state_dict`` oder gespeichertes Projekt.
+
+        Damit setzen Mutationen in Evolution und Suche beim trainierten Elternteil an, statt von vorn zu lernen.
+        Rückgabe: ``MorphReport`` (was kopiert, angepasst, neu ist)."""
+        from ..tensor.morph import morph_state, state_of
+
+        model = self._ensure_model()
+        report = morph_state(model, state_of(parent), deeper=deeper)
+        self.trainer = None                         # frischer Trainer für die geerbten Gewichte
+        self._note(str(report))
+        return report
 
     def merge_with(self, others: list[Any], method: str = "linear", base: Any = None, **options: Any) -> "Project":
         """Führt die Gewichte weiterer Modelle (Projekte, Ordner, Gewichtsdateien) in **dieses** Modell ein.
@@ -157,6 +203,9 @@ class WorkflowMixin:
                 self._note(f"Robustheitsprüfung übersprungen: {exc}")
         if w.fairness_column and self.model is not None:
             report["fairness"] = self.fairness_report(w.fairness_column)
+        if w.assess and supervised and (self.model is not None or self.config.evaluation.method in (
+                "kreuzvalidierung", "stratifiziert", "wiederholt", "gruppen", "zeitreihe")):
+            report["bewertung"] = stage("bewertung", self.assess)
         if w.cross_validation >= 2:
             if journal is not None and journal.has("kreuzvalidierung") and journal.result("kreuzvalidierung") is not None:
                 report["kreuzvalidierung"] = journal.result("kreuzvalidierung")
@@ -307,6 +356,8 @@ class WorkflowMixin:
             cfg.training.validation_split = 0.0
             cfg.deployment.show_after_training = False
             cfg.training.verbose = False
+            if not getattr(cfg.training.procedure.build(), "nested_ok", True):
+                cfg.training.procedure = "standard"             # braucht Zusatz-Eingaben (z. B. unbeschriftete Daten)
             if steps is not None:
                 cfg.training.max_steps = steps
             q = type(self)(cfg)
@@ -359,3 +410,26 @@ class WorkflowMixin:
             bundle = self.data()
             data = bundle.val if bundle.val is not None else bundle.train
         return trainer.evaluate(data)
+
+    def assess(self, method: str | None = None, **settings: Any) -> Any:
+        """**Bewertung nach Wahl** (``evaluation``): auto · validierung · test · bootstrap · kreuzvalidierung ·
+        stratifiziert · wiederholt · gruppen · zeitreihe – mit Streuung, Konfidenzintervall und Zusatzberichten
+        (``reports``: basis, kalibrierung, robustheit, fehleranalyse, merkmalswichtigkeit, latenz, groesse,
+        fairness). Argumente überschreiben ``evaluation.*`` nur für diesen Aufruf::
+
+            projekt.assess("kreuzvalidierung", folds=5, reports=["basis"]).summary()
+
+        Kreuzvalidierende Methoden trainieren eigene Teilmodelle (das Projektmodell bleibt unverändert); die übrigen
+        bewerten das trainierte Modell. Ergebnis: ``analysis.assess.Assessment`` (auch in ``projekt.last_assessment``)."""
+        from ..analysis.assess import run_assessment
+
+        e = self.config.evaluation.copy()
+        if method is not None:
+            e.set("method", method, _path="evaluation.method")
+        for key, value in settings.items():
+            e.set(key, value, _path=f"evaluation.{key}")
+        result = run_assessment(self, e)
+        self.last_assessment = result
+        if self._verbose("eval"):
+            print(result.summary())
+        return result

@@ -1,6 +1,6 @@
 # KI-Baukasten – alle Möglichkeiten
 
-Automatisch erzeugt (`python -m ki_baukasten moeglichkeiten -o docs/MOEGLICHKEITEN.md`). 455 Komponenten in 27 Registries – jede überall per Name einsetzbar. Einzelheiten zu jeder Einstellung: [PARAMETER_REFERENZ.md](PARAMETER_REFERENZ.md), innerer Aufbau: [ARCHITEKTUR.md](ARCHITEKTUR.md).
+Automatisch erzeugt (`python -m ki_baukasten moeglichkeiten -o docs/MOEGLICHKEITEN.md`). 475 Komponenten in 29 Registries – jede überall per Name einsetzbar. Einzelheiten zu jeder Einstellung: [PARAMETER_REFERENZ.md](PARAMETER_REFERENZ.md), innerer Aufbau: [ARCHITEKTUR.md](ARCHITEKTUR.md).
 
 ## Bedienung in drei Ebenen
 
@@ -43,7 +43,7 @@ Prioritäten: `genauigkeit` (möglichst gute Ergebnisse), `geschwindigkeit` (sch
 
 ## Techniken-Katalog
 
-134 Techniken, die Communitys, Forschung und Firmen nutzen – jede an/abwählbar (`p.enable('qlora')`, `p.disable('qlora')` stellt den vorherigen Zustand exakt wieder her).
+143 Techniken, die Communitys, Forschung und Firmen nutzen – jede an/abwählbar (`p.enable('qlora')`, `p.disable('qlora')` stellt den vorherigen Zustand exakt wieder her).
 
 ### Stabilität
 
@@ -111,7 +111,7 @@ Speicher sparen, auslagern, stückweise rechnen.
 | `checkpointing` | Gradient-Checkpointing | Standard für große Modelle (Hugging Face, Megatron) |  |
 | `akkumulation` | Kleine Batches + Gradientenakkumulation | überall, wo der Speicher knapp ist |  |
 | `adamw8bit` | 8-Bit-AdamW | bitsandbytes (Hugging Face) |  |
-| `adafactor` | Adafactor | T5, PaLM (Google) |  |
+| `adafactor` | Adafactor | T5, PaLM (Google) | PyTorch ≥ 2.5 |
 | `lora` | LoRA-Adapter | Microsoft LoRA, Hugging Face PEFT |  |
 | `lora_plus` | LoRA+ (B lernt 16× schneller) | Hayou et al. (2024) |  |
 | `rslora` | rsLoRA (stabile Skalierung bei hohem Rang) | Kalajdzievski (2023) |  |
@@ -276,6 +276,22 @@ Neue Verfahren aus der Forschung – Nutzen nicht immer gesichert.
 | `schrittweise_auftauen` | Schichten schrittweise auftauen | ULMFiT (fast.ai) |  |
 | `schichtweise_lr` | Schichtweise Lernraten (LLRD) | BEiT, ELECTRA |  |
 | `wsd` | Warmup-Stable-Decay-Zeitplan | MiniCPM, DeepSeek |  |
+
+### Selbstoptimierung
+
+Regler passen Lernrate, Clipping, Regularisierung, Batchgröße und Verlust-Gewichte während des Trainings selbst an.
+
+| Kennung | Technik | Wer nutzt es | Hinweis |
+|---|---|---|---|
+| `autopilot` | Autopilot (empfohlene Regler) | AutoClip, ReduceLROnPlateau, Keras-Callbacks |  |
+| `regler_lernrate_plateau` | Regler: Lernrate bei Stillstand | ReduceLROnPlateau (PyTorch, Keras) |  |
+| `regler_hypergradient` | Regler: Hypergradient-Lernrate | Baydin et al. (2018) |  |
+| `regler_auto_clip` | Regler: AutoClip | Seetharaman et al. (2020) |  |
+| `regler_regularisierung` | Regler: Regularisierung nach Lücke |  |  |
+| `regler_batch_wachstum` | Regler: Batch wachsen lassen | Smith et al. (2017) |  |
+| `regler_verlust_ausgleich` | Regler: Verlust-Gewichte ausgleichen | Dynamic Weight Average (Liu et al. 2019) |  |
+| `regler_nan_rueckzug` | Regler: Rückzug nach NaN/Spitzen |  |  |
+| `regler_frueh_stoppen` | Regler: aussichtslose Läufe beenden |  |  |
 
 ## Notfall-Ausführung (wenn es trotz Verkleinern nicht passt)
 
@@ -468,8 +484,8 @@ Verstehen, was die KI tut.
 ## Bausteine (Registries)
 
 - **Aktivierungsfunktionen** (`activation`, 34): `relu`, `leaky_relu`, `prelu`, `rrelu`, `elu`, `celu`, `selu`, `gelu`, `quick_gelu`, `silu`, `swish`, `mish`, `tanh`, `sigmoid`, `softplus`, `softsign`, `hardtanh`, `relu6`, `hardswish`, `hardsigmoid`, `logsigmoid`, `tanhshrink`, `softshrink`, `hardshrink`, `threshold`, `identity`, `squared_relu`, `star_relu`, `sine`, `snake`, `gaussian`, `softcap`, `polynomial`, `formel`
-- **Normalisierungen** (`normalization`, 9): `layernorm`, `rmsnorm`, `batchnorm`, `groupnorm`, `instancenorm`, `scalenorm`, `l2norm`, `dyt`, `identity`
-- **Attention-Kernel** (`attention_kernel`, 5): `softmax`, `sigmoid`, `relu`, `cosine`, `linear`
+- **Normalisierungen** (`normalization`, 10): `layernorm`, `rmsnorm`, `batchnorm`, `groupnorm`, `instancenorm`, `scalenorm`, `l2norm`, `dyt`, `identity`, `formel`
+- **Attention-Kernel** (`attention_kernel`, 6): `softmax`, `sigmoid`, `relu`, `cosine`, `linear`, `formel`
 - **Feed-Forward-Netze** (`feedforward`, 5): `mlp`, `glu`, `moe`, `kan`, `none`
 - **Initialisierer** (`initializer`, 21): `keep`, `zeros`, `ones`, `constant`, `normal`, `uniform`, `trunc_normal`, `xavier_uniform`, `xavier_normal`, `kaiming_uniform`, `kaiming_normal`, `lecun_normal`, `lecun_uniform`, `orthogonal`, `eye`, `dirac`, `sparse`, `small_init`, `scaled_normal`, `siren`, `formel`
 - **Schichten** (`layer`, 28): `linear`, `conv`, `conv_transpose`, `depthwise_separable_conv`, `pool`, `adaptive_pool`, `global_pool`, `flatten`, `reshape`, `permute`, `dropout`, `normalization`, `activation`, `embedding`, `lstm`, `gru`, `rnn`, `self_attention`, `squeeze_excitation`, `upsample`, `pixel_shuffle`, `gaussian_noise`, `scale`, `function`, `positional_encoding`, `identity`, `mlp`, `transformer_block`
@@ -481,9 +497,11 @@ Verstehen, was die KI tut.
 - **Callbacks** (`callback`, 9): `early_stopping`, `checkpoint`, `csv_logger`, `jsonl_logger`, `gradient_monitor`, `time_limit`, `swa`, `lisa`, `gradual_unfreeze`
 - **Verlustfunktionen** (`loss`, 27): `cross_entropy`, `bce`, `mse`, `l1`, `huber`, `smooth_l1`, `log_cosh`, `quantile`, `gaussian_nll`, `poisson_nll`, `focal`, `dice`, `kl_div`, `cosine`, `info_nce`, `hinge`, `nll`, `triplet`, `supcon`, `ctc`, `tversky`, `asymmetric`, `poly1`, `logit_adjusted`, `ordinal_emd`, `laplace_nll`, `formel`
 - **Metriken** (`metric`, 43): `accuracy`, `top_k_accuracy`, `precision`, `recall`, `f1`, `balanced_accuracy`, `mcc`, `auroc`, `log_loss`, `ece`, `brier`, `mae`, `mse`, `rmse`, `r2`, `mape`, `smape`, `max_error`, `perplexity`, `token_accuracy`, `exact_match`, `bleu`, `iou`, `dice`, `multilabel_accuracy`, `subset_accuracy`, `multilabel_f1`, `cohen_kappa`, `quadratic_kappa`, `auprc`, `mrr`, `ndcg`, `wer`, `cer`, `rouge_1`, `rouge_2`, `rouge_l`, `pearson`, `spearman`, `median_ae`, `explained_variance`, `rmsle`, `formel`
-- **Optimierer** (`optimizer`, 22): `sgd`, `adam`, `adamw`, `nadam`, `radam`, `adamax`, `adagrad`, `adadelta`, `rmsprop`, `adafactor`, `lion`, `adamw8bit`, `muon`, `prodigy`, `schedulefree`, `lamb`, `lars`, `adan`, `adabelief`, `ademamix`, `signum`, `galore`
+- **Optimierer** (`optimizer`, 23): `sgd`, `adam`, `adamw`, `nadam`, `radam`, `adamax`, `adagrad`, `adadelta`, `rmsprop`, `adafactor`, `lion`, `adamw8bit`, `muon`, `prodigy`, `schedulefree`, `lamb`, `lars`, `adan`, `adabelief`, `ademamix`, `signum`, `galore`, `formel`
 - **Trainings-Paradigmen** (`paradigm`, 16): `supervised`, `causal_lm`, `masked_lm`, `seq2seq`, `autoencoder`, `contrastive`, `distillation`, `gan`, `diffusion`, `preference`, `dpo`, `evolution_strategies`, `orpo`, `simpo`, `kto`, `reinforcement`
 - **Lernraten-Zeitpläne** (`scheduler`, 13): `constant`, `linear`, `warmup_cosine`, `cosine_restarts`, `polynomial`, `exponential`, `step`, `inverse_sqrt`, `one_cycle`, `wsd`, `cyclic`, `plateau`, `formel`
+- **Regler (Selbstoptimierung)** (`controller`, 8): `lr_plateau`, `lr_hypergradient`, `auto_clip`, `regularization_adapt`, `batch_growth`, `loss_balance`, `nan_backoff`, `stop_hopeless`
+- **Trainingsarten** (`procedure`, 8): `standard`, `selbstoptimierend`, `mehrfach`, `fortschreitend`, `feinabstimmung`, `halbueberwacht`, `foederiert`, `destillation`
 - **Logger-Ziele** (`log_backend`, 10): `console`, `datei`, `jsonl`, `csv`, `python`, `tensorboard`, `wandb`, `sqlite`, `events`, `mlflow`
 - **RL-Umgebungen** (`environment`, 5): `gridworld`, `cartpole`, `pendulum`, `bandit`, `gymnasium`
 - **Belohnungsterme** (`reward`, 10): `env`, `constant`, `action_penalty`, `action_change`, `info`, `potential`, `event`, `terminal`, `rnd`, `count`
@@ -492,7 +510,7 @@ Verstehen, was die KI tut.
 - **Tensor-Operationen** (`tensor_op`, 22): `freeze`, `unfreeze`, `init`, `scale`, `add`, `set`, `noise`, `clamp`, `prune`, `low_rank`, `orthogonalize`, `load`, `custom`, `copy`, `tie`, `lr_scale`, `weight_decay`, `grad_scale`, `grad_clip`, `grad_noise`, `grad_mask`, `constraint`
 - **Tensor-Funktionen (Chirurgie)** (`tensor_function`, 7): `identity`, `abs`, `sign`, `normalize_rows`, `flip`, `shuffle`, `formel`
 - **Kompressions-Schritte** (`compress_step`, 12): `prune_ffn`, `prune_heads`, `drop_layers`, `prune_mlp`, `low_rank`, `sparsify`, `heal`, `finetune`, `quantize`, `quantize_mixed`, `dtype`, `merge_lora`
-- **Datensätze** (`dataset`, 22): `multimodal`, `classification`, `regression`, `sequence_classification`, `text`, `packed_text`, `memmap_tokens`, `seq2seq_toy`, `time_series`, `shapes`, `graphs`, `distribution_2d`, `preferences`, `anomaly`, `csv`, `text_classification`, `image_folder`, `segmentation`, `audio`, `instructions`, `tensor_file`, `none`
+- **Datensätze** (`dataset`, 23): `multimodal`, `classification`, `regression`, `sequence_classification`, `text`, `packed_text`, `memmap_tokens`, `seq2seq_toy`, `time_series`, `shapes`, `graphs`, `distribution_2d`, `preferences`, `anomaly`, `csv`, `text_classification`, `image_folder`, `segmentation`, `audio`, `instructions`, `tensor_file`, `none`, `tensors`
 - **Vorlagen (Presets)** (`preset`, 37): `sprachmodell_mini`, `sprachmodell_moe`, `sprachmodell_mamba`, `sprachmodell_hybrid`, `sprachmodell_speichersparend`, `sprachmodell_qlora`, `sprachmodell_ram_streaming`, `sprachmodell_sft`, `text_klassifikation`, `bert_vortraining`, `uebersetzung_seq2seq`, `bildklassifikation_cnn`, `bildklassifikation_vit`, `bildklassifikation_mobil`, `segmentierung_unet`, `audio_klassifikation`, `vae_bilder`, `zeitreihen_lstm`, `zeitreihen_transformer`, `sequenz_gedaechtnis_rnn`, `tabellen_klassifikation`, `tabellen_regression`, `gan_2d`, `diffusion_2d`, `graph_klassifikation`, `anomalie_autoencoder`, `reward_modell`, `rl_cartpole_ppo`, `rl_cartpole_dqn`, `rl_gitterwelt_belohnungen`, `rl_pendel_kontinuierlich`, `ensemble_tabellen`, `multimodal_fusion`, `mixture_of_models`, `freies_netz`, `kontrastiv_vortraining`, `forschung_experimentell`
 
 ## Kommandozeile
@@ -506,7 +524,7 @@ Verstehen, was die KI tut.
 | `zeige` | Einstellungsbaum anzeigen |
 | `erklaere` | Einstellung oder Komponente erklären |
 | `vorlage` | Konfigurationsdatei schreiben |
-| `pruefen` | Konfiguration prüfen |
+| `pruefen` | Vorab-Prüfung ohne Bauen: Unverträglichkeiten mit Code und Einstellung |
 | `bauen` | Modell bauen + Übersicht |
 | `speicher` | Speicherschätzung |
 | `tensoren` | Parameter auflisten / Tensor-Regeln vorschauen |
@@ -550,6 +568,8 @@ Verstehen, was die KI tut.
 | `upcycling` | dichtes Modell in Mixture-of-Experts verwandeln |
 | `doku` | Parameter-Referenz exportieren |
 | `gui` | grafische Oberfläche (Fenster, tkinter) |
+| `regeln` | Fehlercodes und vorab beschriebene Unverträglichkeiten (KB-…) erklären |
+| `suchraum` | Suchraum automatisch aus den Einstellungs-Beschreibungen anzeigen |
 | `plugins` | Erweiterungen (Entry Points) anzeigen und laden |
 | `editor` | KI-Editor im Browser: Drag-and-drop-Netz, alle Einstellungen, Live-Training |
 

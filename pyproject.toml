@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ki-baukasten"
-version = "1.8.0"
+version = "1.10.0"
 description = "Baukasten, um KIs und KI-Systeme bis ins kleinste Detail zu konfigurieren, zu kombinieren und zu trainieren – mit Tooltips zu jeder Einstellung."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -35,7 +35,7 @@ include = ["ki_baukasten*"]
 testpaths = ["tests"]
 filterwarnings = ["ignore::DeprecationWarning"]
 markers = [
-    "slow: längere Tests (Browser, Training)",
+    "slow: längere Tests (Browser, mehrere Prozesse, Quantisierung, lange Trainings) – in der CI nur auf Wunsch",
     "browser: braucht Chromium/Playwright (wird sonst übersprungen)",
 ]
 

@@ -18,8 +18,13 @@ also auch ohne installiertes PyTorch genutzt werden (z. B. in Oberflächen).
 
 from .component import ComponentListParam, ComponentParam, ComponentSpec
 from .config import (
+    NO_SEARCH,
     BaseConfig,
+    Choice,
     ConfigListParam,
+    IntRange,
+    Range,
+    condition_holds,
     EmptyConfig,
     FreeConfig,
     NestedParam,
@@ -36,6 +41,8 @@ from .errors import (
     TrainingError,
     MissingDependencyError,
     CompositionError,
+    ERROR_CODES,
+    IncompatibleSettingsError,
     UnknownParameterError,
 )
 from .registry import Component, Registry, all_registries, create_registry, register, registry, registry_scope
@@ -52,4 +59,5 @@ __all__ = [
     "Level", "T", "Tooltip",
     "format_number", "matches", "select_indices", "resolve_layer_config", "validate_overrides",
     "KIBaukastenError", "ConfigError", "UnknownParameterError", "RegistryError", "BuildError", "TrainingError", "MissingDependencyError", "CompositionError",
+    "IncompatibleSettingsError", "ERROR_CODES", "Choice", "Range", "IntRange", "NO_SEARCH", "condition_holds",
 ]

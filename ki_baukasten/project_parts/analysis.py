@@ -109,6 +109,31 @@ class AnalysisMixin:
         model = self.model if self.model is not None else None
         return report_text(detect(device), resolve(self.config.memory, device, model))
 
+    def check(self, apply: bool = False) -> list:
+        """**Vorab-Prüfung ohne Bauen**: deklarierte Unverträglichkeiten (``core.rules``, Codes KB-2xx/KB-3xx) und
+        Widersprüche innerhalb der Bausteine (KB-010) – je Befund Code, betroffene Einstellung, Meldung und Abhilfe.
+
+        ``apply=True`` übernimmt eindeutige Korrekturen (``auto_fix``) und prüft erneut. ``train()`` bricht bei
+        Fehlern schon vor dem Bauen mit ``IncompatibleSettingsError`` ab."""
+        def collect() -> list:
+            return self.config.check_compat(has_data=self._bundle is not None)
+
+        issues = collect()
+        if apply:
+            changes = {k: v for i in issues if i.auto_fix for k, v in i.auto_fix.items()}
+            if changes:
+                self.update(changes)
+                for path, value in changes.items():
+                    self._note(f"Prüfung: {path} = {value!r} (Korrektur übernommen)")
+                issues = collect()
+        return issues
+
+    def rules(self) -> list:
+        """Alle vorab beschriebenen Unverträglichkeiten (Code, Titel, Einstellungen, Begründung, Abhilfe)."""
+        from ..core.rules import rules_catalog
+
+        return rules_catalog()
+
     def compat(self, apply: bool = False) -> list:
         """Prüft die Einstellungen gegen die echte Hardware (emuliert? wirkungslos? widersprüchlich?).
 

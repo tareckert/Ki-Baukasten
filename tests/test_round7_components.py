@@ -150,6 +150,7 @@ def _lm_project(optimizer, scheduler="constant", epochs=2, **extra):
     return p
 
 
+@pytest.mark.slow
 def test_schedule_free_trainer_integration():
     p = _lm_project({"name": "schedulefree", "args": {"lr": 3e-3, "warmup_steps": 5}},
                     **{"training.callbacks": [{"name": "early_stopping", "args": {"patience": 5}}]})
@@ -205,6 +206,7 @@ def test_resume_at_epoch_boundary_is_bit_identical(tmp_path, optimizer):
         assert torch.equal(a, b)
 
 
+@pytest.mark.slow
 def test_new_optimizers_work_through_project_api():
     for name, args in (("prodigy", {"lr": 1.0}), ("adan", {"lr": 2e-3}), ("galore", {"lr": 3e-3, "rank": 16, "min_dim": 32})):
         h = _lm_project({"name": name, "args": args}, scheduler="warmup_cosine", epochs=1).train()
@@ -570,6 +572,7 @@ def test_merge_rejects_incompatible_models_and_missing_base():
         merge_states("slerp", [a, a, a])
 
 
+@pytest.mark.slow
 def test_merge_projects_end_to_end_and_cli(tmp_path, capsys):
     base = kb.Project.from_preset("sprachmodell_mini")
     base.update({"training.epochs": 1, "training.verbose": False})
@@ -601,6 +604,7 @@ def test_merge_projects_end_to_end_and_cli(tmp_path, capsys):
 
 
 # ------------------------------------------------------------------------------------------ Upcycling
+@pytest.mark.slow
 def test_upcycling_keeps_outputs_and_allows_further_training(tmp_path, capsys):
     p = kb.Project.from_preset("sprachmodell_mini")
     p.update({"training.epochs": 1, "training.verbose": False})
