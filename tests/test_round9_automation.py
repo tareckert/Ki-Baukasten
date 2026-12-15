@@ -144,12 +144,20 @@ def test_from_tensors_infers_task_preset_and_sizes():
     p = Project.from_tensors(x, y, **LEISE)
     assert (p.config.model.name, p.config.model.args.input_dim, p.config.model.args.output_dim) == ("mlp", 5, 3)
     assert p.config.data.name == "tensors" and p.config.data.args.kind == "tabelle" and p.train().ok
-    reg = Project.from_tensors(x.numpy(), x.sum(1).numpy(), **LEISE)
+    reg = Project.from_tensors(x, x.sum(1), **LEISE)
     assert reg.config.data.args.task == "regression" and reg.train().ok and reg.config.model.args.output_dim == 1
     tok = Project.from_tensors(torch.randint(0, 25, (48, 17)), **LEISE)
     assert tok.config.model.name == "transformer" and tok.train().ok and tok.config.model.args.vocab_size == 25
     img = Project.from_tensors(torch.randn(40, 1, 12, 12), torch.randint(0, 4, (40,)), **LEISE)
     assert img.config.model.name == "cnn" and img.train().ok
+
+
+def test_from_tensors_accepts_numpy_arrays():
+    pytest.importorskip("numpy")                   # NumPy ist optional – ohne NumPy gibt es keine NumPy-Arrays
+    torch.manual_seed(0)
+    x = torch.randn(120, 5)
+    reg = Project.from_tensors(x.numpy(), x.sum(1).numpy(), **LEISE)
+    assert reg.config.data.args.task == "regression" and reg.train().ok and reg.config.model.args.output_dim == 1
 
 
 def test_train_data_argument_now_fits_sizes_and_saved_projects_ask_for_data(tmp_path):

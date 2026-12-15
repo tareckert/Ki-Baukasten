@@ -182,7 +182,7 @@ pip install torch            # PyTorch ≥ 2.3 (CPU oder GPU)
 pip install -e .             # dieses Paket (optional: .[yaml,rl,dev])
 ```
 
-Optional: `pyyaml` (Konfiguration als YAML), `gymnasium` (Standard-RL-Umgebungen), `pytest`.
+Optional: `pyyaml` (Konfiguration als YAML), `gymnasium` (Standard-RL-Umgebungen), `numpy` (NumPy-Arrays direkt an `Project.from_tensors` übergeben, `.npy`-Dateien), `pytest`. Ohne NumPy läuft alles andere genauso – die CI prüft bewusst ohne.
 Ältere PyTorch-Versionen (2.3–2.5) lassen sich in der CI auf Wunsch mitprüfen (Umfang `alt`). Dort fehlen nur wenige Dinge: FSDP (`fully_shard`) gibt es erst ab 2.6 (klare Meldung), der fusionierte Optimierer auf der CPU erst ab 2.4 (dann automatisch die nächstschnellere Ausführung).
 Die grafische Oberfläche nutzt Tkinter (in Python enthalten; unter Debian/Ubuntu ggf. `sudo apt install python3-tk`).
 
